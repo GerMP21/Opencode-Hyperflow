@@ -1,0 +1,22 @@
+import { tool } from "@opencode-ai/plugin";
+import { hf_validate_specs } from "opencode-hyperflow/dist/tools/prd.js";
+
+export default tool({
+  description: "Validate all specifications in .hyperflow/specs/ for completeness and correctness. Checks for required fields, testability, and proper formatting.",
+  args: {
+    targetDir: tool.schema.string().describe("Target directory containing HyperFlow artifacts"),
+  },
+  async execute(args, context) {
+    const result = await hf_validate_specs({
+      targetDir: args.targetDir,
+    });
+    
+    return {
+      success: result.valid,
+      valid: result.valid,
+      errors: result.errors,
+      warnings: result.warnings,
+      specCount: result.specs.length,
+    };
+  },
+});

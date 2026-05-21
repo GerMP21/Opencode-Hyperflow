@@ -1,0 +1,2 @@
+<!-- hyperflow-managed version=1 -->
+{"version":3,"file":"hyperflow-context.js","sourceRoot":"","sources":["../../../src/templates/plugins/hyperflow-context.ts"],"names":[],"mappings":"AAAA;;;;;;GAMG;AAEH,eAAe;IACb,IAAI,EAAE,mBAAmB;IACzB,OAAO,EAAE,OAAO;IAEhB,UAAU;QACR,kCAAkC;IACpC,CAAC;IAED,KAAK,EAAE;QACL,cAAc,EAAE,GAAG,EAAE,GAAE,CAAC;QACxB,cAAc,EAAE,GAAG,EAAE,GAAE,CAAC;QACxB,iBAAiB,EAAE,GAAG,EAAE,GAAE,CAAC;KAC5B;CACF,CAAC"}

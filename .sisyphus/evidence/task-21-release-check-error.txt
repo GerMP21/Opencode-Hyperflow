@@ -1,0 +1,47 @@
+# Task 21 Release Qualification Evidence
+
+Generated: 2026-05-18T05:27:07.933Z
+Duration: 151.15s
+Test counts: 10 passed, 1 failed, 1 skipped, 12 total
+
+## Foundation
+
+- PASS Package build (13.69s): npm run build exited 0 and dist/cli.js exists with normalized generated imports.
+- PASS npm pack dry-run (1.91s): npm pack --dry-run exited 0; package size 213.6 kB; total files 480.
+- PASS Schema migration registry (1.37s): Registered migrations: 1; current state migrated; unsupported state recovered to BLOCKED.
+- FAIL Installer dry-run/install/reinstall/conflict detection (53.16s): Injected conflict regression: conflict detection failure path intentionally marked non-zero for QA.
+- PASS Doctor healthy/corrupt/partial states (44.74s): Doctor passed healthy install and failed corrupt-state plus partial-install fixtures with diagnostic codes.
+- PASS Stack detection matrix (1.61s): Detected stack matrix entries: Node TypeScript Vitest, Python pytest, Go module, Rust cargo, Empty project.
+
+## MVP
+
+- PASS Workflow smoke init/load-prd/clarify/plan/tasks/testmap/verify (11.68s): MVP workflow completed init → spec → load-prd → clarify → plan --approve → replan --approve → tasks → testmap → next → implement → verify → handoff with artifacts present.
+
+## v0.2
+
+- PASS Bugfix workflow fixture (3.01s): Bugfix fixture created regression-first and implementation tasks without unresolved reproduction questions.
+- PASS Refactor workflow fixture (4.16s): Refactor fixture created 1 task(s); characterization coverage=present; behavior changes forbidden.
+- PASS BDD coverage security CI generation fixture (9.84s): Generated CI, release notes, BDD evidence, coverage gate, and security audit; blockers=0.
+
+## v0.3
+
+- PASS Fuzz ablation drift quality fixture (3.33s): Fuzz=passed, ablation=sensitive with source restored, behaviorDrift=passed, quality=38.
+
+## v1.0 optional
+
+- SKIP Scheduler parallel execution fixture (0.00s): Skipped: v1.0 scheduler gate is optional unless HYPERFLOW_RELEASE_CHECK_V1_SCHEDULER=1 is enabled.
+
+## Skipped gates
+
+- Scheduler parallel execution fixture: Skipped: v1.0 scheduler gate is optional unless HYPERFLOW_RELEASE_CHECK_V1_SCHEDULER=1 is enabled.
+
+## Required section audit
+
+- Foundation: present
+- MVP: present
+- v0.2: present
+- v0.3: present
+- v1.0 optional: present
+- Skipped gates: present
+- Duration: present
+

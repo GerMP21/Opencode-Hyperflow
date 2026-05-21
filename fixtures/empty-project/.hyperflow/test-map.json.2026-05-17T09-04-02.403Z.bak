@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "language": null,
+  "framework": null,
+  "packageManager": null,
+  "unit": null,
+  "integration": null,
+  "bdd": null,
+  "property": null,
+  "fuzz": null,
+  "coverage": null,
+  "lint": null,
+  "typecheck": null,
+  "commands": {},
+  "missingDependencies": []
+}

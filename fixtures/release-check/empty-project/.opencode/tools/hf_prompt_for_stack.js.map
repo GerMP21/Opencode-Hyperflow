@@ -1,0 +1,2 @@
+<!-- hyperflow-managed version=1 -->
+{"version":3,"file":"hf_prompt_for_stack.js","sourceRoot":"","sources":["../../../src/templates/tools/hf_prompt_for_stack.ts"],"names":[],"mappings":"AAAA;;;;;;;;;;;;;;;;;;;;GAoBG;AAeH,MAAM,CAAC,KAAK,UAAU,cAAc,CAAC,QAA4B;IAC/D,kCAAkC;IAClC,6BAA6B;IAC7B,4BAA4B;IAC5B,kCAAkC;IAElC,MAAM,IAAI,KAAK,CAAC,iCAAiC,CAAC,CAAC;AACrD,CAAC"}

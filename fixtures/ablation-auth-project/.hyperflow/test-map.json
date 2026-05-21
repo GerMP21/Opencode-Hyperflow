@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "language": "JavaScript",
+  "framework": "node:test",
+  "packageManager": "npm",
+  "unit": "node tests/auth.test.js",
+  "integration": null,
+  "bdd": null,
+  "property": "node tests/auth.test.js",
+  "fuzz": "node tests/auth.test.js",
+  "coverage": null,
+  "lint": null,
+  "typecheck": null,
+  "commands": {},
+  "missingDependencies": []
+}

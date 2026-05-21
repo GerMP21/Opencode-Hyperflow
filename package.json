@@ -1,0 +1,81 @@
+{
+  "name": "opencode-hyperflow",
+  "version": "0.1.0",
+  "description": "Structured workflow automation for OpenCode — PRD to deployment with strict quality gates and TDD discipline.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    },
+    "./dist/*": {
+      "import": "./dist/*",
+      "types": "./dist/*"
+    },
+    "./dist/*.js": {
+      "import": "./dist/*.js",
+      "types": "./dist/*.d.ts"
+    }
+  },
+  "bin": {
+    "opencode-hyperflow": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "src/assets",
+    "README.md",
+    "docs",
+    "examples"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "ai",
+    "workflow",
+    "tdd",
+    "prd",
+    "agents",
+    "orchestration",
+    "llm",
+    "development"
+  ],
+  "license": "MIT",
+  "scripts": {
+    "clean": "node --eval \"fs.rmSync('dist', { recursive: true, force: true })\"",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src tests vitest.config.ts",
+    "test": "vitest run",
+    "build:ts": "tsc",
+    "build:assets": "node scripts/copy-assets.js",
+    "build": "npm run clean && npm run build:ts && npm run build:assets",
+    "prepublishOnly": "npm run build",
+    "release:check": "tsc --pretty false --target ES2022 --module NodeNext --moduleResolution NodeNext --types node --strict --skipLibCheck --outDir .sisyphus/release-check-runner scripts/release-check.config.ts scripts/release-check.ts && node .sisyphus/release-check-runner/release-check.js"
+  },
+  "dependencies": {
+    "@opencode-ai/plugin": "^1.15.3",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.1",
+    "@types/node": "^20.19.25",
+    "@typescript-eslint/eslint-plugin": "^8.48.0",
+    "@typescript-eslint/parser": "^8.48.0",
+    "eslint": "^9.39.1",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.48.0",
+    "vitest": "^4.0.13"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/anomalyco/opencode-hyperflow"
+  },
+  "bugs": {
+    "url": "https://github.com/anomalyco/opencode-hyperflow/issues"
+  },
+  "homepage": "https://github.com/anomalyco/opencode-hyperflow#readme"
+}

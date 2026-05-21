@@ -1,0 +1,148 @@
+{
+  "version": 1,
+  "status": "running",
+  "startedAt": "2026-05-20T02:07:18.492Z",
+  "updatedAt": "2026-05-20T02:07:20.529Z",
+  "operations": [
+    {
+      "type": "created-directory",
+      "path": ".opencode/agents"
+    },
+    {
+      "type": "created-directory",
+      "path": ".opencode/skills"
+    },
+    {
+      "type": "created-directory",
+      "path": ".opencode/tools"
+    },
+    {
+      "type": "created-directory",
+      "path": ".opencode/plugins"
+    },
+    {
+      "type": "created-directory",
+      "path": ".hyperflow/prd"
+    },
+    {
+      "type": "created-directory",
+      "path": ".hyperflow/specs"
+    },
+    {
+      "type": "created-directory",
+      "path": ".hyperflow/questions"
+    },
+    {
+      "type": "created-directory",
+      "path": ".hyperflow/decisions"
+    },
+    {
+      "type": "created-directory",
+      "path": ".hyperflow/plans"
+    },
+    {
+      "type": "created-file",
+      "path": ".opencode/agents/ablation-analyst.md"
+    },
+    {
+      "type": "created-file",
+      "path": ".opencode/agents/bdd-writer.md"
+    },
+    {
+      "type": "created-file",
+      "path": ".opencode/agents/build-engineer.md"
+    },
+    {
+      "type": "created-file",
+      "path": ".opencode/agents/context-steward.md"
+    },
+    {
+      "type": "created-file",
+      "path": ".opencode/agents/docs-librarian.md"
+    },
+    {
+      "type": "created-file",
+      "path": ".opencode/agents/fuzz-smith.md"
+    },
+    {
+      "type": "created-file",
+      "path": ".opencode/agents/hyper-conductor.md"
+    },
+    {
+      "type": "created-file",
+      "path": ".opencode/agents/planning-master.md"
+    },
+    {
+      "type": "created-file",
+      "path": ".opencode/agents/prd-ingestor.md"
+    },
+    {
+      "type": "created-file",
+      "path": ".opencode/agents/product-interviewer.md"
+    },
+    {
+      "type": "created-file",
+      "path": ".opencode/agents/release-guardian.md"
+    },
+    {
+      "type": "created-file",
+      "path": ".opencode/agents/review-sentinel.md"
+    },
+    {
+      "type": "created-file",
+      "path": ".opencode/agents/security-auditor.md"
+    },
+    {
+      "type": "created-file",
+      "path": ".opencode/agents/spec-architect.md"
+    },
+    {
+      "type": "created-file",
+      "path": ".opencode/agents/task-slicer.md"
+    },
+    {
+      "type": "created-file",
+      "path": ".opencode/agents/test-strategist.md"
+    },
+    {
+      "type": "created-file",
+      "path": ".opencode/commands/hf-ablate.md"
+    },
+    {
+      "type": "created-file",
+      "path": ".opencode/commands/hf-bugfix.md"
+    },
+    {
+      "type": "created-file",
+      "path": ".opencode/commands/hf-clarify.md"
+    },
+    {
+      "type": "created-file",
+      "path": ".opencode/commands/hf-fuzz.md"
+    },
+    {
+      "type": "created-file",
+      "path": ".opencode/commands/hf-handoff.md"
+    },
+    {
+      "type": "created-file",
+      "path": ".opencode/commands/hf-implement.md"
+    },
+    {
+      "type": "created-file",
+      "path": ".opencode/commands/hf-load-prd.md"
+    },
+    {
+      "type": "created-file",
+      "path": ".opencode/commands/hf-loop.md"
+    },
+    {
+      "type": "created-file",
+      "path": ".opencode/commands/hf-next.md"
+    },
+    {
+      "type": "created-file",
+      "path": ".opencode/commands/hf-plan.md"
+    }
+  ]
+}

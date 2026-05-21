@@ -1,0 +1,51 @@
+Task 1 verification evidence
+Date: 2026-05-17
+
+Changed files:
+- docs/architecture/opencode-contract.md
+- .sisyphus/notepads/task-1/findings.md
+- .sisyphus/evidence/task-1-opencode-contract.txt
+
+Research sources used:
+- Repo grep for `.opencode`, commands, agents, skills, tools, and plugins references.
+- Read `opencode_hyperflow_complete_prd.md:438-466` and `:557-683`.
+- Context7 library `/websites/opencode_ai` for commands, agents, skills, tools, and plugin snippets.
+- Context7 library `/websites/opencode_ai_plugins` for plugin registration and custom tools.
+- `https://opencode.ai/config.json` schema.
+- npm package metadata: `opencode-ai@1.15.3` and `@opencode-ai/plugin@1.15.3`.
+- `skill_mcp` attempted for OpenCode addon specs; no `opencode` MCP server was loaded in this environment.
+
+LSP diagnostics:
+- `docs/architecture/opencode-contract.md`: no Markdown LSP server configured, so diagnostics could not run for `.md`.
+- `.sisyphus/notepads/task-1/findings.md`: no Markdown LSP server configured, so diagnostics could not run for `.md`.
+- `.sisyphus/evidence/task-1-opencode-contract.txt`: no text LSP server configured, so diagnostics could not run for `.txt`.
+
+Required verification command:
+
+```bash
+test -s docs/architecture/opencode-contract.md && grep -E "Target OpenCode|Commands|Agents|Skills|Tools|Plugins|Unknowns" docs/architecture/opencode-contract.md && echo "Task 1 verification passed"
+```
+
+Output:
+
+```text
+## Target OpenCode
+| Commands | `.opencode/commands/*.md` | `~/.config/opencode/commands/*.md` | `hf-*.md` files invoked as `/hf-*` |
+| Agents | `.opencode/agents/*.md` | `~/.config/opencode/agents/*.md` | one markdown file per agent, filename is agent id |
+| Skills | `.opencode/skills/<name>/SKILL.md` | `~/.config/opencode/skills/<name>/SKILL.md` | one directory per skill, `SKILL.md` in all caps |
+| Tools | `.opencode/tools/*.{ts,js}` | `~/.config/opencode/tools/*.{ts,js}` | TypeScript definitions named `hf_*.ts` |
+| Plugins | `.opencode/plugins/*.{ts,js}` | `~/.config/opencode/plugins/*.{ts,js}` | TypeScript plugin modules named `hyperflow-*.ts` |
+Skills are also discovered from `.claude/skills/<name>/SKILL.md`, `.agents/skills/<name>/SKILL.md`, and their global equivalents, but HyperFlow should install only the OpenCode-native `.opencode/skills` tree.
+## Commands
+## Agents
+## Skills
+## Tools
+## Plugins
+- Documented hook examples include `tool.execute.before`, `tool.execute.after`, `command.executed`, `shell.env`, and compaction hooks. Plugins can also return a `tool` map to register custom tools with `tool({ description, args, execute })`.
+- Commands are user-invoked as slash commands derived from markdown filenames.
+- Agents are selected as primary agents, mentioned with `@agent-name`, or invoked through the task/subagent mechanism subject to `permission.task`.
+- Skills are invoked through the native `skill` tool by name after discovery from `SKILL.md` frontmatter.
+- Tools are model-invoked by registered tool name with schema-validated arguments and an execution context.
+## Unknowns
+Task 1 verification passed
+```

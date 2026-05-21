@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "phase": "TEST_STRATEGY_READY",
+  "createdAt": "2026-01-01T00:00:00.000Z",
+  "updatedAt": "2026-01-01T00:00:00.000Z",
+  "project": {
+    "name": "ablation-auth-project",
+    "root": ".",
+    "languages": ["JavaScript"],
+    "frameworks": [],
+    "packageManager": "npm",
+    "ci": null,
+    "stackStatus": "detected"
+  },
+  "activePlanId": null,
+  "currentTaskId": null,
+  "approvals": {
+    "specsApproved": true,
+    "planApproved": true,
+    "dependenciesApproved": [],
+    "records": []
+  },
+  "artifactCounters": {
+    "spec": 0,
+    "question": 0,
+    "decision": 0,
+    "plan": 0
+  },
+  "gates": {},
+  "metrics": {
+    "tasksCompleted": 0,
+    "repairLoops": 0,
+    "fuzzRuns": 0,
+    "ablationRuns": 0,
+    "planVersions": 0
+  }
+}

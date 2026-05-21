@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "gates": [
+    {
+      "id": "typecheck",
+      "name": "Type check",
+      "status": "pending",
+      "command": null,
+      "required": true,
+      "lastRunAt": null,
+      "details": null
+    },
+    {
+      "id": "lint",
+      "name": "Lint",
+      "status": "pending",
+      "command": null,
+      "required": true,
+      "lastRunAt": null,
+      "details": null
+    },
+    {
+      "id": "unit",
+      "name": "Unit tests",
+      "status": "pending",
+      "command": null,
+      "required": true,
+      "lastRunAt": null,
+      "details": null
+    },
+    {
+      "id": "coverage",
+      "name": "Coverage",
+      "status": "pending",
+      "command": null,
+      "required": false,
+      "lastRunAt": null,
+      "details": null
+    }
+  ]
+}

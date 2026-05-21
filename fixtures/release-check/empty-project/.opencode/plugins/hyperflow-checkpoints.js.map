@@ -1,0 +1,2 @@
+<!-- hyperflow-managed version=1 -->
+{"version":3,"file":"hyperflow-checkpoints.js","sourceRoot":"","sources":["../../../src/templates/plugins/hyperflow-checkpoints.ts"],"names":[],"mappings":"AAAA;;;;;;GAMG;AAEH,eAAe;IACb,IAAI,EAAE,uBAAuB;IAC7B,OAAO,EAAE,OAAO;IAEhB,UAAU;QACR,sCAAsC;IACxC,CAAC;IAED,KAAK,EAAE;QACL,mBAAmB,EAAE,GAAG,EAAE,GAAE,CAAC;QAC7B,oBAAoB,EAAE,GAAG,EAAE,GAAE,CAAC;QAC9B,iBAAiB,EAAE,GAAG,EAAE,GAAE,CAAC;KAC5B;CACF,CAAC"}

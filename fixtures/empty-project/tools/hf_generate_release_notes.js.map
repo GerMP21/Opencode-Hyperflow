@@ -1,0 +1,2 @@
+<!-- hyperflow-managed version=1 -->
+{"version":3,"file":"hf_generate_release_notes.js","sourceRoot":"","sources":["../../../src/templates/tools/hf_generate_release_notes.ts"],"names":[],"mappings":"AAAA;;;;;;GAMG;AAUH,MAAM,CAAC,KAAK,UAAU,oBAAoB,CACxC,QAAgB,EAChB,YAAoB;IAEpB,MAAM,IAAI,KAAK,CAAC,uCAAuC,CAAC,CAAC;AAC3D,CAAC"}

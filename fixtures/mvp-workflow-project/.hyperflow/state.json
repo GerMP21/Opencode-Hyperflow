@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "phase": "VERIFIED",
+  "createdAt": "2026-01-01T00:00:00.000Z",
+  "updatedAt": "2026-05-18T05:08:19.013Z",
+  "project": {
+    "name": "mvp-workflow-project",
+    "root": ".",
+    "languages": [
+      "TypeScript"
+    ],
+    "frameworks": [],
+    "packageManager": "npm",
+    "ci": null,
+    "stackStatus": "detected"
+  },
+  "activePlanId": "PLAN-0001",
+  "currentTaskId": null,
+  "approvals": {
+    "specsApproved": true,
+    "planApproved": true,
+    "dependenciesApproved": [],
+    "records": []
+  },
+  "artifactCounters": {
+    "spec": 1,
+    "question": 1,
+    "decision": 0,
+    "plan": 1
+  },
+  "gates": {
+    "specs": "passed",
+    "plans": "passed",
+    "tasks": "setup-required",
+    "test-map": "passed",
+    "lint": "setup-required",
+    "typecheck": "setup-required",
+    "unit": "passed",
+    "integration": "setup-required",
+    "bdd": "setup-required",
+    "coverage": "setup-required",
+    "property": "setup-required"
+  },
+  "metrics": {
+    "tasksCompleted": 0,
+    "repairLoops": 0,
+    "fuzzRuns": 0,
+    "ablationRuns": 0,
+    "planVersions": 1
+  }
+}

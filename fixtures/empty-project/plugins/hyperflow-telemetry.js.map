@@ -1,0 +1,2 @@
+<!-- hyperflow-managed version=1 -->
+{"version":3,"file":"hyperflow-telemetry.js","sourceRoot":"","sources":["../../../src/templates/plugins/hyperflow-telemetry.ts"],"names":[],"mappings":"AAAA;;;;;;GAMG;AAEH,eAAe;IACb,IAAI,EAAE,qBAAqB;IAC3B,OAAO,EAAE,OAAO;IAEhB,UAAU;QACR,oCAAoC;IACtC,CAAC;IAED,KAAK,EAAE;QACL,iBAAiB,EAAE,GAAG,EAAE,GAAE,CAAC;QAC3B,kBAAkB,EAAE,GAAG,EAAE,GAAE,CAAC;QAC5B,eAAe,EAAE,GAAG,EAAE,GAAE,CAAC;KAC1B;CACF,CAAC"}

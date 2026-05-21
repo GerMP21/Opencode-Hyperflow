@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "phase": "STACK_UNKNOWN",
+  "createdAt": "2026-01-01T00:00:00.000Z",
+  "updatedAt": "not-a-date",
+  "project": {
+    "name": "corrupt-project",
+    "root": ".",
+    "languages": [],
+    "frameworks": [],
+    "packageManager": null,
+    "ci": null,
+    "stackStatus": "unknown"
+  },
+  "activePlanId": "PLAN-NOT-NUMERIC",
+  "currentTaskId": null,
+  "approvals": {
+    "specsApproved": false,
+    "planApproved": false,
+    "dependenciesApproved": []
+  },
+  "artifactCounters": {
+    "spec": 0,
+    "question": 0,
+    "decision": 0,
+    "plan": 0
+  },
+  "gates": {},
+  "metrics": {
+    "tasksCompleted": 0,
+    "repairLoops": 0,
+    "fuzzRuns": 0,
+    "ablationRuns": 0,
+    "planVersions": 0
+  }
+}

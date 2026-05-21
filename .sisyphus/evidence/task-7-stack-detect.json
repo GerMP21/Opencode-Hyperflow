@@ -1,0 +1,30 @@
+{
+  "task": 7,
+  "status": "passed",
+  "implemented": [
+    "src/adapters/stack-detection.ts",
+    "src/adapters/project-conventions.ts",
+    "src/adapters/test-selection.ts",
+    "tests/adapters/stack-detection.test.ts",
+    "fixtures/typescript-vite-vitest",
+    "fixtures/python-pytest",
+    "fixtures/go-module",
+    "fixtures/rust-cargo"
+  ],
+  "verification": [
+    {
+      "command": "npm run build && npm test -- --run stack && node dist/cli.js detect-stack --target ./fixtures/typescript-vite-vitest --json && node dist/cli.js init --target ./fixtures/empty-project --json && echo \"Task 7 verification passed\"",
+      "result": "exit 0",
+      "evidence": "Vitest reported 1 test file passed / 5 tests passed; detect-stack returned TypeScript + Vite + Vitest; init returned STACK_UNKNOWN with Q-0001 and test-map with no dependency installation; final marker printed Task 7 verification passed."
+    },
+    {
+      "command": "lsp_diagnostics on changed TypeScript files",
+      "result": "zero errors",
+      "evidence": "stack-detection.ts, project-conventions.ts, test-selection.ts, cli/index.ts, and stack-detection.test.ts reported no LSP errors."
+    }
+  ],
+  "notes": [
+    "Detection and test selection report missing dependency lists but do not install packages.",
+    "Generated fixture state from the init verification command was cleaned after evidence capture to keep fixtures stable."
+  ]
+}

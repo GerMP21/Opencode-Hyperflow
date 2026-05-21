@@ -1,0 +1,1 @@
+{"name":"mvp-workflow-project","devDependencies":{"typescript":"latest","vitest":"latest"},"scripts":{"test":"node -e \"process.exit(0)\""}}

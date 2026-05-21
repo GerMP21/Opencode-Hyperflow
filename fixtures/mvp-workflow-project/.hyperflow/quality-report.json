@@ -1,0 +1,122 @@
+{
+  "version": 1,
+  "overall": "warning",
+  "gates": [
+    {
+      "id": "specs",
+      "name": "Atomic specs",
+      "status": "passed",
+      "command": null,
+      "required": true,
+      "lastRunAt": "2026-05-18T05:08:18.610Z",
+      "details": "Found 1 spec artifact(s). Evidence: .hyperflow/specs/"
+    },
+    {
+      "id": "plans",
+      "name": "Active plan",
+      "status": "passed",
+      "command": null,
+      "required": true,
+      "lastRunAt": "2026-05-18T05:08:18.610Z",
+      "details": "Active plan PLAN-0001. Evidence: .hyperflow/plans/PLAN-0001.md"
+    },
+    {
+      "id": "tasks",
+      "name": "Task graph",
+      "status": "setup-required",
+      "command": null,
+      "required": true,
+      "lastRunAt": "2026-05-18T05:08:18.610Z",
+      "details": "No tasks.json found. Run hf-tasks."
+    },
+    {
+      "id": "test-map",
+      "name": "Test map",
+      "status": "passed",
+      "command": null,
+      "required": true,
+      "lastRunAt": "2026-05-18T05:08:18.610Z",
+      "details": "Evidence: .hyperflow/test-map.json"
+    },
+    {
+      "id": "lint",
+      "name": "Lint",
+      "status": "setup-required",
+      "command": null,
+      "required": false,
+      "lastRunAt": "2026-05-18T05:08:18.644Z",
+      "details": "No command is configured for this quality gate."
+    },
+    {
+      "id": "typecheck",
+      "name": "Type check",
+      "status": "setup-required",
+      "command": null,
+      "required": false,
+      "lastRunAt": "2026-05-18T05:08:18.644Z",
+      "details": "No command is configured for this quality gate."
+    },
+    {
+      "id": "unit",
+      "name": "Unit tests",
+      "status": "passed",
+      "command": "npm test",
+      "required": true,
+      "lastRunAt": "2026-05-18T05:08:18.956Z",
+      "details": "Passed in 312ms. Evidence: .hyperflow/verification/unit.log"
+    },
+    {
+      "id": "integration",
+      "name": "Integration tests",
+      "status": "setup-required",
+      "command": null,
+      "required": false,
+      "lastRunAt": "2026-05-18T05:08:18.985Z",
+      "details": "No command is configured for this quality gate."
+    },
+    {
+      "id": "bdd",
+      "name": "BDD tests",
+      "status": "setup-required",
+      "command": null,
+      "required": false,
+      "lastRunAt": "2026-05-18T05:08:18.985Z",
+      "details": "No command is configured for this quality gate."
+    },
+    {
+      "id": "coverage",
+      "name": "Coverage",
+      "status": "setup-required",
+      "command": null,
+      "required": false,
+      "lastRunAt": "2026-05-18T05:08:18.985Z",
+      "details": "No command is configured for this quality gate."
+    },
+    {
+      "id": "property",
+      "name": "Property/fuzz smoke",
+      "status": "setup-required",
+      "command": null,
+      "required": false,
+      "lastRunAt": "2026-05-18T05:08:18.985Z",
+      "details": "No command is configured for this quality gate."
+    }
+  ],
+  "failures": [],
+  "warnings": [
+    "tasks: No tasks.json found. Run hf-tasks.",
+    "lint: No command is configured for this quality gate.",
+    "typecheck: No command is configured for this quality gate.",
+    "integration: No command is configured for this quality gate.",
+    "bdd: No command is configured for this quality gate.",
+    "coverage: No command is configured for this quality gate.",
+    "property: No command is configured for this quality gate."
+  ],
+  "recommendations": [
+    "Complete setup-required gates before treating the project as ship-ready."
+  ],
+  "logs": {
+    "unit": ".hyperflow/verification/unit.log"
+  },
+  "generatedAt": "2026-05-18T05:08:18.985Z"
+}

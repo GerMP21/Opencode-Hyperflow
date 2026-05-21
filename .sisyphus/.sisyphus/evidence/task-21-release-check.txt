@@ -1,0 +1,80 @@
+# Task 21 Release Qualification Evidence
+
+Generated: 2026-05-17T18:01:53.049Z
+Duration: 13.75s
+Test counts: 0 passed, 11 failed, 1 skipped, 12 total
+
+## Foundation
+
+- FAIL Package build (12.83s): Expected path to exist: /mnt/c/Users/usuario/Documents/Projects/opencode-hyperflow/.sisyphus/dist/cli.js; ENOENT: no such file or directory, stat '/mnt/c/Users/usuario/Documents/Projects/opencode-hyperflow/.sisyphus/dist/cli.js'
+- FAIL npm pack dry-run (0.36s): npm pack --dry-run exited 254; stdout=; stderr=npm error code ENOENT
+npm error syscall open
+npm error path /mnt/c/Users/usuario/Documents/Projects/opencode-hyperflow/.sisyphus/package.json
+npm error errno -2
+npm error enoent Could not read package.json: Error: ENOENT: no such file or directory, open '/mnt/c/Users/usuario/Documents/Projects/opencode-hyperflow/.sisyphus/package.json'
+npm error enoent This is related to npm not being able to find a file.
+npm error enoent
+npm error A complete log of this run can be found in: /home/german/.npm/_logs/2026-05-17T18_01_52_233Z-debug-0.log
+
+- FAIL Schema migration registry (0.01s): Cannot find module '/mnt/c/Users/usuario/Documents/Projects/opencode-hyperflow/.sisyphus/dist/core/schemas/index.js' imported from /mnt/c/Users/usuario/Documents/Projects/opencode-hyperflow/.sisyphus/release-check-runner/release-check.js
+- FAIL Installer dry-run/install/reinstall/conflict detection (0.06s): Failed to parse JSON output: Unexpected end of JSON input
+
+- FAIL Doctor healthy/corrupt/partial states (0.06s): Failed to parse JSON output: Unexpected end of JSON input
+
+- FAIL Stack detection matrix (0.09s): Node TypeScript Vitest detect-stack exited 1; stdout=; stderr=node:internal/modules/cjs/loader:1451
+  throw err;
+  ^
+
+Error: Cannot find module '/mnt/c/Users/usuario/Documents/Projects/opencode-hyperflow/.sisyphus/dist/cli.js'
+    at Module._resolveFilename (node:internal/modules/cjs/loader:1448:15)
+    at defaultResolveImpl (node:internal/modules/cjs/loader:1059:19)
+    at resolveForCJSWithHooks (node:internal/modules/cjs/loader:1064:22)
+    at Module._load (node:internal/modules/cjs/loader:1234:25)
+    at TracingChannel.traceSync (node:diagnostics_channel:328:14)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:245:24)
+    at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:154:5)
+    at node:internal/main/run_main_module:33:47 {
+  code: 'MODULE_NOT_FOUND',
+  requireStack: []
+}
+
+Node.js v24.13.1
+
+
+## MVP
+
+- FAIL Workflow smoke init/load-prd/plan/tasks/testmap (0.06s): Failed to parse JSON output: Unexpected end of JSON input
+
+
+## v0.2
+
+- FAIL Bugfix workflow fixture (0.06s): Failed to parse JSON output: Unexpected end of JSON input
+
+- FAIL Refactor workflow fixture (0.06s): Failed to parse JSON output: Unexpected end of JSON input
+
+- FAIL BDD coverage security CI generation fixture (0.07s): Failed to parse JSON output: Unexpected end of JSON input
+
+
+## v0.3
+
+- FAIL Fuzz ablation drift quality fixture (0.07s): Failed to parse JSON output: Unexpected end of JSON input
+
+
+## v1.0 optional
+
+- SKIP Scheduler parallel execution fixture (0.00s): Skipped: v1.0 scheduler gate is optional unless HYPERFLOW_RELEASE_CHECK_V1_SCHEDULER=1 is enabled.
+
+## Skipped gates
+
+- Scheduler parallel execution fixture: Skipped: v1.0 scheduler gate is optional unless HYPERFLOW_RELEASE_CHECK_V1_SCHEDULER=1 is enabled.
+
+## Required section audit
+
+- Foundation: present
+- MVP: present
+- v0.2: present
+- v0.3: present
+- v1.0 optional: present
+- Skipped gates: present
+- Duration: present
+

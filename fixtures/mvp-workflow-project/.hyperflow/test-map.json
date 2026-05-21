@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "language": "TypeScript",
+  "framework": "Vitest",
+  "packageManager": "npm",
+  "unit": "npm test",
+  "integration": null,
+  "bdd": null,
+  "property": null,
+  "fuzz": null,
+  "coverage": null,
+  "lint": null,
+  "typecheck": null,
+  "commands": {},
+  "missingDependencies": []
+}
