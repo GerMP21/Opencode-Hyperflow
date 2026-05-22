@@ -311,82 +311,26 @@ Step 7: User Output
 User sees the formatted response and next steps.
 ```
 
-## Migration Strategy: From Current to OpenCode-Native
+## Source Structure
 
-### What Changes
-
-**Before (Incorrect Assumption)**:
 ```
-User → OpenCode CLI → HyperFlow TypeScript Agent → LLM → Result
-```
-HyperFlow tries to orchestrate the LLM with TypeScript classes.
-
-**After (Correct OpenCode Pattern)**:
-```
-User → OpenCode → LLM → HyperFlow Tools → LLM → Result
-```
-OpenCode's LLM orchestrates, HyperFlow provides deterministic tools.
-
-### What to Remove
-
-1. ❌ `src/core/invocation/` - AgentInvoker layer (not needed)
-2. ❌ `HyperConductor.orchestrate()` - Replace with agent prompts
-3. ❌ Command execution logic in `src/workflows/commands/` - Replace with command templates
-4. ❌ Direct agent-to-class delegation patterns
-
-### What to Transform
-
-**Commands**: Convert TypeScript command handlers to Markdown command templates
-```typescript
-// BEFORE: src/workflows/commands/load-prd.ts handler
-// AFTER: .opencode/commands/hf-load-prd.md template
-```
-
-**Tools**: Keep business logic, wrap as OpenCode tools
-```typescript
-// BEFORE: src/tools/prd.ts exports functions
-// AFTER: .opencode/tools/hf_ingest_prd.ts exports tool({...})
-```
-
-**Agents**: Convert from TypeScript classes to Markdown prompts
-```typescript
-// BEFORE: src/agents/prd-ingestor.ts class
-// AFTER: .opencode/agents/prd-ingestor.md prompt
-```
-
-### What to Keep (as tool implementations)
-
-1. ✅ Core business logic from `src/tools/`
-2. ✅ Schema definitions from `src/core/schemas/`
-3. ✅ Stack detection from `src/adapters/`
-4. ✅ File I/O utilities from `src/core/artifacts/`
-5. ✅ State management logic
-
-### Implementation Phases
-
-**Phase 1: Tool Migration**
-- Convert `src/tools/*.ts` to `.opencode/tools/*.ts`
-- Use `tool()` helper from `@opencode-ai/plugin`
-- Keep existing logic, change exports
-
-**Phase 2: Command Templates**
-- Create `.opencode/commands/hf-*.md` for each HyperFlow command
-- Write prompt templates that guide LLM tool usage
-- Reference tools by name in prompts
-
-**Phase 3: Agent Definitions**
-- Create `.opencode/agents/*.md` for specialized agents
-- Define when to use each agent
-- Set appropriate permissions and models
-
-**Phase 4: Skills**
-- Package reusable workflows as `.opencode/skills/*/SKILL.md`
-- Load via `skill` tool in agents
-
-**Phase 5: Plugin Registration**
-- Create `.opencode/plugins/hyperflow.ts`
-- Register tools, hooks, event handlers
-- Handle installation/setup
+src/
+├── assets/opencode/     # Assets installed to .opencode/ by the CLI
+│   ├── agents/          # 11 agent markdown definitions
+│   ├── commands/        # 21 command prompt templates
+│   ├── skills/          # 16 skill directories (each with SKILL.md)
+│   ├── tools/           # 37 tool TypeScript wrappers
+│   └── plugins/         # 7 plugin modules
+├── adapters/            # Stack detection, project conventions, test selection
+├── core/
+│   ├── artifacts/       # ArtifactRepository, atomic writes, ID allocation
+│   └── schemas/         # Zod schemas: State, Task, Spec, Plan, TestMap
+├── installer/           # installHyperflow, doctor, conflict policy, template renderer
+├── tools/               # TypeScript implementations called by tool wrappers
+├── workflows/commands/  # Typed command runners: runInitCommand, runPlanCommand, etc.
+├── agents/              # TypeScript agent implementations
+├── cli.ts               # CLI entry point
+└── index.ts             # Package library exports
 
 ## Best Practices
 
@@ -416,99 +360,111 @@ Tools receive context (directory, worktree, agent, session). Use it to locate fi
 
 ## Testing Strategy
 
-### Tool Tests
-Test deterministic tool logic:
-```typescript
-test("hf_ingest_prd parses markdown correctly", async () => {
-  const result = await hf_ingest_prd({ prdPath: "test.md" });
-  expect(result.sections).toHaveLength(5);
-});
+Tests live in `tests/` and use Vitest. The test suite covers:
+
+- **Workflow commands** (`tests/workflows/`): `runInitCommand`, `runLoadPrdCommand`, `runSpecCommand`, `runStatusCommand`, `runResetCommand`, and all phase-specific commands (plan, tasks, testmap, verify, clarify, review).
+- **Core kernel** (`tests/core/workflow/kernel.test.ts`): Phase enforcement, illegal transition rejection, approval gate logic.
+- **Installer** (`tests/installer/`): `installHyperflow` conflict policy, idempotency, symlink protection, dry-run, minimal mode, partial-install recovery. Doctor checks: asset counts, state validity, stack status.
+- **Tools** (`tests/tools/`): Fuzz runner (smoke/deep modes), ablation analyst (restore-after-ablation).
+- **Template inventory** (`tests/templates/`): Agent/command/skill frontmatter validation and count assertions.
+
+All 113 tests pass. Run them with:
+```bash
+npm test
 ```
 
-### Agent Tests
-Test agent prompt effectiveness:
-```typescript
-test("prd-ingestor agent extracts specs correctly", async () => {
-  const response = await simulateAgent("prd-ingestor", {
-    prompt: "Load PRD: test.md",
-    tools: [hf_ingest_prd, hf_atomize_prd],
-  });
-  expect(response.toolCalls).toContain("hf_ingest_prd");
-});
-```
-
-### Integration Tests
-Test complete command flows:
-```typescript
-test("/hf-load-prd end-to-end", async () => {
-  await runCommand("/hf-load-prd test.md");
-  expect(fileExists(".hyperflow/specs/SPEC-0001.md")).toBe(true);
-});
-```
-
-## File Structure
+## Installed File Structure
 
 ```
-.opencode/
-├── commands/           # Slash command templates (21 commands)
-│   ├── hf-init.md              # Initialize workflow
-│   ├── hf-load-prd.md          # Ingest PRD
-│   ├── hf-plan.md              # Generate plan
-│   ├── hf-implement.md         # Implement task
-│   ├── hf-verify.md            # Run quality gates
-│   └── ... (16 more commands)
-├── agents/            # Agent prompt configurations (8 core agents)
-│   ├── hyper-conductor.md      # Primary orchestrator
-│   ├── prd-ingestor.md         # PRD processing
-│   ├── planning-master.md      # Plan generation
-│   ├── task-slicer.md          # Task breakdown
-│   ├── build-engineer.md       # TDD implementation
-│   ├── review-sentinel.md      # Code review
-│   ├── test-strategist.md      # Test strategy
-│   └── security-auditor.md     # Security scanning
-├── tools/             # Custom tool implementations (32 tools)
-│   ├── hf_ingest_prd.ts        # PRD ingestion
-│   ├── hf_atomize_prd.ts       # PRD atomization
-│   ├── hf_write_atomic_spec.ts # Write specifications
-│   ├── hf_write_plan.ts        # Plan generation
-│   ├── hf_write_tasks.ts       # Task creation
-│   ├── hf_run_tests.ts         # Test execution
-│   ├── hf_verify_project.ts    # Quality verification
-│   ├── hf_security_audit.ts    # Security scanning
-│   └── ... (24 more tools)
-├── skills/            # Reusable workflow instructions (3 core skills)
-│   ├── prd-atomization/        # PRD breakdown guidelines
-│   │   └── SKILL.md
-│   ├── tdd-workflow/           # TDD red-green-refactor
-│   │   └── SKILL.md
-│   └── workflow-gates/         # Quality gate reference
-│       └── SKILL.md
-└── plugins/
-    └── hyperflow.ts   # Plugin entry point
+.opencode/                         # Installed by: npx opencode-hyperflow install
+├── agents/                        # 11 agent prompt configurations
+│   ├── hyper-conductor.md         # Primary orchestrator
+│   ├── spec-architect.md          # Atomic spec writer
+│   ├── prd-ingestor.md            # PRD processing
+│   ├── planning-master.md         # Plan generation
+│   ├── task-slicer.md             # Task breakdown
+│   ├── build-engineer.md          # TDD implementation
+│   ├── review-sentinel.md         # Code review
+│   ├── test-strategist.md         # Test strategy
+│   ├── security-auditor.md        # Security scanning
+│   ├── ablation-analyst.md        # Test sensitivity checks
+│   └── context-steward.md         # Compact handoffs
+├── commands/                      # 21 slash command templates
+│   ├── hf-init.md
+│   ├── hf-load-prd.md
+│   ├── hf-spec.md
+│   ├── hf-plan.md / hf-replan.md
+│   ├── hf-tasks.md / hf-testmap.md
+│   ├── hf-implement.md / hf-loop.md / hf-next.md
+│   ├── hf-verify.md / hf-review.md
+│   ├── hf-bugfix.md / hf-refactor.md
+│   ├── hf-fuzz.md / hf-ablate.md
+│   ├── hf-ship.md / hf-handoff.md
+│   ├── hf-status.md / hf-reset.md / hf-clarify.md
+├── skills/                        # 16 reusable skill directories
+│   ├── prd-normalizer/SKILL.md
+│   ├── prd-atomizer/SKILL.md
+│   ├── acceptance-criteria-writer/SKILL.md
+│   ├── task-dag-builder/SKILL.md
+│   ├── test-library-selector/SKILL.md
+│   ├── aat-test-writer/SKILL.md
+│   ├── tdd-red-green-refactor/SKILL.md
+│   ├── minimal-diff-editor/SKILL.md
+│   ├── context-budgeter/SKILL.md
+│   ├── failure-log-compressor/SKILL.md
+│   ├── handoff-writer/SKILL.md
+│   ├── stack-questionnaire/SKILL.md
+│   ├── dependency-questionnaire/SKILL.md
+│   ├── prd-atomization/SKILL.md
+│   ├── tdd-workflow/SKILL.md
+│   └── workflow-gates/SKILL.md
+├── tools/                         # 37 tool wrappers (call into npm package)
+│   ├── hf_detect_stack.ts
+│   ├── hf_prompt_for_stack.ts
+│   ├── hf_read_state.ts / hf_write_state.ts
+│   ├── hf_ingest_prd.ts / hf_atomize_prd.ts
+│   ├── hf_write_atomic_spec.ts / _question.ts / _decision.ts
+│   ├── hf_write_plan.ts / hf_activate_plan.ts / hf_validate_plan.ts
+│   ├── hf_write_tasks.ts / hf_next_task.ts
+│   ├── hf_select_tests.ts / hf_run_tests.ts / hf_parse_failures.ts
+│   ├── hf_run_lint.ts / hf_run_typecheck.ts / hf_run_coverage.ts
+│   ├── hf_run_fuzz.ts / hf_run_ablation.ts / hf_run_bdd.ts
+│   ├── hf_score_quality.ts / hf_security_audit.ts
+│   ├── hf_detect_spec_drift.ts / hf_detect_behavior_drift.ts
+│   ├── hf_generate_ci.ts / hf_generate_release_notes.ts
+│   └── hf_handoff.ts / hf_compact_context.ts / ...
+└── plugins/                       # 7 plugin modules
+    ├── hyperflow.ts               # Main plugin (hooks + tool registration)
+    ├── hyperflow-core.ts          # Workflow state machine
+    ├── hyperflow-router.ts        # Command → agent routing
+    ├── hyperflow-context.ts       # Token-efficient context packs
+    ├── hyperflow-permissions.ts   # Phase-aware permission policy
+    ├── hyperflow-checkpoints.ts   # Human approval gates
+    └── hyperflow-telemetry.ts     # Workflow performance metrics
 
-.hyperflow/            # State storage (created by tools)
-├── state.json
-├── specs/
-├── questions/
-├── decisions/
-├── plans/
-└── tasks.json
+.hyperflow/                        # Created on first install / /hf-init
+├── state.json                     # Workflow phase, stack, counters, metrics
+├── prd/                           # Source PRD + index.json
+├── specs/                         # SPEC-*.md atomic specifications
+├── questions/                     # Q-*.md open questions
+├── decisions/                     # DEC-*.md accepted decisions
+├── plans/                         # PLAN-*.md versioned plans
+└── verification/                  # Test logs, coverage, security review
 ```
 
 ## Summary
 
 **HyperFlow extends OpenCode with:**
-1. **Commands** - User-facing slash commands (`/hf-*`) as prompt templates
-2. **Agents** - Specialized LLM configurations for workflow tasks
-3. **Tools** - Deterministic TypeScript implementations of workflow operations
-4. **Skills** - Reusable workflow instructions loaded on demand
-5. **Plugins** - Event hooks and tool registration
+1. **21 Commands** - User-facing `/hf-*` slash commands as prompt templates
+2. **11 Agents** - Specialized LLM configurations for each workflow phase
+3. **37 Tools** - Deterministic TypeScript implementations the LLM calls
+4. **16 Skills** - Reusable workflow instructions loaded on demand
+5. **7 Plugin modules** - Event hooks, routing, permission gates, context packs
 
 **The LLM is the orchestrator. HyperFlow provides the capabilities.**
 
-This is the OpenCode-native way to build AI-powered workflow automation.
+Install with one command, then run `/hf-init` inside OpenCode to begin.
 
 ---
 
 *Architecture based on OpenCode documentation (May 2026)*
-*Key Insight: LLM orchestrates via prompts and decides when to call tools. Tools provide deterministic capabilities.*

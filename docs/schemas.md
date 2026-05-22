@@ -534,13 +534,13 @@ Run hf-ship to prepare release artifacts.
 
 ## Schema Versioning
 
-**Current Schema Version**: 1
+**Current Schema Version**: 1 (as of `opencode-hyperflow` v0.1.0)
 
 ### Version Compatibility
 
 | Schema | Compatible CLI Versions |
 |--------|-------------------------|
-| 1 | 0.0.1-alpha.1 and later |
+| 1 | 0.1.0 and later |
 
 ### Migration Policy
 
@@ -561,5 +561,5 @@ Check the `version` field in:
 Or run:
 
 ```bash
-opencode-hyperflow doctor --json | jq '.schemaVersion'
+npx opencode-hyperflow doctor --json | jq '.schemaVersion'
 ```

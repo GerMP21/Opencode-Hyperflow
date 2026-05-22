@@ -6,7 +6,7 @@ Guide for managing schema migrations, version upgrades, and rollbacks.
 
 ### Current Version
 
-**Schema Version**: 1
+**Schema Version**: 1 (current as of `opencode-hyperflow` v0.1.0)
 
 The schema version is stored in:
 - `state.json`: `version` field
@@ -16,9 +16,9 @@ The schema version is stored in:
 
 ### Version History
 
-| Version | Introduced | Changes |
-|---------|------------|---------|
-| 1 | 0.0.1-alpha.1 | Initial schema |
+| Version | Introduced In | Changes |
+|---------|--------------|---------|
+| 1 | 0.1.0 | Initial schema — all core artifacts |
 
 ## Migration Policy
 
@@ -210,7 +210,7 @@ Older CLIs cannot read newer schemas:
 
 ```bash
 # Schema version 2, CLI version 0.0.1-alpha.1
-opencode-hyperflow status
+/hf-status (inside OpenCode)
 # Error: Schema version 2 not supported. Please upgrade CLI.
 ```
 
@@ -220,24 +220,24 @@ Newer CLIs can read older schemas:
 
 ```bash
 # Schema version 1, CLI version 0.1.x
-opencode-hyperflow status
+/hf-status (inside OpenCode)
 # OK: Auto-migrates schema 1 to 2
 ```
 
 ## Upgrade Procedures
 
-### Upgrading HyperFlow CLI
+### Upgrading HyperFlow
 
 ```bash
-# Check current version
-opencode-hyperflow --version
+# Re-run the installer to upgrade to the latest version
+npx opencode-hyperflow@latest install
 
-# Upgrade globally
-npm install -g opencode-hyperflow@latest
+# The installer detects managed files (hyperflow-managed version=N markers)
+# and updates them when the managed version is newer.
+# User-modified files are refused unless --force is passed.
 
-# Verify upgrade
-opencode-hyperflow --version
-opencode-hyperflow doctor
+# Verify the upgrade
+npx opencode-hyperflow doctor
 ```
 
 ### Post-Upgrade Validation
@@ -245,17 +245,14 @@ opencode-hyperflow doctor
 After upgrading:
 
 ```bash
-# 1. Check for pending migrations
-opencode-hyperflow doctor
+# 1. Check installation health
+npx opencode-hyperflow doctor
 
-# 2. Review migration plan (if any)
-opencode-hyperflow doctor --json | jq '.migrations.pending'
+# 2. Run inside OpenCode to check state
+/hf-status
 
-# 3. Apply migrations (with approval if needed)
-opencode-hyperflow doctor --migrate --approve
-
-# 4. Verify all artifacts
-opencode-hyperflow verify
+# 3. If artifacts have schema issues, run doctor in JSON mode
+npx opencode-hyperflow doctor --json
 ```
 
 ## Cross-Version Workflows
@@ -267,11 +264,11 @@ Different projects may use different schema versions:
 ```bash
 # Project A uses schema v1
 cd project-a
-opencode-hyperflow status  # Uses schema v1
+/hf-status (inside OpenCode)  # Uses schema v1
 
 # Project B uses schema v2
 cd ../project-b
-opencode-hyperflow status  # Auto-migrates to v2
+/hf-status (inside OpenCode)  # Auto-migrates to v2
 ```
 
 ### Locking Schema Version
@@ -326,13 +323,13 @@ Create manual backup before risky operations:
 
 ```bash
 # Create timestamped backup
-opencode-hyperflow backup create --name "before-major-refactor"
+# no backup CLI command — use git: git add .hyperflow && git commit -m "before-major-refactor"
 
 # List backups
-opencode-hyperflow backup list
+ls .hyperflow/backups/
 
 # Restore backup
-opencode-hyperflow backup restore before-major-refactor
+# Restore from git: git checkout <commit> -- .hyperflow/
 ```
 
 ## Migration Testing
@@ -350,8 +347,8 @@ cd my-project-test
 opencode-hyperflow doctor --migrate --approve
 
 # 3. Verify functionality
-opencode-hyperflow verify
-opencode-hyperflow status
+/hf-verify (inside OpenCode)
+/hf-status (inside OpenCode)
 
 # 4. If successful, apply to production
 cd ../my-project
@@ -367,7 +364,7 @@ Test migrations with fixtures:
 opencode-hyperflow doctor --target ./fixtures/v1-project --migrate
 
 # Verify migrated data
-opencode-hyperflow status --target ./fixtures/v1-project
+/hf-status (inside OpenCode) --target ./fixtures/v1-project
 ```
 
 ## Troubleshooting Migrations
@@ -415,7 +412,7 @@ npm install -g opencode-hyperflow@latest
 
 ### Before Major Changes
 
-1. **Create backup**: `opencode-hyperflow backup create`
+1. **Create backup**: `git add .hyperflow && git commit -m "backup"`
 2. **Commit to git**: `git add .hyperflow && git commit`
 3. **Test migration**: Use a copy of the project
 4. **Review changes**: Check migration plan in doctor output

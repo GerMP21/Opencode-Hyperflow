@@ -79,43 +79,45 @@ When `--force` is used:
 
 ## Command-Specific Safety
 
-### Install Command (`hf-init`)
+### Install Command (`npx opencode-hyperflow install`)
 
 **Conflict Behavior**:
 ```bash
-# Default: refuse conflicts
-opencode-hyperflow init
-# Error: Conflicts detected in .opencode/commands/hf-init.md
+# Default: refuse conflicts with user-modified files
+npx opencode-hyperflow install
+# Warning: Conflicts detected — run with --force to overwrite
 
-# Preview changes
-opencode-hyperflow init --dry-run
+# Preview changes without writing
+npx opencode-hyperflow install --dry-run
 
-# Force with backup
-opencode-hyperflow init --force
+# Force overwrite (creates backups of conflicting files first)
+npx opencode-hyperflow install --force
+
+# Check installation health
+npx opencode-hyperflow doctor
 ```
 
 **Protected Files**:
-- `.opencode/**` managed assets
-- `.hyperflow/state.json` canonical state
-- User files outside `.opencode/` and `.hyperflow/`
+- `.opencode/**` managed assets — tracked via `hyperflow-managed version=1` markers
+- `.hyperflow/state.json` canonical state — never overwritten by installer
+- User files modified after install — refused unless `--force`
 
-### Reset Command (`hf-reset`)
+### Reset Command (`/hf-reset`)
 
-**Modes and Safety**:
+**Modes and Safety** (run inside OpenCode):
 
 | Mode | Approval Required | Scope |
 |------|-------------------|-------|
-| `soft` | No | Reset task statuses only |
-| `tasks` | No | Clear tasks, keep specs |
-| `full` | Yes (`--approve`) | Reset all artifacts |
+| `soft` | No | Back up and clear transient logs |
+| `task` | No | Reset only the current task state |
+| `full` | Yes (explicit user approval) | Back up state and clear everything |
 
-```bash
-# Safe resets
-opencode-hyperflow reset soft
-opencode-hyperflow reset tasks
-
-# Destructive reset requires approval
-opencode-hyperflow reset full --approve
+```
+# Inside OpenCode:
+/hf-reset             # prompted for mode
+/hf-reset soft        # safe: clears logs
+/hf-reset task        # clears current task
+/hf-reset full        # requires confirmation — backs up state first
 ```
 
 ### Plan Commands (`hf-plan`, `hf-replan`)
@@ -137,17 +139,15 @@ opencode-hyperflow reset full --approve
 - After 3 failures, task marked as blocked
 - Requires manual intervention or replanning
 
-### Ship Command (`hf-ship`)
+### Ship Command (`/hf-ship`)
 
-**Deployment Gate**:
-```bash
-# Generate artifacts only
-opencode-hyperflow ship
+**Deployment Gate** (run inside OpenCode):
 
-# Attempt deploy (requires approval)
-opencode-hyperflow ship --deploy
-# Error: Deploy approval required
 ```
+/hf-ship             # Generate CI/CD and release artifacts only — no deploy
+```
+
+HyperFlow never deploys to production automatically. `/hf-ship` generates CI config, release notes, and rollback checklists as files. Actual deployment is left to the user.
 
 ### Bugfix Command (`hf-bugfix`)
 
@@ -334,16 +334,21 @@ HyperFlow avoids storing secrets in:
 ### Recovery from Corrupt State
 
 ```bash
-# Check state validity
-opencode-hyperflow doctor
+# Check installation health and state validity
+npx opencode-hyperflow doctor
 
-# Restore from backup
-# (Backups in .hyperflow/backups/)
-cp .hyperflow/backups/YYYY-MM-DD-HH-MM-SS/state.json .hyperflow/
+# Restore state.json from the partial-install recovery record (if present)
+# Recovery records are at .hyperflow/install-recovery.json
+# Running install again auto-rolls back any interrupted install:
+npx opencode-hyperflow install
 
-# Or reset and start over
-opencode-hyperflow reset full --approve
-opencode-hyperflow init
+# Manual state restore: .hyperflow/state.json can be edited directly,
+# as long as the JSON matches the State schema (see docs/schemas.md).
+
+# Last resort: full reset (run inside OpenCode)
+/hf-reset full
+# Then re-initialize
+/hf-init
 ```
 
 ### Clearing Locks
@@ -351,11 +356,12 @@ opencode-hyperflow init
 If a lock file is stale:
 
 ```bash
-# Remove lock file manually
+# The lock file is .hyperflow/.state.lock (if it exists)
+# Remove manually if the process that created it is no longer running:
 rm .hyperflow/.state.lock
 
 # Verify state
-opencode-hyperflow doctor
+npx opencode-hyperflow doctor
 ```
 
 ## Compliance

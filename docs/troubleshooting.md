@@ -1,559 +1,512 @@
 # Troubleshooting Guide
 
-Common issues and solutions for HyperFlow.
+This guide covers common problems encountered when installing or using HyperFlow, with accurate solutions. For context on how HyperFlow commands work, see [Architecture](architecture.md).
 
-## Doctor Command
+## Terminology Recap
 
-The `doctor` command diagnoses HyperFlow installation and state issues.
+| Term | What it is |
+|------|-----------|
+| `npx opencode-hyperflow install` | CLI command — installs HyperFlow files into your project |
+| `npx opencode-hyperflow doctor` | CLI command — checks installation health |
+| `/hf-init`, `/hf-plan`, etc. | Slash commands — typed inside OpenCode's chat interface |
+| `@hyper-conductor` | Agent — invoked by typing `@agent-name` in OpenCode |
 
-### Basic Usage
+The CLI (`npx opencode-hyperflow`) handles **installation only**. All workflow operations (`/hf-*`) run **inside OpenCode**.
 
-```bash
-# Human-readable output
-opencode-hyperflow doctor
+---
 
-# JSON output for scripting
-opencode-hyperflow doctor --json
+## Installation Issues
 
-# Specific target directory
-opencode-hyperflow doctor --target ./my-project
-```
+### "HyperFlow not installed" — assets missing from `.opencode/`
 
-### Doctor Checks
+**Symptom**: OpenCode doesn't recognize `/hf-*` commands, or `doctor` reports missing assets.
 
-| Check | Description | Severity |
-|-------|-------------|----------|
-| OpenCode Config | `.opencode/` exists and is valid | Warning |
-| Asset Counts | Agents, commands, skills, tools, plugins | Error |
-| State File | `.hyperflow/state.json` exists and valid | Error |
-| Schema Version | State schema version supported | Error |
-| Phase Validity | Current phase is valid | Error |
-| Stack Detection | Stack detected or question exists | Warning |
-| Git Repository | Git repo initialized | Info |
-| Quality Gates | Gates configured | Warning |
-| Pending Migrations | Schema migrations available | Warning |
-
-### Sample Output
-
-```bash
-$ opencode-hyperflow doctor
-
-HyperFlow Doctor
-================
-
-✓ OpenCode configuration found
-  └─ 16 agents, 21 commands, 34 skills, 36 tools, 6 plugins
-
-✓ State file valid
-  └─ Schema version: 1
-  └─ Phase: PLAN_CONFIRMED
-
-✓ Git repository detected
-
-✓ Stack detected
-  └─ TypeScript, Node.js, Vitest
-
-⚠ Pending migrations
-  └─ Migration MIG-0001 available (v1 → v2)
-  └─ Run: opencode-hyperflow doctor --migrate
-
-─────────────────────────
-Status: Healthy (1 warning)
-```
-
-## Common Issues
-
-### Issue: "HyperFlow is not initialized"
-
-**Error**:
-```
-Error: HyperFlow is not initialized: run hf-init before hf-implement.
-```
-
-**Cause**: Commands run before `hf-init`
+**Cause**: HyperFlow was not installed, or was installed to the wrong directory.
 
 **Solution**:
 ```bash
-# Initialize HyperFlow
-opencode-hyperflow init
+# Install into the current project directory
+npx opencode-hyperflow install
 
-# Verify initialization
-opencode-hyperflow status
+# Verify installation
+npx opencode-hyperflow doctor
 ```
 
-### Issue: "Conflicts detected during install"
+---
 
-**Error**:
+### Conflicts detected during install
+
+**Symptom**:
 ```
-Error: Conflicts detected:
-  - .opencode/commands/hf-init.md
-  - .opencode/agents/hyper-conductor.md
-Use --dry-run to preview or --force to overwrite with backup.
+[!] Conflict at .opencode/agents/hyper-conductor.md: user-file
+    (use --force to overwrite)
 ```
 
-**Cause**: Existing OpenCode files differ from templates
+**Cause**: A file in `.opencode/` was manually modified after a previous install. HyperFlow detects the modification and refuses to overwrite silently.
 
 **Solution**:
 ```bash
-# Preview changes without overwriting
-opencode-hyperflow init --dry-run
+# Preview what would change without writing anything
+npx opencode-hyperflow install --dry-run
 
-# Force overwrite with backup
-opencode-hyperflow init --force
-
-# Or manually resolve conflicts
-# (Compare files and merge changes)
+# Force overwrite — creates a timestamped backup of each conflicting file first
+npx opencode-hyperflow install --force
 ```
 
-### Issue: "Blocked by unresolved questions"
+Backups are created alongside the overwritten file with names like `agents-hyper-conductor.md.backup.20240115-103000`. You can retrieve your changes from them.
 
-**Error**:
+---
+
+### Wrong number of agents/commands/skills in doctor output
+
+**Symptom**:
+```
+[x] Required HyperFlow OpenCode assets are missing
+```
+
+**Cause**: Partial installation, or assets were deleted.
+
+**Solution**:
+```bash
+# Re-run the installer — it skips files that are already identical
+npx opencode-hyperflow install
+
+# Check specific asset counts
+npx opencode-hyperflow doctor
+# Should report: 11 agents, 21 commands, 16 skills, 37 tools, 7 plugins
+```
+
+---
+
+### OpenCode doesn't show `/hf-*` commands
+
+**Symptom**: Typing `/hf` in OpenCode shows no suggestions.
+
+**Cause**: HyperFlow is installed but OpenCode hasn't loaded the commands, or installation is in the wrong directory.
+
+**Checklist**:
+1. Make sure `.opencode/commands/hf-init.md` exists in your **project root** (not a subdirectory).
+2. Make sure `opencode.json` in your project root contains `"plugin": ["opencode-hyperflow"]`.
+3. Restart OpenCode after installation.
+
+```bash
+ls .opencode/commands/ | head -5    # Should show hf-*.md files
+cat opencode.json                    # Should show "plugin": ["opencode-hyperflow"]
+```
+
+---
+
+### Doctor reports partial install or running recovery record
+
+**Symptom**:
+```
+[x] HyperFlow installation appears incomplete
+[x] Install recovery record is still running
+```
+
+**Cause**: A previous `install` run was interrupted.
+
+**Solution**: Simply re-run the installer. It detects and automatically rolls back the incomplete installation before retrying:
+
+```bash
+npx opencode-hyperflow install
+```
+
+---
+
+## Workflow Issues (Inside OpenCode)
+
+All issues below happen when running `/hf-*` commands inside OpenCode.
+
+---
+
+### "HyperFlow is not initialized"
+
+**Symptom**:
+```
+Error: HyperFlow state not found. Run /hf-init first.
+```
+
+**Cause**: The `.hyperflow/state.json` file does not exist.
+
+**Solution**: Run `/hf-init` inside OpenCode to create the `.hyperflow/` directory structure and initialize state.
+
+---
+
+### "Blocked by unresolved questions"
+
+**Symptom**:
 ```
 Error: Planning blocked by unresolved questions:
   - Q-0001: Which database should we use?
-Run hf-clarify to answer questions.
+Run /hf-clarify to answer questions.
 ```
 
-**Cause**: Questions marked as blocking planning
+**Cause**: Open questions in `.hyperflow/questions/` are marked as blocking planning.
 
 **Solution**:
+```
+# Inside OpenCode:
+/hf-clarify
+```
+
+The `@spec-architect` agent will guide you through answering each blocking question. Answers are recorded as decisions in `.hyperflow/decisions/`.
+
+Alternatively, read the question file directly and answer it:
 ```bash
-# Interactive mode
-opencode-hyperflow clarify --interactive
-
-# Or with answer file
-echo '{"Q-0001": "PostgreSQL"}' > answers.json
-opencode-hyperflow clarify --answer-file answers.json
-
-# Verify resolution
-opencode-hyperflow status
+cat .hyperflow/questions/Q-0001.md
 ```
 
-### Issue: "Illegal phase transition"
+---
 
-**Error**:
+### "Illegal phase transition"
+
+**Symptom**:
 ```
-Error: Illegal phase transition: IMPLEMENTED → SPEC_DRAFTED
-Current phase: IMPLEMENTED
-Allowed next phases: VERIFYING, BLOCKED
+Error: Illegal phase transition: IMPLEMENTING → SPEC_DRAFTED
+Current phase: IMPLEMENTING
 ```
 
-**Cause**: Attempting invalid workflow state change
+**Cause**: The requested operation is not valid in the current workflow phase.
+
+**Solution**: Run `/hf-status` inside OpenCode to see the current phase and the recommended next action. Follow the recommended command.
+
+```
+# Inside OpenCode:
+/hf-status
+```
+
+The `@hyper-conductor` will tell you exactly what you should run next.
+
+---
+
+### Stack shows as unknown after `/hf-init`
+
+**Symptom**:
+```
+⚠ Stack unknown — run /hf-clarify
+```
+
+**Cause**: HyperFlow could not detect the project's technology stack from the files in the directory. This is normal for empty or greenfield projects.
 
 **Solution**:
-```bash
-# Check current status
-opencode-hyperflow status
-
-# Follow recommended next action
-# Or reset if needed
-opencode-hyperflow reset soft
+```
+# Inside OpenCode:
+/hf-clarify
 ```
 
-### Issue: Tests fail after implementation
+The `@spec-architect` will ask about your language, framework, runtime, package manager, database, and deployment target. Answers are saved as atomic decision files.
 
-**Error**:
+---
+
+### Tests fail after implementation — repair cap reached
+
+**Symptom**:
 ```
-Error: Task TASK-0001 blocked after 3 repair attempts
-See .hyperflow/verification/TASK-0001-implementation.json
-```
-
-**Cause**: Implementation doesn't satisfy tests
-
-**Solution**:
-```bash
-# View failure details
-cat .hyperflow/verification/TASK-0001-implementation.json
-
-# View test output
-cat .hyperflow/verification/TASK-0001-test.log
-
-# Manual fix
-code src/auth/service.ts  # Edit implementation
-
-# Re-run implementation
-opencode-hyperflow implement TASK-0001
-
-# Or skip (mark as passed)
-opencode-hyperflow implement TASK-0001 --skip-tests  # Not recommended
-```
-
-### Issue: "Schema validation failed"
-
-**Error**:
-```
-Error: Schema validation failed for .hyperflow/state.json
-Field: phase
-Expected: valid WorkflowPhase
-Received: "INVALID_PHASE"
-```
-
-**Cause**: State file corrupted or manually edited incorrectly
-
-**Solution**:
-```bash
-# Validate specific file
-opencode-hyperflow doctor --validate .hyperflow/state.json
-
-# Restore from backup
-ls -la .hyperflow/backups/
-cp .hyperflow/backups/2024-01-15-10-00-00/state.json .hyperflow/
-
-# Or reset everything
-opencode-hyperflow reset full --approve
-opencode-hyperflow init
-```
-
-### Issue: "Repair cap reached"
-
-**Error**:
-```
-Warning: Repair cap reached for TASK-0001
-Attempts: 3/3
+Warning: Repair cap reached for TASK-0001 (3/3 attempts)
 Task status: blocked
+See .hyperflow/verification/ for logs
 ```
 
-**Cause**: Implementation failed 3 times
+**Cause**: The Build Engineer attempted to fix failing tests three times and could not resolve them.
 
-**Solution**:
+**Diagnosis**:
 ```bash
-# View detailed failure log
+# View compressed failure summary
 cat .hyperflow/verification/TASK-0001-failure-summary.json
 
-# Manual investigation
-# 1. Read task: cat .hyperflow/tasks.json | jq '.tasks[] | select(.id == "TASK-0001")'
-# 2. Check spec: cat .hyperflow/specs/SPEC-0001.md
-# 3. Review code: code src/
-
-# After manual fix, mark unblocked
-# (Edit tasks.json status to "pending" or replan)
-opencode-hyperflow replan --reason "Fixed implementation approach"
+# View raw test output
+ls .hyperflow/verification/
+cat .hyperflow/verification/unit.log
 ```
 
-### Issue: "Approval required"
+**Solution options**:
+1. Manually read the failing test and fix the implementation yourself, then run `/hf-implement TASK-0001` again inside OpenCode.
+2. Run `/hf-replan` with feedback to break the task into smaller steps.
+3. Run `/hf-clarify` if the failure indicates a spec ambiguity.
 
-**Error**:
-```
-Error: Approval required for operation
-Kind: delete-files
-Reason: Attempting to delete 3 existing files
-Use --approve to confirm.
-```
+---
 
-**Cause**: Destructive operation without approval
+### Plan was rejected or needs to be regenerated
+
+**Symptom**: You ran `/hf-plan` and the generated plan does not match your technical preferences.
 
 **Solution**:
-```bash
-# Review what will be deleted
-opencode-hyperflow reset full --dry-run
+```
+# Inside OpenCode — provide specific feedback:
+/hf-replan Prefer FastAPI instead of Node.js, use PostgreSQL not SQLite
 
-# Approve if acceptable
-opencode-hyperflow reset full --approve
+# Or with updated requirements:
+/hf-replan Add a caching layer requirement from our architecture decision
 ```
 
-### Issue: "Command not found"
+Previous plan versions are preserved in `.hyperflow/plans/`. Replanning creates a new version (PLAN-0002, PLAN-0003, etc.).
 
-**Error**:
+---
+
+### "Path outside project root" when loading PRD
+
+**Symptom**:
 ```
-Error: Unknown command: hf-implementt
-Did you mean: hf-implement?
-```
-
-**Cause**: Typo in command name
-
-**Solution**:
-```bash
-# List available commands
-opencode-hyperflow --help
-
-# Correct command
-opencode-hyperflow implement TASK-0001
-```
-
-### Issue: Stack detection failed
-
-**Warning**:
-```
-Warning: Stack detection returned STACK_UNKNOWN
-Created question: Q-0001
-```
-
-**Cause**: Project structure not recognized
-
-**Solution**:
-```bash
-# Answer the stack question
-opencode-hyperflow clarify --interactive
-
-# Or manually create test-map.json
-# (See docs/schemas.md for format)
-```
-
-### Issue: "Lock file exists"
-
-**Error**:
-```
-Error: State is locked by another process
-Lock file: .hyperflow/.state.lock
-PID: 12345
-```
-
-**Cause**: Concurrent access or stale lock
-
-**Solution**:
-```bash
-# Check if process exists
-ps aux | grep 12345
-
-# If process doesn't exist, remove stale lock
-rm .hyperflow/.state.lock
-
-# If process exists, wait for completion
-# Or kill if stuck: kill 12345
-```
-
-### Issue: Quality gate setup required
-
-**Warning**:
-```
-Warning: Quality gate 'coverage' status: setup-required
-Missing dependencies: c8, @vitest/coverage-v8
-```
-
-**Cause**: Test dependencies not installed
-
-**Solution**:
-```bash
-# Install missing dependencies (manual)
-npm install --save-dev c8 @vitest/coverage-v8
-
-# Update test-map
-opencode-hyperflow testmap
-
-# Verify
-cat .hyperflow/test-map.json
-```
-
-### Issue: "Path outside project root"
-
-**Error**:
-```
-Error: Path outside project root: ../outside.md
+Error: PRD path outside project root: ../external/prd.md
 Policy: PRD paths must be within project
 ```
 
-**Cause**: Attempting to load PRD from outside project
+**Cause**: HyperFlow enforces that PRD files must be inside the project directory to prevent accidental access to files outside the repo.
 
 **Solution**:
 ```bash
-# Copy PRD into project
-cp /path/to/prd.md ./docs/prd.md
+# Copy the PRD into your project first
+cp /path/to/external/prd.md ./docs/prd.md
 
-# Load from project path
-opencode-hyperflow load-prd docs/prd.md
+# Then load it inside OpenCode:
+# /hf-load-prd docs/prd.md
 ```
 
-## Diagnostic Commands
+---
 
-### Check State
+### Quality gate "setup-required"
 
+**Symptom**:
+```
+⚠ Quality gate 'coverage' status: setup-required
+   Missing dependencies: @vitest/coverage-v8
+```
+
+**Cause**: The test framework has been selected but the required npm/pip/etc. packages are not installed.
+
+**Solution**:
 ```bash
-# View raw state
-cat .hyperflow/state.json | jq
+# Install the missing dependency (npm example)
+npm install --save-dev @vitest/coverage-v8
 
-# Pretty print
-opencode-hyperflow status --json | jq
+# Then re-run the test map inside OpenCode:
+# /hf-testmap
 ```
 
-### Verify Artifacts
+HyperFlow will ask for your approval before auto-installing dependencies.
 
+---
+
+## State and File Issues
+
+### Corrupt state.json
+
+**Symptom**: Doctor reports state as invalid, or commands fail with schema errors.
+
+**Diagnosis**:
 ```bash
-# List all artifacts
-ls -la .hyperflow/
+# Check if state.json is valid JSON
+cat .hyperflow/state.json | python3 -m json.tool
 
-# Verify spec count
-ls .hyperflow/specs/ | wc -l
-
-# Check task graph
-cat .hyperflow/tasks.json | jq '.tasks | length'
+# Run doctor in JSON mode for full details
+npx opencode-hyperflow doctor --json
 ```
 
-### Debug Commands
-
+**Solution**:
 ```bash
-# Verbose output
-DEBUG=hyperflow opencode-hyperflow status
+# Option 1: Re-install to get a fresh state (only if workflow hasn't started)
+npx opencode-hyperflow install
 
-# Trace command execution
-DEBUG=hyperflow:* opencode-hyperflow implement TASK-0001
+# Option 2: Manually edit state.json to fix the invalid field
+# See docs/schemas.md for the expected schema
 
-# Show full error stack
-opencode-hyperflow implement TASK-0001 --verbose
+# Option 3: Reset inside OpenCode (you will lose workflow progress)
+# /hf-reset full
 ```
+
+---
+
+### Stale lock file
+
+**Symptom**:
+```
+Error: State is locked by another process
+Lock file: .hyperflow/.state.lock
+```
+
+**Cause**: A previous process crashed without releasing the lock.
+
+**Solution**:
+```bash
+# Check if the process is still running
+# (The PID may be in the lock file)
+cat .hyperflow/.state.lock
+
+# If the process is gone, remove the stale lock
+rm .hyperflow/.state.lock
+
+# Verify state is intact
+npx opencode-hyperflow doctor
+```
+
+---
+
+### `.hyperflow/` directories are missing after install
+
+**Symptom**: Doctor reports required directories as missing.
+
+**Cause**: The installer creates directories only if they don't exist. If they were deleted manually, they won't be recreated by a subsequent install (which sees all files as identical).
+
+**Solution**:
+```bash
+# Create the directories manually
+mkdir -p .hyperflow/prd .hyperflow/specs .hyperflow/questions \
+         .hyperflow/decisions .hyperflow/plans .hyperflow/verification
+
+# Or re-run install which will also re-initialize state
+npx opencode-hyperflow install
+```
+
+---
 
 ## Recovery Procedures
 
-### Complete Reset
-
-Nuclear option: start over completely
+### Start over completely
 
 ```bash
-# 1. Backup current state
-cp -r .hyperflow .hyperflow-backup-$(date +%Y%m%d)
+# 1. Back up your current workflow state if you want to keep it
+cp -r .hyperflow .hyperflow-backup-$(date +%Y%m%d-%H%M%S)
 
-# 2. Remove HyperFlow
-rm -rf .hyperflow .opencode
+# 2. Remove HyperFlow artifacts
+rm -rf .hyperflow
 
-# 3. Re-initialize
-opencode-hyperflow init
+# 3. Optionally remove and re-install OpenCode assets
+#    (only if assets are corrupted)
+npx opencode-hyperflow install --force
 
-# 4. Re-import PRD
-opencode-hyperflow load-prd docs/prd.md
+# 4. Re-initialize inside OpenCode
+# /hf-init
 ```
 
-### Restore From Backup
+---
+
+### Restore from git
+
+If you commit `.hyperflow/` to git (recommended), you can restore any previous state:
 
 ```bash
-# List backups
-ls -lt .hyperflow/backups/
+# View history of state changes
+git log --oneline -- .hyperflow/state.json
 
-# Restore specific backup
-cp -r .hyperflow/backups/2024-01-15-10-00-00/* .hyperflow/
+# Restore to a specific commit
+git checkout abc1234 -- .hyperflow/
 
-# Verify
-opencode-hyperflow doctor
-opencode-hyperflow status
+# Verify restored state
+npx opencode-hyperflow doctor
 ```
 
-### Git Recovery
+---
 
-If using git, restore from git history:
+### Re-install without losing workflow state
+
+If you want to upgrade HyperFlow assets but keep your `.hyperflow/` workflow data:
 
 ```bash
-# Check git status
-git status
-
-# Restore .hyperflow from last commit
-git checkout HEAD -- .hyperflow/
-
-# Or restore from specific commit
-git checkout abc123 -- .hyperflow/
-
-# Verify
-opencode-hyperflow doctor
+# Re-install assets only — .hyperflow/ is never touched by the installer
+npx opencode-hyperflow install
+# If there are conflicts with modified managed files:
+npx opencode-hyperflow install --force
 ```
 
-## Getting Help
+The installer touches only `.opencode/` (agents, commands, skills, tools, plugins). Your `.hyperflow/` directory (state, specs, plans, decisions, etc.) is never modified by the installer.
 
-### Logs and Evidence
+---
 
-When reporting issues, include:
+## Doctor Command Reference
 
 ```bash
-# State file
-cat .hyperflow/state.json
+# Standard health check
+npx opencode-hyperflow doctor
 
-# Doctor output
-opencode-hyperflow doctor --json
+# Machine-readable JSON output (for scripting)
+npx opencode-hyperflow doctor --json
 
-# Recent audit logs
-tail -n 50 .hyperflow/audit.log
+# Check a specific project directory
+npx opencode-hyperflow doctor --target /path/to/project
 
-# Verification logs
-ls .hyperflow/verification/
+# Global install check
+npx opencode-hyperflow doctor --global
 ```
 
-### Debug Mode
+### What Doctor Checks
 
-Enable debug logging:
+| Check Code | Description | Severity |
+|------------|-------------|----------|
+| `REPO_ROOT_DETECTED` | Repository root found | Pass |
+| `GIT_REPOSITORY` | Git repo initialized | Warning if missing |
+| `OPENCODE_CONFIG_FOUND` | `.opencode/` or `opencode.json` exists | Warning if missing |
+| `HYPERFLOW_DIRECTORY_PRESENT` | `.hyperflow/` subdirs exist | Fail if missing |
+| `REQUIRED_ASSETS_PRESENT` | All required assets installed | Fail if missing |
+| `OPTIONAL_ASSETS_MISSING` | Optional assets (skills, tools, plugins) | Warning if missing |
+| `STATE_SCHEMA_VALID` | `state.json` passes Zod schema | Fail if invalid |
+| `STACK_STATUS_UNKNOWN` | Stack not yet configured | Warning |
+| `TEST_MAP_MISSING` | No test map configured | Warning |
+| `PARTIAL_INSTALL_DETECTED` | Install did not complete | Fail |
 
-```bash
-# Set environment variable
-export DEBUG=hyperflow
+### Sample Healthy Output
 
-# Run command
-opencode-hyperflow implement TASK-0001
+```
+OpenCode HyperFlow Install
+==============================
+
+[1/5] Copying agents, commands, skills, tools to .opencode/ ...
+[ok] Assets installed: 93 new, 0 updated → /my-project/.opencode
+
+[2/5] Creating .hyperflow/ artifact directories ...
+[ok] Created 7 .hyperflow/ subdirectories
+
+[3/5] Registering opencode-hyperflow plugin in OpenCode config ...
+[ok] Plugin registered → /my-project/opencode.json
+
+[4/5] Verifying installation ...
+[ok] Installation verified (3 warnings)
+
+★  HyperFlow installed!
+
+Next steps:
+  1. Start OpenCode: $ opencode
+  2. Initialize HyperFlow: > /hf-init
+  3. Load a PRD or write specs:
+     > /hf-load-prd docs/product.md
+     > /hf-spec Build a multi-tenant dashboard
 ```
 
-### Version Information
-
-```bash
-# CLI version
-opencode-hyperflow --version
-
-# Schema version
-cat .hyperflow/state.json | jq '.version'
-
-# Node version
-node --version
-
-# Package info
-npm list opencode-hyperflow
-```
-
-## Preventing Issues
-
-### Best Practices
-
-1. **Commit regularly**
-   ```bash
-   git add .hyperflow/
-   git commit -m "HyperFlow checkpoint: phase VERIFIED"
-   ```
-
-2. **Use dry-run**
-   ```bash
-   opencode-hyperflow init --dry-run
-   opencode-hyperflow ship --dry-run
-   ```
-
-3. **Check status before major ops**
-   ```bash
-   opencode-hyperflow status
-   opencode-hyperflow doctor
-   ```
-
-4. **Answer questions promptly**
-   ```bash
-   # Don't let questions block workflow
-   opencode-hyperflow clarify --interactive
-   ```
-
-5. **Review plans before activation**
-   ```bash
-   cat .hyperflow/plans/PLAN-0001.md
-   # Review before continuing
-   ```
-
-### Health Check Script
-
-Add to package.json:
-
-```json
-{
-  "scripts": {
-    "hyperflow:check": "opencode-hyperflow doctor && opencode-hyperflow status"
-  }
-}
-```
-
-Then run:
-
-```bash
-npm run hyperflow:check
-```
+---
 
 ## Error Code Reference
 
-| Code | Meaning | Action |
-|------|---------|--------|
-| `E_PHASE` | Illegal phase transition | Check status |
-| `E_BLOCK` | Blocked by dependencies | Resolve blockers |
-| `E_APPROVE` | Approval required | Review and approve |
-| `E_CONFLICT` | File conflict | Use --force or resolve |
-| `E_VALIDATION` | Schema invalid | Fix or restore backup |
-| `E_LOCK` | Resource locked | Clear stale locks |
-| `E_NOT_FOUND` | File not found | Check paths |
-| `E_PERMISSION` | Permission denied | Check file permissions |
-| `E_TIMEOUT` | Operation timed out | Retry |
-| `E_UNKNOWN` | Unexpected error | Report with logs |
+| Code | Meaning | Typical Cause | Action |
+|------|---------|--------------|--------|
+| `E_PHASE` | Illegal phase transition | Wrong command for current phase | Run `/hf-status` for guidance |
+| `E_BLOCK` | Blocked by unresolved question | Unanswered question in `.hyperflow/questions/` | Run `/hf-clarify` |
+| `E_APPROVE` | Approval required | Destructive operation without consent | Review and confirm inside OpenCode |
+| `E_CONFLICT` | File conflict on install | User-modified managed file | Run `npx opencode-hyperflow install --force` |
+| `E_VALIDATION` | Schema validation failed | Corrupt or manually broken JSON | Fix JSON or restore from backup |
+| `E_LOCK` | Resource locked | Stale lock file | Remove `.hyperflow/.state.lock` |
+| `E_NOT_FOUND` | File not found | Missing artifact or wrong path | Check paths, re-run preceding command |
+| `E_PERMISSION` | Permission denied | File system permission issue | Check file/dir permissions |
+
+---
+
+## Getting Help
+
+When reporting issues, include the following:
+
+```bash
+# Installation health
+npx opencode-hyperflow doctor --json
+
+# State file
+cat .hyperflow/state.json
+
+# Asset counts
+ls .opencode/agents/ | wc -l
+ls .opencode/commands/ | wc -l
+ls .opencode/tools/ | wc -l
+
+# Any verification logs
+ls .hyperflow/verification/
+```
+
+Report issues at: https://github.com/anomalyco/opencode-hyperflow/issues

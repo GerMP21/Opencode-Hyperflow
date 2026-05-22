@@ -117,13 +117,16 @@ User-facing slash commands that trigger workflow steps:
 Specialized AI agents for different tasks:
 
 - **@hyper-conductor** - Primary workflow orchestrator
+- **@spec-architect** - Convert intent into atomic specs
 - **@prd-ingestor** - PRD processing specialist
 - **@planning-master** - Plan generation
 - **@task-slicer** - Task breakdown expert
 - **@build-engineer** - TDD implementation guide
 - **@review-sentinel** - Code reviewer
 - **@test-strategist** - Test strategy designer
-- **@security-auditor** - Security scanner
+- **@security-auditor** - Security scanning
+- **@ablation-analyst** - Test sensitivity verification
+- **@context-steward** - Compact project memory and handoffs
 
 Invoke agents with `@agent-name` or they're automatically called by commands.
 
@@ -131,16 +134,18 @@ Invoke agents with `@agent-name` or they're automatically called by commands.
 
 Deterministic tools the LLM uses to execute workflow steps:
 
+- `hf_detect_stack` - Auto-detect project technology stack
 - `hf_ingest_prd` - Parse PRD documents
+- `hf_atomize_prd` - Break PRD into atomic specs/questions/decisions
 - `hf_write_plan` - Generate implementation plans
 - `hf_run_tests` - Execute test suites
-- `hf_security_audit` - Scan for vulnerabilities
 - `hf_score_quality` - Assess code quality
-- And 27 more...
+- `hf_security_audit` - Scan for vulnerabilities
+- And 30 more...
 
 ## Commands Reference
 
-### Foundation Commands (MVP v0.1)
+All 21 commands are implemented in v1.
 
 | Command | Purpose | Phase Transition |
 |---------|---------|------------------|
@@ -160,21 +165,11 @@ Deterministic tools the LLM uses to execute workflow steps:
 | `/hf-handoff` | Generate handoff document | → HANDOFF_READY |
 | `/hf-status` | Show current state | Status check |
 | `/hf-reset` | Reset workflow state | Reset |
-
-### Quality Commands (v0.2)
-
-| Command | Purpose |
-|---------|---------|
-| `/hf-bugfix` | Safe bugfix with regression tests |
-| `/hf-refactor` | Behavior-preserving refactoring |
-| `/hf-ship` | Generate release artifacts |
-
-### Advanced Commands (v0.3)
-
-| Command | Purpose |
-|---------|---------|
-| `/hf-fuzz` | Fuzz testing |
-| `/hf-ablate` | Ablation testing |
+| `/hf-bugfix` | Regression-first bugfix workflow | Task selection |
+| `/hf-refactor` | Behavior-preserving refactoring | Task selection |
+| `/hf-ship` | Generate release artifacts | → SHIP_READY |
+| `/hf-fuzz` | Fuzz/property testing | Verification |
+| `/hf-ablate` | Ablation sensitivity checks | Verification |
 
 ## Workflow Phases
 
@@ -191,21 +186,25 @@ Each phase has defined entry criteria and quality gates. The workflow kernel pre
 
 ## Project Structure
 
-After running `/hf-init`, your project will have:
+After running `npx opencode-hyperflow install`, your project will have:
 
 ```
 your-project/
-├── .opencode/                 # OpenCode plugin assets
+├── opencode.json              # Registers opencode-hyperflow plugin
+├── .opencode/                 # HyperFlow OpenCode assets
 │   ├── package.json          # Plugin dependencies
-│   ├── agents/               # 8 agent definitions
+│   ├── agents/               # 11 agent definitions
 │   │   ├── hyper-conductor.md
+│   │   ├── spec-architect.md
 │   │   ├── prd-ingestor.md
 │   │   ├── planning-master.md
 │   │   ├── task-slicer.md
 │   │   ├── build-engineer.md
 │   │   ├── review-sentinel.md
 │   │   ├── test-strategist.md
-│   │   └── security-auditor.md
+│   │   ├── security-auditor.md
+│   │   ├── ablation-analyst.md
+│   │   └── context-steward.md
 │   ├── commands/             # 21 command templates
 │   │   ├── hf-init.md
 │   │   ├── hf-load-prd.md
@@ -213,30 +212,48 @@ your-project/
 │   │   ├── hf-implement.md
 │   │   ├── hf-verify.md
 │   │   └── ... (16 more)
-│   ├── skills/               # 3 reusable skills
+│   ├── skills/               # 16 reusable skills
 │   │   ├── tdd-workflow/
 │   │   ├── prd-atomization/
+│   │   ├── prd-normalizer/
+│   │   ├── prd-atomizer/
+│   │   ├── acceptance-criteria-writer/
+│   │   ├── task-dag-builder/
+│   │   ├── test-library-selector/
+│   │   ├── aat-test-writer/
+│   │   ├── tdd-red-green-refactor/
+│   │   ├── minimal-diff-editor/
+│   │   ├── context-budgeter/
+│   │   ├── failure-log-compressor/
+│   │   ├── handoff-writer/
+│   │   ├── stack-questionnaire/
+│   │   ├── dependency-questionnaire/
 │   │   └── workflow-gates/
-│   ├── tools/                # 32 deterministic tools
+│   ├── tools/                # 37 deterministic tools
+│   │   ├── hf_detect_stack.ts
 │   │   ├── hf_ingest_prd.ts
+│   │   ├── hf_atomize_prd.ts
 │   │   ├── hf_write_plan.ts
 │   │   ├── hf_run_tests.ts
-│   │   └── ... (29 more)
-│   └── plugins/
-│       └── hyperflow.ts      # Plugin entry point
+│   │   └── ... (32 more)
+│   └── plugins/              # 7 plugin modules
+│       ├── hyperflow.ts      # Main plugin entry point
+│       ├── hyperflow-core.ts
+│       ├── hyperflow-router.ts
+│       ├── hyperflow-context.ts
+│       ├── hyperflow-permissions.ts
+│       ├── hyperflow-checkpoints.ts
+│       └── hyperflow-telemetry.ts
 │
-└── .hyperflow/               # HyperFlow state (created by tools)
+└── .hyperflow/               # HyperFlow state (created on init)
     ├── state.json            # Workflow state
     ├── prd/                  # PRD documents
-    ├── specs/                # Atomic specifications
-    ├── questions/            # Open questions
-    ├── decisions/            # Accepted decisions
-    ├── plans/                # Versioned plans
-    ├── tasks.json            # Task dependency graph
-    ├── test-map.json         # Test configuration
-    ├── quality-gates.json    # Quality gate settings
-    ├── handoff.md            # Handoff document
-    └── verification/         # Test logs and evidence
+    ├── specs/                # Atomic specifications (SPEC-*.md)
+    ├── questions/            # Open questions (Q-*.md)
+    ├── decisions/            # Accepted decisions (DEC-*.md)
+    ├── plans/                # Versioned plans (PLAN-*.md)
+    ├── verification/         # Test logs and evidence
+    └── handoff.md            # Compact continuation state
 ```
 
 ## Key Features
@@ -311,20 +328,18 @@ See the `examples/` directory for workflow examples:
 ## Documentation
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): Complete architecture and execution model
-- [IMPLEMENTATION_STATE.md](IMPLEMENTATION_STATE.md): Current implementation status
-- [docs/commands.md](docs/commands.md): Detailed command reference
-- [docs/safety.md](docs/safety.md): Safety model and permissions
-- [docs/troubleshooting.md](docs/troubleshooting.md): Common issues and solutions
 
 ## Troubleshooting
 
 | Issue | Solution |
 |-------|----------|
-| "Command not found" | Ensure `.opencode/` is in project root and dependencies installed |
-| "Tool not available" | Run `cd .opencode && npm install` |
+| "Command not found" | Ensure you ran `npx opencode-hyperflow install` in your project |
+| "Tool not available" | Verify `opencode-hyperflow` is in your `opencode.json` plugin list |
 | "Blocked by unresolved questions" | Run `/hf-clarify` to resolve questions |
-| "Illegal phase transition" | Run `/hf-status` to see correct next action |
+| "Illegal phase transition" | Run `/hf-status` to see current phase and valid next action |
 | Tests fail after implementation | Check `.hyperflow/verification/` for logs |
+| Installation conflicts | Run `npx opencode-hyperflow install --force` to overwrite user-modified files |
+| Doctor shows warnings | Stack unknown is expected until `/hf-init` is run inside OpenCode |
 
 ## Development
 
@@ -332,19 +347,22 @@ See the `examples/` directory for workflow examples:
 
 ```
 opencode-hyperflow/
-├── src/                      # Source code (npm package)
-│   ├── tools/               # Tool implementations
-│   ├── agents/              # Agent classes
-│   ├── workflows/           # Workflow logic
-│   └── core/                # Core utilities
-├── .opencode/               # OpenCode plugin assets
-│   ├── agents/              # Agent definitions
-│   ├── commands/            # Command templates
-│   ├── tools/               # Tool wrappers
-│   ├── skills/              # Reusable skills
-│   └── plugins/             # Plugin entry
-├── tests/                   # Test suites
-└── docs/                    # Documentation
+├── src/
+│   ├── assets/opencode/     # Assets installed to .opencode/ (agents, commands, skills, tools, plugins)
+│   ├── adapters/            # Stack detection, project conventions, test selection
+│   ├── core/
+│   │   ├── artifacts/       # ArtifactRepository, atomic writes, ID allocation
+│   │   └── schemas/         # Zod schemas for state, tasks, specs, plans
+│   ├── installer/           # install, uninstall, doctor, conflict policy, template renderer
+│   ├── tools/               # TypeScript tool implementations (called by .opencode/tools/ wrappers)
+│   ├── workflows/commands/  # Workflow command runners (runInitCommand, runPlanCommand, etc.)
+│   ├── agents/              # Agent TypeScript implementations
+│   ├── cli.ts               # CLI entry point (install / doctor / uninstall)
+│   └── index.ts             # Package library exports
+├── tests/                   # Test suites (113 tests, 26 files)
+├── scripts/
+│   └── copy-assets.js       # Copies src/assets/ to dist/assets/ after tsc
+└── dist/                    # Compiled output (generated by npm run build)
 ```
 
 ### Building

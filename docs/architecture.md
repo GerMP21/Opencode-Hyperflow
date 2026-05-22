@@ -10,20 +10,23 @@ HyperFlow is a structured workflow automation system built on top of OpenCode. I
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │                           OpenCode HyperFlow                                 │
 ├─────────────────────────────────────────────────────────────────────────────┤
-│  CLI Layer        │  Command Router  │  Workflow Kernel  │  Tool Layer     │
-│  (src/cli/)       │  (src/core/)     │  (src/core/)      │  (src/tools/)   │
-├───────────────────┴──────────────────┴───────────────────┴─────────────────┤
+│  CLI / Installer  │  Workflow Kernel  │  Tool Layer     │  OpenCode Assets  │
+│  (src/cli.ts,     │  (src/workflows/  │  (src/tools/,   │  (.opencode/      │
+│   src/installer/) │   src/core/)      │  src/adapters/) │   agents/         │
+│                   │                   │                 │   commands/       │
+│                   │                   │                 │   skills/tools/)  │
+├───────────────────┴───────────────────┴─────────────────┴───────────────────┤
 │                           Core Components                                    │
 │  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐    │
 │  │   Schemas    │  │   Artifact   │  │    State     │  │   Scheduler  │    │
 │  │   (Zod)      │  │  Repository  │  │   Machine    │  │              │    │
 │  └──────────────┘  └──────────────┘  └──────────────┘  └──────────────┘    │
 │  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐    │
-│  │  Permissions │  │  Checkpoints │  │   Adapters   │  │  Installer   │    │
-│  │   & Gates    │  │   & Backup   │  │ (Stack/Test) │  │              │    │
+│  │  Permissions │  │  Checkpoints │  │   Adapters   │  │  Template    │    │
+│  │   & Gates    │  │   & Backup   │  │ (Stack/Test) │  │  Renderer    │    │
 │  └──────────────┘  └──────────────┘  └──────────────┘  └──────────────┘    │
 ├─────────────────────────────────────────────────────────────────────────────┤
-│                           Durable State                                      │
+│                           Durable State (.hyperflow/)                        │
 │  ┌────────────┐  ┌────────────┐  ┌────────────┐  ┌────────────┐            │
 │  │ state.json │  │  specs/    │  │ questions/ │  │ decisions/ │            │
 │  └────────────┘  └────────────┘  └────────────┘  └────────────┘            │
@@ -35,19 +38,23 @@ HyperFlow is a structured workflow automation system built on top of OpenCode. I
 
 ## Module Boundaries
 
-### CLI Layer (`src/cli/`)
+### CLI / Installer Layer (`src/cli.ts`, `src/installer/`)
 
-Entry point for all user interactions.
+Entry point for the `npx opencode-hyperflow` command — installs, uninstalls, and diagnoses HyperFlow.
 
 **Responsibilities**:
-- Parse command-line arguments
-- Route commands to handlers
-- Format output (text/JSON)
-- Handle errors gracefully
+- Parse CLI arguments (`install`, `uninstall`, `doctor`)
+- Copy HyperFlow assets to `.opencode/` with managed-file markers
+- Register the plugin in project `opencode.json`
+- Initialize `.hyperflow/` directory structure and initial state
+- Run doctor checks reporting asset counts and state validity
 
 **Key Files**:
-- `index.ts`: Main entry point
-- Command handlers dispatch to workflow layer
+- `src/cli.ts`: Main CLI entry point (compiled to `dist/cli.js`, the `bin` target)
+- `src/installer/install.ts`: `installHyperflow()` — conflict policy, managed markers, `.hyperflow/` init
+- `src/installer/doctor.ts`: `runDoctor()` — checks asset counts, state validity, stack status
+- `src/installer/template-renderer.ts`: Renders assets with `hyperflow-managed version=1` markers
+- `src/installer/conflict-policy.ts`: Determines create/skip/overwrite/conflict decision per file
 
 ### Core Layer (`src/core/`)
 
@@ -119,15 +126,22 @@ EMPTY → INITIALIZED → STACK_UNKNOWN/STACK_SELECTED
 
 ### Workflow Layer (`src/workflows/`)
 
-Command implementations.
+TypeScript implementations of every `/hf-*` workflow command.
 
 #### Commands (`src/workflows/commands/`)
 
-21 command implementations:
-- Foundation: `init`, `status`, `reset`
-- MVP: `load-prd`, `spec`, `clarify`, `plan`, `replan`, `tasks`, `testmap`, `implement`, `next`, `loop`, `verify`, `review`, `handoff`
-- v0.2: `bugfix`, `refactor`, `ship`
-- v0.3: `fuzz`, `ablate`
+11 command runner functions (tested — 113 tests passing):
+- `runInitCommand` — creates `.hyperflow/` structure, detects stack, writes initial state
+- `runLoadPrdCommand` — ingests PRD, creates atomic specs/questions/decisions
+- `runSpecCommand` — creates atomic specs from freeform text
+- `runStatusCommand` — reads state and reports phase, blockers, next action
+- `runResetCommand` — soft/task/full reset modes with backup
+- `runPlanCommand` — creates PLAN-*.md from confirmed specs
+- `runTasksCommand` — generates tasks.json dependency graph
+- `runTestmapCommand` — selects test framework and writes test-map.json
+- `runVerifyCommand` — runs quality gates and writes quality report
+- `runClarifyCommand` — resolves questions into decisions
+- `runReviewCommand` — structured review writing verification/review.md
 
 **Command Structure**:
 ```typescript
@@ -137,12 +151,12 @@ interface Command {
 ```
 
 Each command:
-1. Reads current state
-2. Validates preconditions via kernel
-3. Performs operation
+1. Reads current state via `ArtifactRepository`
+2. Validates preconditions via workflow kernel
+3. Performs operation using `src/tools/` functions
 4. Updates state via kernel
-5. Writes artifacts
-6. Returns structured result
+5. Writes artifacts to `.hyperflow/`
+6. Returns structured, typed result
 
 ### Tool Layer (`src/tools/`)
 
@@ -208,16 +222,16 @@ Diagnostics for HyperFlow installation.
 - Git repository status
 - Stack detection
 
-### Templates (`src/templates/`)
+### OpenCode Assets (`src/assets/opencode/`)
 
-Source templates for OpenCode assets.
+Source templates for all installed OpenCode assets. Copied to `.opencode/` by the installer with `hyperflow-managed version=1` markers.
 
 **Inventory**:
-- 16 agents (`src/templates/agents/`)
-- 21 commands (`src/templates/commands/`)
-- 34 skills (`src/templates/skills/`)
-- 36 tools (`src/templates/tools/`)
-- 6 plugins (`src/templates/plugins/`)
+- 11 agents (`src/assets/opencode/agents/`)
+- 21 commands (`src/assets/opencode/commands/`)
+- 16 skills (`src/assets/opencode/skills/`)
+- 37 tools (`src/assets/opencode/tools/`)
+- 7 plugins (`src/assets/opencode/plugins/`)
 
 ## Data Flow
 
@@ -452,24 +466,34 @@ Return result
 
 ## Deployment Architecture
 
-HyperFlow is distributed as an npm package:
+HyperFlow is distributed as an npm package. The primary usage is one-off execution via `npx` or `bunx`.
 
 ```
-opencode-hyperflow/
-├── dist/               # Compiled TypeScript
-├── templates/          # OpenCode asset templates
+opencode-hyperflow/                     # npm package root
+├── dist/                               # Compiled TypeScript (tsc output)
+│   ├── cli.js                          # bin entry point
+│   ├── index.js                        # library exports
+│   ├── installer/                      # installer module
+│   ├── tools/                          # tool implementations
+│   ├── core/                           # schemas, artifacts, kernel
+│   ├── adapters/                       # stack/test detection
+│   ├── workflows/                      # workflow command runners
+│   └── assets/opencode/                # copied assets (agents/commands/skills/tools/plugins)
+├── src/                                # TypeScript source
+├── tests/                              # Vitest test suite (113 tests)
+├── docs/                               # Wiki documentation
 ├── README.md
-├── docs/
-├── package.json
-└── CHANGELOG.md
+└── package.json
 ```
 
-**Installation Methods**:
-1. Global: `npm install -g opencode-hyperflow`
-2. Local: `npm install --save-dev opencode-hyperflow`
-3. One-off: `npx opencode-hyperflow`
+**Installation**:
+```bash
+npx opencode-hyperflow install    # Install to current project
+bunx opencode-hyperflow install   # Same with Bun
+npx opencode-hyperflow install --global  # Install to ~/.config/opencode
+```
 
 **Runtime Requirements**:
 - Node.js 20+
-- Target project directory
-- Git (recommended)
+- OpenCode CLI installed
+- A project directory (git recommended)

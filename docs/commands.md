@@ -2,44 +2,68 @@
 
 Complete reference for all 21 HyperFlow slash commands.
 
+HyperFlow commands are slash commands you type inside OpenCode (e.g. `/hf-init`). They are not terminal commands — they run in the OpenCode chat interface. Each command loads a prompt template from `.opencode/commands/` and invokes a specialized agent.
+
+If you have not yet installed HyperFlow, see the [README](../README.md) first.
+
+## Contents
+
+- [Usage](#usage)
+- [Quick Reference](#command-quick-reference)
+- [Foundation Commands](#foundation-commands) — init, status, reset
+- [PRD & Specification Commands](#prd--specification-commands) — load-prd, spec, clarify
+- [Planning Commands](#planning-commands) — plan, replan
+- [Task Commands](#task-commands) — tasks, testmap, next
+- [Implementation Commands](#implementation-commands) — implement, loop
+- [Quality Commands](#quality-commands) — verify, review, handoff
+- [Advanced Commands](#advanced-commands) — bugfix, refactor, ship, fuzz, ablate
+- [Workflow Phase Diagram](#workflow-phase-diagram)
+- [Agent Assignment](#agent-assignment)
+
 ## Usage
 
-All commands are used within OpenCode:
+First install HyperFlow into your project, then use commands inside OpenCode:
 
 ```bash
+# Install HyperFlow once
+npx opencode-hyperflow install
+
+# Start OpenCode in your project
 opencode
 
-# Then type commands:
+# Then type slash commands:
 /hf-init
 /hf-load-prd docs/prd.md
 /hf-plan
 ```
 
+All commands follow the pattern `/hf-<name>` and may accept inline arguments after the command name (e.g. `/hf-load-prd path/to/file.md`). Commands are defined as markdown templates in `.opencode/commands/` and invoke named agents.
+
 ## Command Quick Reference
 
-| Command | Purpose | Phase | Agent |
-|---------|---------|-------|-------|
-| `/hf-init` | Initialize workflow | → INITIALIZED | @hyper-conductor |
-| `/hf-load-prd` | Ingest PRD | → PRD_ATOMIZED | @prd-ingestor |
-| `/hf-spec` | Write specifications | → SPEC_DRAFTED | @spec-architect |
-| `/hf-clarify` | Resolve questions | Unblocks | @product-interviewer |
-| `/hf-plan` | Generate plan | → PLAN_CONFIRMED | @planning-master |
-| `/hf-replan` | Replan with feedback | → PLAN_CONFIRMED | @planning-master |
-| `/hf-tasks` | Create task graph | → TASKS_READY | @task-slicer |
-| `/hf-testmap` | Test strategy | → TEST_STRATEGY_READY | @test-strategist |
-| `/hf-implement` | Implement task | → IMPLEMENTED | @build-engineer |
-| `/hf-next` | Next ready task | Selection | @hyper-conductor |
-| `/hf-loop` | Auto-implement loop | Loop | @hyper-conductor |
-| `/hf-verify` | Quality gates | → VERIFIED | @hyper-conductor |
-| `/hf-review` | Code review | → SHIP_READY | @review-sentinel |
-| `/hf-handoff` | Generate handoff | → HANDOFF_READY | @context-steward |
-| `/hf-status` | Show status | Status | @hyper-conductor |
-| `/hf-reset` | Reset workflow | Reset | @hyper-conductor |
-| `/hf-bugfix` | Bugfix workflow | Workflow | @hyper-conductor |
-| `/hf-refactor` | Refactor workflow | Workflow | @hyper-conductor |
-| `/hf-ship` | Release prep | Workflow | @release-guardian |
-| `/hf-fuzz` | Fuzz testing | Testing | @fuzz-smith |
-| `/hf-ablate` | Ablation testing | Testing | @ablation-analyst |
+| Command | Purpose | Phase Transition | Agent |
+|---------|---------|-----------------|-------|
+| `/hf-init` | Initialize workflow, detect stack | → INITIALIZED | @hyper-conductor |
+| `/hf-load-prd` | Ingest PRD into atomic artifacts | → PRD_ATOMIZED | @prd-ingestor |
+| `/hf-spec` | Write specs from freeform intent | → SPEC_DRAFTED | @spec-architect |
+| `/hf-clarify` | Resolve open questions into decisions | Unblocks planning | @spec-architect |
+| `/hf-plan` | Generate technical implementation plan | → PLAN_CONFIRMED | @planning-master |
+| `/hf-replan` | Regenerate plan with feedback | → PLAN_CONFIRMED | @planning-master |
+| `/hf-tasks` | Create task dependency graph | → TASKS_READY | @task-slicer |
+| `/hf-testmap` | Select test strategy and frameworks | → TEST_STRATEGY_READY | @test-strategist |
+| `/hf-implement` | Implement one task via TDD | → IMPLEMENTED | @build-engineer |
+| `/hf-next` | Select and show next ready task | Task selection | @hyper-conductor |
+| `/hf-loop` | Auto-implement until blocked | Loop | @hyper-conductor |
+| `/hf-verify` | Run all quality gates | → VERIFIED | @review-sentinel |
+| `/hf-review` | Structured code review | → SHIP_READY | @review-sentinel |
+| `/hf-handoff` | Generate handoff document | → HANDOFF_READY | @context-steward |
+| `/hf-status` | Show workflow status and blockers | Status check | @hyper-conductor |
+| `/hf-reset` | Reset workflow state | Reset | @hyper-conductor |
+| `/hf-bugfix` | Regression-first bugfix workflow | Task selection | @build-engineer |
+| `/hf-refactor` | Behavior-preserving refactor | Task selection | @build-engineer |
+| `/hf-ship` | Generate release artifacts | → SHIP_READY | @review-sentinel |
+| `/hf-fuzz` | Run fuzz/property testing | Verification | @ablation-analyst |
+| `/hf-ablate` | Run ablation sensitivity checks | Verification | @ablation-analyst |
 
 ---
 
@@ -481,22 +505,56 @@ EMPTY → INITIALIZED → STACK_SELECTED → PRD_CAPTURED → PRD_ATOMIZED
   → VERIFYING → VERIFIED → SHIP_READY → HANDOFF_READY
 ```
 
+## Workflow Phase Diagram
+
+Every command either transitions the phase or is valid only in certain phases:
+
+```
+EMPTY → INITIALIZED ─────────────────────────────────────────────────────────┐
+          ↓                                                                   │
+    STACK_UNKNOWN ──(/hf-clarify)──→ STACK_SELECTED                          │
+                                          ↓                                   │
+                              PRD_CAPTURED → PRD_ATOMIZED (/hf-load-prd)     │
+                                                   ↓                          │
+                              SPEC_DRAFTED → SPEC_CONFIRMED (/hf-spec)       │
+                                                   ↓                          │
+                         PLAN_DRAFTED → PLAN_CONFIRMED (/hf-plan, /hf-replan)│
+                                              ↓                               │
+                                       TASKS_READY (/hf-tasks)                │
+                                              ↓                               │
+                                 TEST_STRATEGY_READY (/hf-testmap)            │
+                                              ↓                               │
+                         IMPLEMENTING → IMPLEMENTED (/hf-implement, /hf-loop)│
+                                              ↓                               │
+                              VERIFYING → VERIFIED (/hf-verify)               │
+                                              ↓                               │
+                                       SHIP_READY (/hf-review, /hf-ship)     │
+                                              ↓                               │
+                                      HANDOFF_READY (/hf-handoff) ───────────┘
+```
+
 ## Agent Assignment
 
-Commands automatically invoke specialized agents:
+Commands automatically invoke specialized agents via the `agent:` frontmatter field:
 
-- **@hyper-conductor**: `/hf-init`, `/hf-status`, `/hf-reset`, `/hf-loop`, `/hf-verify`
-- **@prd-ingestor**: `/hf-load-prd`
-- **@planning-master**: `/hf-plan`, `/hf-replan`
-- **@task-slicer**: `/hf-tasks`
-- **@test-strategist**: `/hf-testmap`
-- **@build-engineer**: `/hf-implement`
-- **@review-sentinel**: `/hf-review`
+| Agent | Commands |
+|-------|---------|
+| **@hyper-conductor** | `/hf-init`, `/hf-status`, `/hf-reset`, `/hf-loop`, `/hf-next` |
+| **@spec-architect** | `/hf-spec`, `/hf-clarify` |
+| **@prd-ingestor** | `/hf-load-prd` |
+| **@planning-master** | `/hf-plan`, `/hf-replan` |
+| **@task-slicer** | `/hf-tasks` |
+| **@test-strategist** | `/hf-testmap` |
+| **@build-engineer** | `/hf-implement`, `/hf-bugfix`, `/hf-refactor` |
+| **@review-sentinel** | `/hf-verify`, `/hf-review`, `/hf-ship` |
+| **@ablation-analyst** | `/hf-fuzz`, `/hf-ablate` |
+| **@context-steward** | `/hf-handoff` |
 
 ---
 
 ## See Also
 
-- [Architecture Guide](../ARCHITECTURE.md) - How commands work
-- [README](../README.md) - Getting started
-- [Workflow Examples](../examples/) - Usage examples
+- [Agents Reference](agents.md) — Detailed agent documentation
+- [Tools Reference](tools.md) — All 37 HyperFlow tools
+- [Architecture Guide](../ARCHITECTURE.md) — How commands work under the hood
+- [README](../README.md) — Getting started
