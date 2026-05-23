@@ -58,6 +58,89 @@ npx opencode-hyperflow doctor
 npx opencode-hyperflow uninstall
 ```
 
+### Local install (before publishing)
+
+When developing HyperFlow itself, or testing from a local clone before publishing, you can install directly from the repo without npm.
+
+#### Option A: Build and run the CLI directly
+
+Build the package, then point `node` at the compiled CLI:
+
+```bash
+# Clone and build
+git clone https://github.com/anomalyco/opencode-hyperflow.git
+cd opencode-hyperflow
+npm install
+npm run build
+
+# In your target project, install from the local build:
+cd /path/to/your-project
+node /path/to/opencode-hyperflow/dist/cli.js install
+node /path/to/opencode-hyperflow/dist/cli.js doctor
+```
+
+#### Option B: npm link (global dev install)
+
+Make the package available globally from your local checkout:
+
+```bash
+# In the cloned repo
+cd opencode-hyperflow
+npm install
+npm run build
+npm link
+
+# Now in any project directory:
+opencode-hyperflow install
+opencode-hyperflow doctor
+
+# When done developing:
+npm unlink -g opencode-hyperflow
+```
+
+The `npm link` creates a global symlink, so running `opencode-hyperflow` in any terminal invokes your local build. Rebuild after code changes with `npm run build`.
+
+#### Option C: pack and install from tarball
+
+Simulate what `npm publish` produces by packing into a `.tgz` file and installing from it:
+
+```bash
+# In the cloned repo
+cd opencode-hyperflow
+npm run build
+npm pack                         # produces opencode-hyperflow-0.1.0.tgz
+
+# In your target project
+cd /path/to/your-project
+npm install /path/to/opencode-hyperflow/opencode-hyperflow-0.1.0.tgz
+npx opencode-hyperflow install
+```
+
+This is the closest simulation of a real `npm install opencode-hyperflow`. The package appears in `node_modules` with its `bin` entry available via `npx`.
+
+#### Option D: Bun build and bunx (if using Bun)
+
+```bash
+# In the cloned repo
+cd opencode-hyperflow
+bun install
+npm run build
+
+# In your target project:
+cd /path/to/your-project
+bun run /path/to/opencode-hyperflow/dist/cli.js install
+```
+
+#### Verifying a local install
+
+Regardless of which method you use, verify with:
+
+```bash
+npx opencode-hyperflow doctor
+```
+
+Expected output: all checks pass, and the asset counts should match (11 agents, 21 commands, 16 skills, 37 tools, 7 plugins).
+
 ### Requirements
 
 - Node.js 20 or higher
