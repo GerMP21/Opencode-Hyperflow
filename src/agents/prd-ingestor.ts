@@ -1,5 +1,3 @@
-import { resolve } from "node:path";
-
 import { type DefaultAgentOrchestrator } from "../core/agents/index.js";
 import { ArtifactRepository } from "../core/artifacts/index.js";
 import { type RouterPlugin } from "../core/workflow/plugins/router.js";
@@ -15,9 +13,12 @@ export class PrdIngestor {
   async ingest(path: string) {
     try {
       const result = await runLoadPrdCommand({ target: this.options.rootDir, path });
-      return { ok: true, agentId: this.agentId, sourcePath: resolve(this.options.rootDir, path), specs: result.atomization.specs, questions: result.atomization.questions, decisions: result.atomization.decisions, warnings: [] as string[] };
+      if (result.ok === false) {
+        return { ok: false, agentId: this.agentId, sourcePath: path, specs: [], questions: [], decisions: [], warnings: [result.message] };
+      }
+      return { ok: true, agentId: this.agentId, sourcePath: result.ingestion.sourcePath, specs: result.atomization.specs, questions: result.atomization.questions, decisions: result.atomization.decisions, warnings: [] as string[] };
     } catch (error) {
-      return { ok: false, agentId: this.agentId, sourcePath: resolve(this.options.rootDir, path), specs: [], questions: [], decisions: [], warnings: [error instanceof Error ? error.message : String(error)] };
+      return { ok: false, agentId: this.agentId, sourcePath: path, specs: [], questions: [], decisions: [], warnings: [error instanceof Error ? error.message : String(error)] };
     }
   }
 

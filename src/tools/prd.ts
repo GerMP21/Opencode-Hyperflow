@@ -140,13 +140,14 @@ const specHeadingPattern = /\b(requirement|feature|goal|user|persona|acceptance|
 
 export async function hf_ingest_prd(options: IngestPrdOptions): Promise<IngestPrdResult> {
   const targetDir = resolve(options.targetDir);
-  const sourcePath = resolve(targetDir, options.prdPath);
+  const sourcePath = resolve(targetDir, normalizePrdInputPath(options.prdPath));
   if (options.allowExternalPrd !== true && !isInside(targetDir, sourcePath)) {
     throw new Error(`PRD path rejected by path traversal policy: ${options.prdPath}`);
   }
 
   const raw = await readFile(sourcePath, "utf8");
-  const sections = parsePrdSections(raw, pathSourcePrefix(options.prdPath));
+  const sourceRelativePath = normalizeRepoRelativePath(targetDir, sourcePath);
+  const sections = parsePrdSections(raw, sourceRelativePath);
   const prdDir = join(targetDir, ".hyperflow", "prd");
   const sourceOutputPath = join(prdDir, "source.md");
   const summaryPath = join(prdDir, "extracted-summary.md");
@@ -155,7 +156,7 @@ export async function hf_ingest_prd(options: IngestPrdOptions): Promise<IngestPr
   await atomicWriteFile(sourceOutputPath, raw.endsWith("\n") ? raw : `${raw}\n`);
   await atomicWriteFile(summaryPath, renderSummary(sections));
   await atomicWriteJson(indexPath, {
-    sourcePath: relative(targetDir, sourcePath) || basename(sourcePath),
+    sourcePath: sourceRelativePath,
     ingestedAt: new Date().toISOString(),
     sections: sections.map((section) => ({ id: section.id, title: section.title, source: section.source, generatedArtifacts: [] })),
     artifacts: { specs: [], questions: [], decisions: [] },
@@ -165,7 +166,7 @@ export async function hf_ingest_prd(options: IngestPrdOptions): Promise<IngestPr
   return {
     raw,
     sourcePath,
-    sourceRelativePath: relative(targetDir, sourcePath) || basename(sourcePath),
+    sourceRelativePath,
     sections,
     summaryPath,
     indexPath
@@ -530,8 +531,13 @@ function slug(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 }
 
-function pathSourcePrefix(path: string): string {
-  return path.replace(/\\/g, "/");
+function normalizePrdInputPath(path: string): string {
+  return isAbsolute(path) ? path : path.replace(/\\/g, "/");
+}
+
+function normalizeRepoRelativePath(root: string, path: string): string {
+  const relativePath = relative(root, path).split("/").join("/");
+  return relativePath === "" ? basename(path) : relativePath.split("\\").join("/");
 }
 
 function isInside(root: string, candidate: string): boolean {

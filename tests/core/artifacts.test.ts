@@ -36,6 +36,46 @@ describe("artifact-repository", () => {
     expect(state?.artifactCounters).toEqual({ spec: 2, question: 1, decision: 1, plan: 1 });
   });
 
+  it("normalizes stale legacy state keys when writing and reading state", async () => {
+    const root = await tempRoot();
+    const repository = new ArtifactRepository(root);
+    const legacyState = {
+      ...createInitialState("example-project", now),
+      project: {
+        ...createInitialState("example-project", now).project,
+        testRunners: ["Vitest"],
+        linters: ["eslint"],
+        typecheck: "npm run typecheck"
+      }
+    };
+
+    await expect(repository.writeState(legacyState)).resolves.toMatchObject({
+      project: {
+        name: "example-project",
+        root: ".",
+        languages: [],
+        frameworks: [],
+        packageManager: null,
+        ci: null,
+        stackStatus: "unknown"
+      }
+    });
+
+    const state = await repository.readState();
+    expect(state?.project).toMatchObject({
+      name: "example-project",
+      root: ".",
+      languages: [],
+      frameworks: [],
+      packageManager: null,
+      ci: null,
+      stackStatus: "unknown"
+    });
+    expect(state?.project).not.toHaveProperty("testRunners");
+    expect(state?.project).not.toHaveProperty("linters");
+    expect(state?.project).not.toHaveProperty("typecheck");
+  });
+
   it("validates filenames, schemas, and duplicate IDs before writing artifacts", async () => {
     const root = await tempRoot();
     const repository = new ArtifactRepository(root);

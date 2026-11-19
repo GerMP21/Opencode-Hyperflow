@@ -59,7 +59,12 @@ export default tool({
       activePlanId: args.activePlanId ?? state.activePlanId,
       currentTaskId: args.currentTaskId ?? state.currentTaskId,
       project: {
-        ...state.project,
+        name: state.project.name,
+        root: state.project.root,
+        languages: state.project.languages,
+        frameworks: state.project.frameworks,
+        packageManager: state.project.packageManager,
+        ci: state.project.ci,
         stackStatus: args.stackStatus ?? state.project.stackStatus,
       },
     };

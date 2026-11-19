@@ -10,15 +10,16 @@ import {
   StateSchema,
   TasksFileSchema,
   TestMapSchema,
+  type State,
   type AuditEvent,
   type DecisionFrontmatter,
   type PlanFrontmatter,
   type QuestionFrontmatter,
   type SpecFrontmatter,
-  type State,
   type TasksFile,
   type TestMap
 } from "../schemas/index.js";
+import { migrateState } from "../schemas/migrations.js";
 import { atomicWriteFile, atomicWriteJson } from "./atomic-writes.js";
 import { appendAuditEvent as appendAuditEventToLog } from "./audit-log.js";
 import { createBackup as createFileBackup, restoreBackup as restoreFileBackup } from "./backup.js";
@@ -46,11 +47,20 @@ export class ArtifactRepository {
   }
 
   async readState(): Promise<State | null> {
-    return this.readJson(this.path("state.json"), StateSchema);
+    try {
+      const raw = await readFile(this.path("state.json"), "utf8");
+      return migrateState(JSON.parse(raw)).state;
+    } catch (error) {
+      if (isFileNotFoundError(error)) {
+        return null;
+      }
+
+      throw error;
+    }
   }
 
   async writeState(state: unknown): Promise<State> {
-    const parsed = StateSchema.parse(state);
+    const parsed = migrateState(state).state;
     const alreadyLocked = this.lock.isHeld;
 
     if (!alreadyLocked) {

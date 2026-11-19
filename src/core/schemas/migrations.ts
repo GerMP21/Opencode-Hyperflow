@@ -11,6 +11,8 @@ import {
 
 type MigrationHandler = (input: unknown) => unknown;
 
+const legacyProjectKeys = ["testRunners", "linters", "typecheck"] as const;
+
 interface MigrationEntry {
   readonly fromVersion: number;
   readonly toVersion: number;
@@ -39,6 +41,32 @@ const migrationRegistry = new Map<number, MigrationEntry>([
 
 function nowIso(): string {
   return new Date().toISOString();
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function stripLegacyProjectKeys(input: unknown): unknown {
+  if (!isRecord(input) || !isRecord(input.project)) {
+    return input;
+  }
+
+  const project = { ...input.project };
+  let removed = false;
+
+  for (const key of legacyProjectKeys) {
+    if (key in project) {
+      delete project[key];
+      removed = true;
+    }
+  }
+
+  if (!removed) {
+    return input;
+  }
+
+  return { ...input, project };
 }
 
 function diagnostic(code: string, message: string, path: string): Diagnostic {
@@ -90,7 +118,7 @@ export function migrateState(input: unknown, options: { recoverInvalid?: boolean
   }
 
   const migrated = entry.migrate(input);
-  const state = StateSchema.safeParse(migrated);
+  const state = StateSchema.safeParse(stripLegacyProjectKeys(migrated));
   if (!state.success) {
     if (options.recoverInvalid === true) {
       return recoverState("INVALID_STATE", z.prettifyError(state.error), options.projectName);

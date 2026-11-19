@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "phase": "INITIALIZED",
+  "createdAt": "2026-05-23T03:35:26.098Z",
+  "updatedAt": "2026-05-23T03:35:26.098Z",
+  "project": {
+    "name": "opencode-hyperflow",
+    "root": "/mnt/c/Users/usuario/Documents/Projects/opencode-hyperflow",
+    "languages": ["TypeScript"],
+    "frameworks": [],
+    "packageManager": "npm",
+    "testRunners": ["Vitest"],
+    "linters": ["ESLint"],
+    "typecheck": "TypeScript",
+    "ci": null,
+    "stackStatus": "detected"
+  },
+  "activePlanId": null,
+  "currentTaskId": null,
+  "approvals": {
+    "specsApproved": false,
+    "planApproved": false,
+    "dependenciesApproved": [],
+    "records": []
+  },
+  "artifactCounters": {
+    "spec": 0,
+    "question": 0,
+    "decision": 0,
+    "plan": 0
+  },
+  "gates": {},
+  "metrics": {
+    "tasksCompleted": 0,
+    "repairLoops": 0,
+    "fuzzRuns": 0,
+    "ablationRuns": 0,
+    "planVersions": 0
+  }
+}

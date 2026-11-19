@@ -6,17 +6,17 @@ export default tool({
   args: {
     targetDir: tool.schema.string().describe("Target directory containing HyperFlow artifacts"),
   },
-  async execute(args, context) {
+  async execute(args, _context) {
     const result = await hf_validate_specs({
       targetDir: args.targetDir,
     });
     
     return {
-      success: result.valid,
-      valid: result.valid,
+      success: result.ok,
+      valid: result.ok,
       errors: result.errors,
       warnings: result.warnings,
-      specCount: result.specs.length,
+      specCount: result.specCount,
     };
   },
 });

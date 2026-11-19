@@ -1,0 +1,26 @@
+<!-- hyperflow-managed version=1 -->
+---
+description: Generate a technical implementation plan from validated specs
+agent: planning-master
+---
+
+Generate a technical plan for the current HyperFlow specs.
+
+Steps:
+1. Use `hf_read_state` and refuse to continue if HyperFlow is not initialized.
+2. Use `hf_validate_specs` to verify specs are atomic, testable, and not blocked by unresolved questions.
+3. If stack status is unknown, use `hf_detect_stack`; if still unknown, stop and ask the user for stack details before planning.
+4. Use `hf_write_plan` to create a new `PLAN-XXXX` that covers architecture, data/contracts, task sequencing, dependencies, risks, and verification strategy.
+5. Use `hf_validate_plan` to verify plan coverage against all relevant specs and decisions.
+6. If coverage is acceptable and no blockers remain, use `hf_activate_plan` and `hf_write_state` with `phase: PLAN_CONFIRMED` and `activePlanId`.
+
+Expected output:
+- Plan ID and active status.
+- Coverage summary: covered specs, uncovered specs, blocking questions, and risks.
+- Key architecture decisions and dependency approvals required.
+- Next command: `/hf-tasks` if confirmed, or `/hf-replan <feedback>` if changes are needed.
+
+Safety constraints:
+- Do not skip unresolved blocking questions.
+- Do not introduce new dependencies without flagging them for approval.
+- Do not plan destructive migrations or file deletions without explicit user approval.

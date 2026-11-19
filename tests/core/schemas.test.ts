@@ -261,6 +261,33 @@ describe("schemas", () => {
 		expect(result.migrations[0]?.name).toBe("v1 identity migration");
 	});
 
+	it("scrubs stale legacy project keys before strict parsing", () => {
+		const legacyState = {
+			...createInitialState("example-project", now),
+			project: {
+				...createInitialState("example-project", now).project,
+				testRunners: ["Vitest"],
+				linters: ["eslint"],
+				typecheck: "npm run typecheck",
+			},
+		};
+
+		const result = migrateState(legacyState);
+
+		expect(result.state.project).toMatchObject({
+			name: "example-project",
+			root: ".",
+			languages: [],
+			frameworks: [],
+			packageManager: null,
+			ci: null,
+			stackStatus: "unknown",
+		});
+		expect(result.state.project).not.toHaveProperty("testRunners");
+		expect(result.state.project).not.toHaveProperty("linters");
+		expect(result.state.project).not.toHaveProperty("typecheck");
+	});
+
 	it("recovers an invalid state into BLOCKED with diagnostics when requested", () => {
 		const result = migrateState(
 			{ version: 1, phase: "NOT_A_PHASE" },
