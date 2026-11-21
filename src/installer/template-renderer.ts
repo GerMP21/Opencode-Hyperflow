@@ -17,7 +17,7 @@ export const RenderTemplateOptionsSchema = z.object({
 
 export type RenderTemplateOptions = z.infer<typeof RenderTemplateOptionsSchema>;
 
-export type TemplateAssetKind = "agent" | "command" | "skill" | "plugin-manifest" | "seed";
+export type TemplateAssetKind = "agent" | "plugin-manifest" | "plugin-entry" | "seed";
 
 export interface TemplateAsset {
   path: string;
@@ -27,65 +27,82 @@ export interface TemplateAsset {
   kind: TemplateAssetKind;
 }
 
+/** The package the plugin directory points the host at. */
+export const PLUGIN_PACKAGE_NAME = "opencode-hyperflow";
+
 /**
  * Renders the assets the installer writes into a project.
  *
- * Only agent files are installed outside the plugin directory. Commands and
- * skills ride along inside the plugin directory because the host loads them
- * from packaged content; tools are registered programmatically and have no
- * file form at all.
+ * Only agents are installed as content: the host can list agents but cannot
+ * add one, so they must exist as project files. Everything else ships inside
+ * the `opencode-hyperflow` package — commands and their prompt bodies, skills,
+ * and tools are registered by the plugin from packaged content. The plugin
+ * directory is a two-file shim: a manifest that depends on the package, and an
+ * entry module that re-exports the package's plugin definition.
  */
 export async function renderTemplateAssets(options: RenderTemplateOptions = { minimal: false }): Promise<TemplateAsset[]> {
-  const parsed = RenderTemplateOptionsSchema.parse(options);
-  const sourceRoot = assetsRoot();
-  const agents = await readFlatAssets(join(sourceRoot, "agents"), ".md");
-  const commands = await readFlatAssets(join(sourceRoot, "commands"), ".md");
-  const skills = await readFlatAssets(join(sourceRoot, "skills"), null);
-  const manifest = await readFile(join(sourceRoot, "package.json"), "utf8");
+  RenderTemplateOptionsSchema.parse(options);
+  const agents = await readFlatAssets(join(assetsRoot(), "agents"), ".md");
+  const packageVersion = await ownPackageVersion();
 
-  const assets: TemplateAsset[] = [];
-
-  for (const agent of agents) {
-    assets.push({
-      path: `${AGENTS_DIRECTORY}/${agent.relativePath}`,
-      content: withManagedMarker(agent.body, agent.relativePath),
-      version: TEMPLATE_VERSION,
-      optional: false,
-      kind: "agent",
-    });
-  }
-
-  for (const command of commands) {
-    assets.push({
-      path: `${PLUGIN_DIRECTORY}/commands/${command.relativePath}`,
-      content: withManagedMarker(command.body, command.relativePath),
-      version: TEMPLATE_VERSION,
-      optional: false,
-      kind: "command",
-    });
-  }
-
-  for (const skill of skills) {
-    assets.push({
-      path: `${PLUGIN_DIRECTORY}/skills/${skill.relativePath}`,
-      content: withManagedMarker(skill.body, skill.relativePath),
-      version: TEMPLATE_VERSION,
-      optional: true,
-      kind: "skill",
-    });
-  }
+  const assets: TemplateAsset[] = agents.map((agent) => ({
+    path: `${AGENTS_DIRECTORY}/${agent.relativePath}`,
+    content: withManagedMarker(agent.body, agent.relativePath),
+    version: TEMPLATE_VERSION,
+    optional: false,
+    kind: "agent" as const,
+  }));
 
   assets.push({
     path: `${PLUGIN_DIRECTORY}/package.json`,
-    content: withManagedMarker(manifest, "package.json"),
+    content: withManagedMarker(pluginManifest(packageVersion), "package.json"),
     version: TEMPLATE_VERSION,
     optional: false,
     kind: "plugin-manifest",
   });
+  assets.push({
+    path: `${PLUGIN_DIRECTORY}/index.js`,
+    content: pluginEntry(),
+    version: TEMPLATE_VERSION,
+    optional: false,
+    kind: "plugin-entry",
+  });
 
-  return assets
-    .filter((asset) => !parsed.minimal || !asset.optional)
-    .map((asset) => ({ ...asset, path: normalizeRelativePath(asset.path) }));
+  return assets.map((asset) => ({ ...asset, path: normalizeRelativePath(asset.path) }));
+}
+
+export function pluginManifest(packageVersion: string): string {
+  const range = /^\d+\.\d+\.\d+/.test(packageVersion) ? `^${packageVersion}` : "*";
+  return `${JSON.stringify({
+    private: true,
+    name: "hyperflow-opencode-plugin",
+    version: packageVersion,
+    type: "module",
+    description: "Points OpenCode at the HyperFlow plugin shipped in the opencode-hyperflow package.",
+    main: "./index.js",
+    exports: { ".": "./index.js" },
+    dependencies: { [PLUGIN_PACKAGE_NAME]: range },
+  }, null, 2)}\n`;
+}
+
+export function pluginEntry(): string {
+  return [
+    `// ${MANAGED_MARKER} version=${String(TEMPLATE_VERSION)}`,
+    `// The HyperFlow plugin, its commands, skills and tools live in the ${PLUGIN_PACKAGE_NAME} package.`,
+    "// This file only points OpenCode at it; nothing else is copied into the project.",
+    `export { default, HyperFlowPlugin } from "${PLUGIN_PACKAGE_NAME}";`,
+    "",
+  ].join("\n");
+}
+
+async function ownPackageVersion(): Promise<string> {
+  try {
+    const raw = await readFile(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "package.json"), "utf8");
+    const parsed = JSON.parse(raw) as { version?: unknown };
+    return typeof parsed.version === "string" ? parsed.version : "0.0.0";
+  } catch {
+    return "0.0.0";
+  }
 }
 
 /**

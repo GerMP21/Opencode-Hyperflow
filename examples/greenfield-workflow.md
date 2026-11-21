@@ -12,11 +12,12 @@ This is one developer's run through a new project: a task-management API, built 
 Maya is building `task-api`: Express on Node.js, TypeScript, PostgreSQL, Vitest — the stack the PRD's technical appendix names. Her Git repository holds `docs/prd.md` and a scaffold: a `package.json` with `express`, `pg` and `vitest` declared plus lint, typecheck, test and coverage scripts, a `tsconfig.json`, a `vitest.config.ts`, and an empty `src/`. No application code yet.
 
 ```bash
+npm install --save-dev opencode-hyperflow
 npx opencode-hyperflow install
 opencode
 ```
 
-The installer writes the 16 agent definitions into `.opencode/agents/` and adds the plugin entry to `opencode.json`. It installs no command files: the 21 commands arrive with the plugin.
+The installer writes the 16 agent definitions into `.opencode/agents/`, a two-file plugin folder at `.opencode/plugins/hyperflow/` that re-exports the package, and the plugin entry in `opencode.json`. It installs no command or skill files: the 21 commands and their prompt bodies arrive with the plugin.
 
 ## Step 1 — `/hf-init`
 

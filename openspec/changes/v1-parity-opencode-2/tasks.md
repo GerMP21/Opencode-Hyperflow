@@ -26,7 +26,7 @@ Scope is fixed: all 17 capabilities ship. If a group overruns, the estimate move
 - [x] 2.1 Harvest the PRD name lists for agents, command prompt bodies, and skills into a checklist file, and verify the checklist matches the PRD's mandated counts
 - [x] 2.2 Write the five missing agents, and verify a test asserts all sixteen agent names resolve to an installed file with valid frontmatter
 - [x] 2.3 Write the twenty-one missing skills, and verify each skill directory contains a skill file above the minimum length and with valid frontmatter
-- [ ] 2.4 Package the command prompt bodies and skill content with the plugin while keeping agents as installed files, and verify the installer copies only agent files into a project
+- [x] 2.4 Package the command prompt bodies and skill content with the plugin while keeping agents as installed files, and verify the installer copies only agent files into a project
 - [x] 2.5 Delete the never-shipped stub tree and its inventory test, and verify no source file references the deleted path
 - [x] 2.6 Add an inverted inventory test that fails on any scaffold marker and on any missing agent, command body, or skill, and verify it fails against a planted marker. It must also assert that every command's declared agent resolves to an installed agent
 - [x] 2.7 Fix the three command templates that reference agents which do not exist, and verify every command's declared agent resolves
@@ -43,7 +43,7 @@ Scope is fixed: all 17 capabilities ship. If a group overruns, the estimate move
 
 ## 4. Installer and CLI — installer-cli
 
-- [ ] 4.1 Shrink the installer to agent files and create the full PRD artifact directory set, and verify a fresh install produces the PRD tree
+- [x] 4.1 Shrink the installer to agent files and create the full PRD artifact directory set, and verify a fresh install produces the PRD tree
 - [x] 4.2 Replace the fabricated asset counts with measured counts, and verify a test asserts the real installed count rather than a floor
 - [x] 4.3 Implement the three missing doctor checks — plugin registration, configured test command, configured lint command — and verify each has its own test
 - [x] 4.4 Make the config merge preserve comments and existing plugin entries while writing the current key, and verify a config with comments and a legacy entry survives unchanged apart from the new entry

@@ -105,6 +105,20 @@ describe("runDoctor", () => {
 		expect(PRD_DOCTOR_CHECKS).toHaveLength(18);
 	});
 
+	it("checks the plugin shim's entry module and whether the package resolves from it", async () => {
+		const root = await installedProject("shim", { unit: null, lint: null });
+
+		const installed = await runDoctor({ target: root, json: true });
+		const codes = installed.checks.map((check) => check.code);
+		expect(codes).toContain("PLUGIN_DIRECTORY_PRESENT");
+		// A temp project has no opencode-hyperflow dependency installed.
+		expect(installed.checks.find((check) => check.code === "PLUGIN_PACKAGE_UNRESOLVED")?.severity).toBe("warn");
+
+		await rm(join(root, ".opencode", "plugins", "hyperflow", "index.js"));
+		const broken = await runDoctor({ target: root, json: true });
+		expect(broken.checks.find((check) => check.code === "PLUGIN_DIRECTORY_MISSING")?.severity).toBe("fail");
+	});
+
 	it("reports the real number of installed agents rather than a floor", async () => {
 		const root = await installedProject("measured", { unit: null, lint: null });
 		const directory = join(root, ".opencode", "agents");

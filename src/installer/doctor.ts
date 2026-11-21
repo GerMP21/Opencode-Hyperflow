@@ -1,4 +1,5 @@
 import { exec } from "node:child_process";
+import { createRequire } from "node:module";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,7 +14,7 @@ import {
 } from "./config-merge.js";
 import { HYPERFLOW_DIRS } from "./install.js";
 import { readRecoveryRecord } from "./partial-recovery.js";
-import { renderTemplateAssets, type TemplateAsset } from "./template-renderer.js";
+import { PLUGIN_PACKAGE_NAME, renderTemplateAssets, type TemplateAsset } from "./template-renderer.js";
 
 export const DoctorOptionsSchema = z.object({
   target: z.string().min(1).default("."),
@@ -218,10 +219,12 @@ export async function runDoctor(options: Partial<DoctorOptions> = {}): Promise<D
 
   const pluginDirectory = join(repoRoot, PLUGIN_DIRECTORY_PATH);
   const manifestPath = join(pluginDirectory, "package.json");
-  if (await isDirectory(pluginDirectory) && await exists(manifestPath)) {
-    checks.push(pass("PLUGIN_DIRECTORY_PRESENT", `Plugin directory installed at ${PLUGIN_DIRECTORY_PATH}`, pluginDirectory, { manifest: manifestPath }));
+  const entryPath = join(pluginDirectory, "index.js");
+  if (await isDirectory(pluginDirectory) && await exists(manifestPath) && await exists(entryPath)) {
+    checks.push(pass("PLUGIN_DIRECTORY_PRESENT", `Plugin directory installed at ${PLUGIN_DIRECTORY_PATH}`, pluginDirectory, { manifest: manifestPath, entry: entryPath }));
+    checks.push(pluginPackageCheck(pluginDirectory));
   } else {
-    checks.push(fail("PLUGIN_DIRECTORY_MISSING", `Plugin directory is missing or has no package.json at ${PLUGIN_DIRECTORY_PATH}`, pluginDirectory));
+    checks.push(fail("PLUGIN_DIRECTORY_MISSING", `Plugin directory is missing its package.json or index.js at ${PLUGIN_DIRECTORY_PATH}`, pluginDirectory));
   }
 
   checks.push(pass("PLUGIN_IDENTITY", `Plugin identity ${plugin.id} (version ${plugin.version}, host ${plugin.hostContract})`, repoRoot, {
@@ -373,6 +376,24 @@ async function globFiles(directory: string): Promise<string[]> {
     return entry.isDirectory() ? globFiles(path) : [path];
   }));
   return nested.flat();
+}
+
+/**
+ * The plugin directory is a shim that re-exports the package, so the package
+ * must resolve from it. Unresolvable is a warning, not a failure: the host may
+ * install the directory's dependencies itself when it loads the plugin.
+ */
+function pluginPackageCheck(pluginDirectory: string): DoctorCheck {
+  try {
+    const resolved = createRequire(join(pluginDirectory, "package.json")).resolve(`${PLUGIN_PACKAGE_NAME}/package.json`);
+    return pass("PLUGIN_PACKAGE_RESOLVED", `The plugin entry resolves ${PLUGIN_PACKAGE_NAME}`, pluginDirectory, { resolved });
+  } catch {
+    return warn(
+      "PLUGIN_PACKAGE_UNRESOLVED",
+      `The plugin entry re-exports ${PLUGIN_PACKAGE_NAME}, which does not resolve from ${PLUGIN_DIRECTORY_PATH}. Add it to the project (npm install --save-dev ${PLUGIN_PACKAGE_NAME}).`,
+      pluginDirectory,
+    );
+  }
 }
 
 function availabilityCheck(

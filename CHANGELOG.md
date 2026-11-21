@@ -30,6 +30,8 @@ The v1.0 release is defined by the change plan in [`openspec/changes/v1-parity-o
 
 - **The asset tree is unified.** The never-shipped stub tree is deleted; the shipped tree becomes the single source of truth, and the inventory test now fails when an asset is a stub.
 - **The doctor reports measured counts** instead of a floor, and the three missing checks are implemented.
+- **The plugin folder is a two-file shim.** `.opencode/plugins/hyperflow/` holds a `package.json` and an `index.js` that re-exports the `opencode-hyperflow` package, so the package is installed as a project dev dependency. Commands, their prompt bodies, and skills are no longer copied into the project, and the seeded `quality-gates.json` lists all 16 gates.
+- **Bugfix and refactor gates are enforced by the edit guard.** HyperFlow runs the regression or characterization tests itself and records the result. Production edits stay refused, with the missing precondition named, until a regression test is observed failing or characterization tests pass.
 - **The CLI gains `init`, `status` and `export`.**
 - **State schema v2** adds the multi-repository workspace manifest, gate thresholds and maximums, task repository bindings and real dependencies, and plan supersede chains.
 - **Every shipped asset carries version and status metadata**, and the documentation set states the target state and the shipped state separately on every page.

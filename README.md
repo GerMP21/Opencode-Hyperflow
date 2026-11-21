@@ -46,17 +46,21 @@ You get: "PRD ingested. 12 specs, 3 questions, 2 decisions created."
 ## Installation
 
 ```bash
+npm install --save-dev opencode-hyperflow
 npx opencode-hyperflow install
 ```
+
+The package is a project dependency because the plugin folder the installer writes re-exports it: the host loads `.opencode/plugins/hyperflow/`, and that folder imports `opencode-hyperflow` from your project's `node_modules`.
 
 The installer:
 
 1. Writes the 16 agent files to `.opencode/agents/`.
-2. Registers the plugin in your `opencode.json` under the `plugins` key, as a directory entry pointing at the installed plugin folder.
-3. Creates the `.hyperflow/` artifact tree.
-4. Never overwrites anything without a backup or an explicit `--force`.
+2. Writes the plugin folder `.opencode/plugins/hyperflow/` — two files: a `package.json` that depends on `opencode-hyperflow`, and an `index.js` that re-exports its plugin.
+3. Registers that folder in your `opencode.json` under the `plugins` key, as a directory entry.
+4. Creates the `.hyperflow/` artifact tree, including a `quality-gates.json` that lists all 16 gates as pending.
+5. Never overwrites anything without a backup or an explicit `--force`.
 
-Everything else — commands, tools, skills — is registered by the plugin itself, so nothing else is copied into your project.
+Everything else — commands and their prompt bodies, tools, skills — ships inside the package and is registered by the plugin at load, so none of it is copied into your project. The doctor warns (`PLUGIN_PACKAGE_UNRESOLVED`) when the plugin folder cannot resolve the package.
 
 ```bash
 npx opencode-hyperflow install --global    # for every project
