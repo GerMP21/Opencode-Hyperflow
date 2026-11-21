@@ -1,6 +1,8 @@
 ---
 name: tdd-workflow
 description: Test-Driven Development red-green-refactor cycle guidelines
+version: 1.0.0
+status: released
 ---
 
 ## TDD Red-Green-Refactor Cycle

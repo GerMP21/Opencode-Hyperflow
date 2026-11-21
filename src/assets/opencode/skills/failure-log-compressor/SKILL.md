@@ -1,6 +1,8 @@
 ---
 name: failure-log-compressor
 description: Compresses noisy command and test logs into actionable failure summaries
+version: 1.0.0
+status: released
 ---
 
 ## Purpose

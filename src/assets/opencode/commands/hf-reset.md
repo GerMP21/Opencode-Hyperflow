@@ -1,6 +1,8 @@
 ---
 description: Reset workflow state (soft or full)
 agent: hyper-conductor
+version: 1.0.0
+status: released
 ---
 
 Reset the HyperFlow workflow state.

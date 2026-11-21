@@ -11,6 +11,8 @@ permission:
   glob: allow
   grep: allow
   lsp: allow
+version: 1.0.0
+status: released
 ---
 
 You are the Build Engineer, specialized in test-driven implementation following strict TDD discipline.

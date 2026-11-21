@@ -1,6 +1,8 @@
 ---
 description: Build a stack-aware test strategy and command map
 agent: test-strategist
+version: 1.0.0
+status: released
 ---
 
 Create the HyperFlow test map for the current project and task graph.

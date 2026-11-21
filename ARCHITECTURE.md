@@ -1,470 +1,205 @@
-# HyperFlow Architecture (OpenCode-Native)
+# HyperFlow Architecture
 
-## Core Understanding
+> **Status: TARGET — HyperFlow v1.0 on OpenCode 2.**
+> This page describes the architecture HyperFlow will have once the change `v1-parity-opencode-2` is implemented.
+> It is written ahead of the code. The [Current shipped state](#current-shipped-state) section states what the released package does today and where the gap is.
+> Plan of record: `openspec/changes/v1-parity-opencode-2/` — [`proposal.md`](openspec/changes/v1-parity-opencode-2/proposal.md) · [`design.md`](openspec/changes/v1-parity-opencode-2/design.md) · [`specs/`](openspec/changes/v1-parity-opencode-2/specs/) · [`tasks.md`](openspec/changes/v1-parity-opencode-2/tasks.md).
 
-**HyperFlow is an OpenCode plugin**, not a standalone system. It extends OpenCode's capabilities through OpenCode's native extension points:
-- **Commands** (user-facing slash commands)
-- **Agents** (LLM prompt configurations)
-- **Tools** (deterministic function implementations)
-- **Skills** (reusable workflow instructions)
-- **Plugins** (event hooks and custom tool definitions)
+## The one-paragraph version
 
-## The OpenCode Execution Model
+HyperFlow is an OpenCode plugin. The host's model does the thinking; HyperFlow provides the deterministic capability and the discipline — a set of tools that cannot hallucinate, a workflow kernel that owns the phase and the gates, prompt-configured agents that know their role, and a set of artifacts on disk that a later session can pick up. Nothing runs in the background, nothing phones home, and every artifact is a text file in your repository.
+
+## Why this shape
+
+Three constraints drove every architectural decision:
+
+1. **The host is the orchestrator.** OpenCode already has a model, a session, an agent system, and a permission system. HyperFlow duplicates none of it. The model's job is judgement; HyperFlow's job is to make the judgement auditable.
+2. **The artifacts are the product.** A workflow that leaves nothing behind is a conversation. Everything HyperFlow does lands in `.hyperflow/` as text, diffable, reviewable, and resumable.
+3. **One seam to the host.** The host's API is young and will move. Exactly one layer of this codebase is allowed to know that OpenCode exists, so when the host changes, the blast radius is one directory.
+
+## The execution model
 
 ```
-User types: "/hf-load-prd docs/prd.md"
+You type: /hf-load-prd docs/prd.md
     ↓
-OpenCode loads command template from .opencode/commands/hf-load-prd.md
+┌─ HOST ────────────────────────────────────────────────┐
+│  the command is invoked                               │
+└───────────────────────────────────────────────────────┘
     ↓
-Template sent to LLM as prompt: "Load and atomize PRD from docs/prd.md..."
+┌─ HYPERFLOW ──────────────────────────────────────────┐
+│  1. kernel preflight                                  │
+│     phase legal? approvals present? gates in state?   │
+│     ↓                                                  │
+│     failed → return blockers, change nothing          │
+│     passed ↓                                          │
+│  2. switch to the owning agent                        │
+│  3. send the packaged prompt body                     │
+│  4. the agent calls deterministic tools                │
+│  5. the tools read and write under .hyperflow/         │
+│  6. the kernel advances the phase and audits it        │
+└───────────────────────────────────────────────────────┘
     ↓
-LLM decides what actions to take based on prompt instructions
-    ↓
-LLM calls tools: hf_ingest_prd, hf_atomize_prd, hf_write_atomic_spec, etc.
-    ↓
-Tools execute TypeScript implementations (deterministic logic)
-    ↓
-Results returned to LLM
-    ↓
-LLM synthesizes results into user-facing response
-    ↓
-User sees: "PRD ingested successfully. Created 5 specs, 2 questions."
+┌─ HOST ────────────────────────────────────────────────┐
+│  the model reports back to you                         │
+└───────────────────────────────────────────────────────┘
 ```
 
-**Key Insight**: The LLM is the orchestrator. TypeScript tools provide deterministic capabilities. Agents are prompt configurations, not code entry points.
+Step 1 is the load-bearing one. Today HyperFlow *asks* the model to call the right tools in the right order; in v1.0 the plugin *checks* before the model is engaged. That is the difference between a prompt convention and a guarantee.
 
-## HyperFlow Architecture Components
-
-### 1. Command Layer (User Interface)
-
-**Location**: `.opencode/commands/`
-
-**Purpose**: Define user-facing slash commands (`/hf-*`)
-
-**Structure**:
-```markdown
----
-description: Load and atomize a PRD document
-agent: prd-ingestor
----
-
-Load the PRD from $1 and atomize it into specifications.
-
-Steps:
-1. Use hf_ingest_prd to parse the PRD
-2. Use hf_atomize_prd to extract atomic specs
-3. Use hf_write_atomic_spec for each spec found
-4. Report the number of specs, questions, and decisions created
-```
-
-**Key Points**:
-- Markdown files with YAML frontmatter
-- `description`: Shown in command palette
-- `agent`: Which agent configuration to use (optional)
-- Body: Prompt template sent to LLM
-- Arguments: `$1`, `$2`, `$ARGUMENTS` for user input
-- Can include shell output with `!`command``
-- Can reference files with `@filename`
-
-### 2. Agent Layer (LLM Configuration)
-
-**Location**: `.opencode/agents/`
-
-**Purpose**: Configure specialized LLM instances for different tasks
-
-**Structure**:
-```markdown
----
-name: prd-ingestor
-description: Specialized agent for PRD ingestion and atomization
-mode: subagent
-temperature: 0.2
-permission:
-  edit: allow
-  bash: deny
----
-
-You are the PRD Ingestor agent. Your job is to break down PRDs into atomic artifacts.
-
-When invoked:
-1. Read the PRD file path from context
-2. Parse the markdown structure
-3. Extract specifications with acceptance criteria
-4. Identify ambiguous requirements as questions
-5. Record explicit decisions
-6. Create atomic artifact files
-
-Always validate specs are testable and complete.
-```
-
-**Key Points**:
-- Agents are **prompts**, not code
-- Configure LLM behavior (temperature, model, permissions)
-- Primary agents: User-facing, switched with Tab key
-- Subagents: Invoked via `@mention` or by other agents
-- The LLM decides when to invoke subagents based on their descriptions
-- `mode: primary|subagent|all` determines visibility
-
-### 3. Tool Layer (Deterministic Logic)
-
-**Location**: `.opencode/tools/` (or registered via plugin)
-
-**Purpose**: Implement deterministic operations the LLM can invoke
-
-**Structure**:
-```typescript
-import { tool } from "@opencode-ai/plugin";
-
-export default tool({
-  description: "Ingest a PRD markdown file and extract structured content",
-  args: {
-    prdPath: tool.schema.string().describe("Path to PRD markdown file"),
-    targetDir: tool.schema.string().describe("Target directory for artifacts"),
-  },
-  async execute(args, context) {
-    const { directory, worktree } = context;
-    
-    // Read PRD file
-    const prdContent = await Bun.file(args.prdPath).text();
-    
-    // Parse and extract sections
-    const sections = parsePrd(prdContent);
-    
-    // Return structured data
-    return {
-      title: sections.title,
-      goals: sections.goals,
-      requirements: sections.requirements,
-    };
-  },
-});
-```
-
-**Key Points**:
-- Tools are **TypeScript/JavaScript** that run deterministically
-- Receive arguments from the LLM
-- Return structured data back to the LLM
-- Access context: directory, worktree, agent, session
-- Can perform side effects (file I/O, shell commands via Bun.$)
-- Filename becomes tool name (e.g., `hf_ingest_prd.ts` → `hf_ingest_prd` tool)
-- Can export multiple tools per file: `export const add = tool(...)` creates `math_add`
-
-### 4. Skill Layer (Reusable Instructions)
-
-**Location**: `.opencode/skills/<name>/SKILL.md`
-
-**Purpose**: Package reusable workflow instructions
-
-**Structure**:
-```markdown
----
-name: tdd-workflow
-description: Test-driven development workflow instructions
----
-
-## TDD Red-Green-Refactor Cycle
-
-### Red Phase
-1. Write a failing test that describes the desired behavior
-2. Run tests to confirm they fail
-3. Verify the failure message is clear
-
-### Green Phase
-1. Write the minimal code to make the test pass
-2. No refactoring yet, just make it work
-3. Run tests to confirm they pass
-
-### Refactor Phase
-1. Improve code quality while keeping tests green
-2. Look for duplication, naming issues, complexity
-3. Run tests after each change to ensure they still pass
-```
-
-**Key Points**:
-- One folder per skill with `SKILL.md` inside
-- Loaded on-demand via the `skill` tool
-- Discovered from multiple locations (.opencode/skills/, .claude/skills/, .agents/skills/)
-- Name must match directory name
-- Frontmatter: name, description, license (optional), compatibility (optional)
-
-### 5. Plugin Layer (Event Hooks & Registration)
-
-**Location**: `.opencode/plugins/`
-
-**Purpose**: Hook into OpenCode lifecycle and register custom tools
-
-**Structure**:
-```typescript
-import type { Plugin } from "@opencode-ai/plugin";
-
-export const HyperFlowPlugin: Plugin = async ({ project, client, $ }) => {
-  return {
-    // Hook: Before any tool executes
-    "tool.execute.before": async (input, output) => {
-      if (input.tool === "bash" && input.args.command.includes("deploy")) {
-        output.requiresApproval = true;
-      }
-    },
-    
-    // Hook: After session compaction
-    "session.compacted": async () => {
-      await client.app.log({
-        body: { service: "hyperflow", message: "Session compacted" },
-      });
-    },
-    
-    // Register custom tools
-    tool: {
-      hf_validate_workflow: tool({
-        description: "Validate current workflow state",
-        args: {},
-        async execute() {
-          return { valid: true };
-        },
-      }),
-    },
-  };
-};
-```
-
-**Key Points**:
-- JavaScript/TypeScript modules that export plugin functions
-- Receive context: project, client, $ (Bun shell), directory, worktree
-- Return hooks object with event handlers
-- Can register custom tools via `tool` property
-- Can intercept tool execution with `tool.execute.before/after`
-- Tools registered via plugin take precedence over built-in tools
-
-## Data Flow: Complete Example
-
-### User Story: Load a PRD
+## Layers
 
 ```
-Step 1: User Input
-─────────────────
-User types: "/hf-load-prd docs/product-spec.md"
-
-Step 2: Command Resolution
-──────────────────────────
-OpenCode finds: .opencode/commands/hf-load-prd.md
-
-Content:
----
-description: Load and atomize a PRD document
-agent: prd-ingestor
----
-
-Load the PRD from $1. Use hf_ingest_prd to parse it, 
-then hf_atomize_prd to extract atomic specs, questions, 
-and decisions. Report the results.
-
-Step 3: Prompt Construction
-───────────────────────────
-OpenCode sends to LLM:
-
-[Agent: prd-ingestor with temperature: 0.2]
-[Available Tools: read, write, hf_ingest_prd, hf_atomize_prd, ...]
-
-Load the PRD from docs/product-spec.md. Use hf_ingest_prd 
-to parse it, then hf_atomize_prd to extract atomic specs, 
-questions, and decisions. Report the results.
-
-Step 4: LLM Decision
-────────────────────
-LLM thinks: "I need to:
-1. First read the PRD to understand it
-2. Call hf_ingest_prd to parse it
-3. Call hf_atomize_prd to extract artifacts
-4. Report results"
-
-Step 5: Tool Execution
-──────────────────────
-LLM calls: hf_ingest_prd({ prdPath: "docs/product-spec.md" })
-
-Tool executes:
-- Reads the markdown file
-- Parses frontmatter and sections
-- Returns structured data
-
-LLM calls: hf_atomize_prd({ sections: [...] })
-
-Tool executes:
-- Extracts specs, questions, decisions
-- Creates artifact files
-- Returns artifact IDs
-
-Step 6: Response Synthesis
-──────────────────────────
-LLM receives tool results and formats:
-
-"Successfully loaded PRD 'docs/product-spec.md'.
-
-Created:
-- 5 specifications (SPEC-0001 through SPEC-0005)
-- 2 open questions (Q-0001, Q-0002)
-- 3 decisions (DEC-0001 through DEC-0003)
-
-Next step: Run /hf-clarify to resolve questions."
-
-Step 7: User Output
-───────────────────
-User sees the formatted response and next steps.
+┌──────────────────────────────────────────────────────┐
+│  src/plugin/        the ONLY layer that imports      │  ← host-aware
+│                     @opencode/plugin                 │
+│  ┌────────────┬─────────────┬───────────┬─────────┐  │
+│  │ define.ts  │ runtime.ts  │ registries│ hooks.ts│  │
+│  └────────────┴─────────────┴───────────┴─────────┘  │
+└──────────────────────────────────────────────────────┘
+                          │ pure calls
+┌─────────────────────────▼────────────────────────────┐
+│  src/workflows/commands/   the 21 command bodies     │  ← host-free
+│  src/tools/                the 36 tool implementations│
+│  src/core/                 artifacts, schemas, kernel │
+└────────────────────────────────────────────────────────┘
+                          │ reads/writes
+┌─────────────────────────▼────────────────────────────┐
+│  .hyperflow/            plain text, version-controlled│
+└────────────────────────────────────────────────────────┘
 ```
 
-## Source Structure
+**The rule:** `src/core`, `src/tools` and `src/workflows` never import the host SDK and never assume a host object. They take an options object and return a result. This is not architectural decoration — it is what keeps the test suite headless and what makes the port to a new host a one-directory change.
 
-```
-src/
-├── assets/opencode/     # Assets installed to .opencode/ by the CLI
-│   ├── agents/          # 11 agent markdown definitions
-│   ├── commands/        # 21 command prompt templates
-│   ├── skills/          # 16 skill directories (each with SKILL.md)
-│   ├── tools/           # 37 tool TypeScript wrappers
-│   └── plugins/         # 7 plugin modules
-├── adapters/            # Stack detection, project conventions, test selection
-├── core/
-│   ├── artifacts/       # ArtifactRepository, atomic writes, ID allocation
-│   └── schemas/         # Zod schemas: State, Task, Spec, Plan, TestMap
-├── installer/           # installHyperflow, doctor, conflict policy, template renderer
-├── tools/               # TypeScript implementations called by tool wrappers
-├── workflows/commands/  # Typed command runners: runInitCommand, runPlanCommand, etc.
-├── agents/              # TypeScript agent implementations
-├── cli.ts               # CLI entry point
-└── index.ts             # Package library exports
+## The plugin seam
 
-## Best Practices
+`src/plugin/` contains six units:
 
-### 1. Tools Do, Agents Decide
-Tools implement deterministic logic. Agents (LLM via prompts) decide which tools to call and when.
+| Unit | Responsibility |
+|---|---|
+| `define.ts` | The plugin entry point: on load, register everything; on unload, release everything |
+| `runtime.ts` | Resolve the project root, hold the artifact repository and workflow kernel, resolve host preferences |
+| `tool-registry.ts` | The 42-entry tool table — the PRD's 36 plus six declared additions — registered under one namespace with converted argument schemas |
+| `command-registry.ts` | The 21 commands, each with a kernel preflight before the model is engaged |
+| `skill-registry.ts` | Skill content registered from the package rather than copied into the project |
+| `hooks.ts` | Session context injection, permission assertions, the deploy guard |
 
-### 2. Keep Tools Focused
-Each tool should do one thing well. Compose tools via agent prompts.
+### Registration model
 
-### 3. Prompts Over Code
-When possible, express logic in agent prompts rather than tool code. Reserve tools for deterministic operations that can't be reliably done by LLM.
+| Extension point | How it is delivered | Why |
+|---|---|---|
+| **Tools** | One registry table, one namespace | A single table makes the tool count checkable and the argument shapes consistent; a file per tool made the count drift and let 20 wrappers diverge from their implementations |
+| **Commands** | Registered programmatically | Preflight has to happen in code before the model runs; a prompt cannot refuse |
+| **Skills** | Registered from packaged content | Skills are documentation for the model; there is no reason to copy them into the user's project |
+| **Agents** | Installed files under `.opencode/agents/` | The host's agent API can list, get, update and remove agents but cannot add one — this is the one extension point that must be installed |
+| **Plugin** | A directory entry, `.opencode/plugins/hyperflow/`, registered under the `plugins` config key | The host requires a local plugin path to name a directory; a legacy `plugin` key is still read so an upgrade does not double-register |
 
-### 4. State in Files
-Store workflow state in files (`.hyperflow/state.json`), not in memory. Tools read/write state, agents interpret it.
+### The six PRD plugin modules
 
-### 5. Validation in Tools
-Validate inputs/outputs in tools, not in agents. Tools should fail fast with clear errors.
+The PRD describes six plugin modules. In v1.0 they are six responsibilities inside one plugin rather than six files:
 
-### 6. Skills for Reuse
-Package common patterns as skills. Load them via the skill tool when needed.
+| PRD module | Becomes |
+|---|---|
+| `hyperflow-core` | The workflow kernel: state, phase transitions, gates, task and plan tracking |
+| `hyperflow-router` | The command registry's agent binding |
+| `hyperflow-context` | The session context injection and the phase context packs |
+| `hyperflow-permissions` | The permission assertions and the phase-scoped policy |
+| `hyperflow-checkpoints` | The approval kinds and their durable records |
+| `hyperflow-telemetry` | The local event stream and its aggregation |
 
-### 7. Permissions Matter
-Set appropriate tool permissions. Destructive operations should require approval (`"ask"`).
+## The tool layer
 
-### 8. Context is Key
-Tools receive context (directory, worktree, agent, session). Use it to locate files and understand environment.
+A tool is a deterministic function over a resolved project root:
 
-## Testing Strategy
-
-Tests live in `tests/` and use Vitest. The test suite covers:
-
-- **Workflow commands** (`tests/workflows/`): `runInitCommand`, `runLoadPrdCommand`, `runSpecCommand`, `runStatusCommand`, `runResetCommand`, and all phase-specific commands (plan, tasks, testmap, verify, clarify, review).
-- **Core kernel** (`tests/core/workflow/kernel.test.ts`): Phase enforcement, illegal transition rejection, approval gate logic.
-- **Installer** (`tests/installer/`): `installHyperflow` conflict policy, idempotency, symlink protection, dry-run, minimal mode, partial-install recovery. Doctor checks: asset counts, state validity, stack status.
-- **Tools** (`tests/tools/`): Fuzz runner (smoke/deep modes), ablation analyst (restore-after-ablation).
-- **Template inventory** (`tests/templates/`): Agent/command/skill frontmatter validation and count assertions.
-
-All 113 tests pass. Run them with:
-```bash
-npm test
+```ts
+// shape, not exact code
+async function tool(options: { targetDir: string; ... }): Promise<Result>
 ```
 
-## Installed File Structure
+Four properties hold for every tool in v1.0:
+
+- **Arguments are declared once.** The registry entry declares the arguments in zod; the adapter converts them for the host. There is no second declaration to drift.
+- **Results have a stable shape.** Every tool returns a documented result, so the model and the verification report can both read it.
+- **Refusals are structured.** A tool that cannot satisfy its preconditions returns a refusal naming the precondition, not an exception.
+- **Tools never advance the phase.** Only the kernel does.
+
+The one implementation tool that took JavaScript callbacks is replaced by three lifecycle tools — begin a task, record an attempt, complete a task — with the model performing the edits between calls. The first refuses to start when the targeted test already passes; the third stops after three failed attempts.
+
+## The workflow kernel
+
+The kernel is the authority on the workflow state:
 
 ```
-.opencode/                         # Installed by: npx opencode-hyperflow install
-├── agents/                        # 11 agent prompt configurations
-│   ├── hyper-conductor.md         # Primary orchestrator
-│   ├── spec-architect.md          # Atomic spec writer
-│   ├── prd-ingestor.md            # PRD processing
-│   ├── planning-master.md         # Plan generation
-│   ├── task-slicer.md             # Task breakdown
-│   ├── build-engineer.md          # TDD implementation
-│   ├── review-sentinel.md         # Code review
-│   ├── test-strategist.md         # Test strategy
-│   ├── security-auditor.md        # Security scanning
-│   ├── ablation-analyst.md        # Test sensitivity checks
-│   └── context-steward.md         # Compact handoffs
-├── commands/                      # 21 slash command templates
-│   ├── hf-init.md
-│   ├── hf-load-prd.md
-│   ├── hf-spec.md
-│   ├── hf-plan.md / hf-replan.md
-│   ├── hf-tasks.md / hf-testmap.md
-│   ├── hf-implement.md / hf-loop.md / hf-next.md
-│   ├── hf-verify.md / hf-review.md
-│   ├── hf-bugfix.md / hf-refactor.md
-│   ├── hf-fuzz.md / hf-ablate.md
-│   ├── hf-ship.md / hf-handoff.md
-│   ├── hf-status.md / hf-reset.md / hf-clarify.md
-├── skills/                        # 16 reusable skill directories
-│   ├── prd-normalizer/SKILL.md
-│   ├── prd-atomizer/SKILL.md
-│   ├── acceptance-criteria-writer/SKILL.md
-│   ├── task-dag-builder/SKILL.md
-│   ├── test-library-selector/SKILL.md
-│   ├── aat-test-writer/SKILL.md
-│   ├── tdd-red-green-refactor/SKILL.md
-│   ├── minimal-diff-editor/SKILL.md
-│   ├── context-budgeter/SKILL.md
-│   ├── failure-log-compressor/SKILL.md
-│   ├── handoff-writer/SKILL.md
-│   ├── stack-questionnaire/SKILL.md
-│   ├── dependency-questionnaire/SKILL.md
-│   ├── prd-atomization/SKILL.md
-│   ├── tdd-workflow/SKILL.md
-│   └── workflow-gates/SKILL.md
-├── tools/                         # 37 tool wrappers (call into npm package)
-│   ├── hf_detect_stack.ts
-│   ├── hf_prompt_for_stack.ts
-│   ├── hf_read_state.ts / hf_write_state.ts
-│   ├── hf_ingest_prd.ts / hf_atomize_prd.ts
-│   ├── hf_write_atomic_spec.ts / _question.ts / _decision.ts
-│   ├── hf_write_plan.ts / hf_activate_plan.ts / hf_validate_plan.ts
-│   ├── hf_write_tasks.ts / hf_next_task.ts
-│   ├── hf_select_tests.ts / hf_run_tests.ts / hf_parse_failures.ts
-│   ├── hf_run_lint.ts / hf_run_typecheck.ts / hf_run_coverage.ts
-│   ├── hf_run_fuzz.ts / hf_run_ablation.ts / hf_run_bdd.ts
-│   ├── hf_score_quality.ts / hf_security_audit.ts
-│   ├── hf_detect_spec_drift.ts / hf_detect_behavior_drift.ts
-│   ├── hf_generate_ci.ts / hf_generate_release_notes.ts
-│   └── hf_handoff.ts / hf_compact_context.ts / ...
-└── plugins/                       # 7 plugin modules
-    ├── hyperflow.ts               # Main plugin (hooks + tool registration)
-    ├── hyperflow-core.ts          # Workflow state machine
-    ├── hyperflow-router.ts        # Command → agent routing
-    ├── hyperflow-context.ts       # Token-efficient context packs
-    ├── hyperflow-permissions.ts   # Phase-aware permission policy
-    ├── hyperflow-checkpoints.ts   # Human approval gates
-    └── hyperflow-telemetry.ts     # Workflow performance metrics
-
-.hyperflow/                        # Created on first install / /hf-init
-├── state.json                     # Workflow phase, stack, counters, metrics
-├── prd/                           # Source PRD + index.json
-├── specs/                         # SPEC-*.md atomic specifications
-├── questions/                     # Q-*.md open questions
-├── decisions/                     # DEC-*.md accepted decisions
-├── plans/                         # PLAN-*.md versioned plans
-└── verification/                  # Test logs, coverage, security review
+        ┌──────────────┐
+        │  EMPTY       │
+        └──────┬───────┘
+               ▼
+        ┌──────────────┐   ┌──────────────┐
+        │ INITIALIZED  │──▶│ STACK_UNKNOWN│
+        └──────┬───────┘   └──────────────┘
+               ▼
+        ... PRD_CAPTURED → PRD_ATOMIZED → SPEC_DRAFTED ...
+               ▼
+        TASKS_READY → TEST_STRATEGY_READY → IMPLEMENTING
+               ▼
+        IMPLEMENTED → VERIFYING → VERIFIED → SHIP_READY → HANDOFF_READY
 ```
 
-## Summary
+Four responsibilities:
 
-**HyperFlow extends OpenCode with:**
-1. **21 Commands** - User-facing `/hf-*` slash commands as prompt templates
-2. **11 Agents** - Specialized LLM configurations for each workflow phase
-3. **37 Tools** - Deterministic TypeScript implementations the LLM calls
-4. **16 Skills** - Reusable workflow instructions loaded on demand
-5. **7 Plugin modules** - Event hooks, routing, permission gates, context packs
+1. **Legality.** A transition not in the table is refused. `BLOCKED → SHIP_READY` and `IMPLEMENTING → SHIP_READY` are refusals, not warnings.
+2. **Preconditions.** Entering `IMPLEMENTING` requires a known stack, approved specs and plan, a current task, and any dependency approvals the task declares.
+3. **Approvals.** Granted approvals are recorded durably and survive restarts.
+4. **Audit.** Every transition, refusal and approval is appended to the audit log.
 
-**The LLM is the orchestrator. HyperFlow provides the capabilities.**
+Commands never write a phase. There is a repository check that fails the build if a phase is assigned outside the core, because a gate that can be edited around is not a gate.
 
-Install with one command, then run `/hf-init` inside OpenCode to begin.
+## The state and artifact layer
 
----
+`.hyperflow/` is the single source of truth. It is deliberately **files**, not a database and not the host's plugin storage:
 
-*Architecture based on OpenCode documentation (May 2026)*
+- Files are committable, diffable and reviewable — the PRD's core promise.
+- Files are what the headless test suite reads.
+- The host's plugin storage is opaque and lives outside the repository, so it cannot carry the workflow's durable state.
+
+The artifact repository guarantees the write semantics: atomic writes (temp file plus rename), backups before destructive overwrite, a PID-owned lock with stale takeover, deterministic sequential IDs (`SPEC-0001`, `TASK-0001`), and duplicate rejection. Reads are cheap; writes are guarded.
+
+## The safety model
+
+Three layers, and they are not equally strong — the documentation says so plainly:
+
+| Layer | What it does | Strength |
+|---|---|---|
+| **Kernel** | Refuses illegal transitions, unapproved destructive operations, and gates that are not satisfied | Strong — it is the only writer of the state |
+| **Permission assertions** | Gate the destructive operations themselves: dependency install, file deletion, migration, commit | Strong — the operation does not happen without a grant |
+| **Session context** | Tells the model the current phase, the active blockers and the next legal actions | Advisory — it informs, it does not prevent |
+
+**The limit:** HyperFlow cannot stop the model from using the host's own edit and bash capabilities on application code. What it guarantees is that a bypass leaves the workflow visibly stuck — no evidence files, gates unsatisfied, shipping blocked — rather than silently producing a green report.
+
+## What is deliberately absent
+
+- **No hosted service, no daemon, no database.** The project state lives in your repository.
+- **No deployment.** The release capability produces artifacts and instructions.
+- **No forced test framework.** The test map adapts to the detected stack.
+- **No duplicated host capability.** HyperFlow registers into the host's agent, command, tool and skill primitives rather than reimplementing them.
+- **No background work.** Nothing runs when you are not looking.
+
+## Current shipped state
+
+| Area | Released today | Target (v1.0) |
+|---|---|---|
+| Host integration | The package exports no plugin factory, so the registered package exposes zero hooks; the seven plugin files use the OpenCode 1 signature and V1 hook names, which do not load on OpenCode 2 | One plugin on the OpenCode 2 contract, identity `hyperflow`, with a six-unit seam in `src/plugin/` |
+| Layering | The asset wrappers import the host SDK and the package by name, so the tool layer is not host-free | One host-aware layer; everything else pure |
+| Tool surface | 37 copied wrapper files for a 36-tool PRD inventory; 20 call the real functions with the wrong arguments or read fields that do not exist; the tree is copied, not compiled, so none was type-checked | One registry of 42 entries, arguments declared once, stable results, structured refusals |
+| Commands | Prompt text that asks the model to behave, with no preconditions checked in code | Registered programmatically with a kernel preflight and blocker reporting |
+| Kernel | Written, tested by one test, called by no command; six phases unreachable | The only writer of the phase; all 21 phases reachable |
+| Asset trees | A shipped tree and a never-shipped stub tree, both maintained, with the inventory test asserting the stubs | One tree; the inventory test fails when an asset is a stub |
+| Safety | Deploy denial is a substring match; 4 of 9 phase rules unenforced; 9 of 11 agents declare `edit: allow` against an "ask" default | Ten approval kinds, phase-scoped rules, deploy denied outright |
+| Doctor | Fabricates counts by reporting the larger of the real count and a fixed minimum | Reports measured counts |
+
+## See also
+
+- [README.md](README.md) — installation, the command surface, the gates, and the gap to today
+- [docs/architecture.md](docs/architecture.md) — the same architecture, in operational detail
+- [docs/schemas.md](docs/schemas.md) — every artifact and record format
+- [docs/safety.md](docs/safety.md) — permissions, approvals, and the honest boundary
+- [openspec/changes/v1-parity-opencode-2/design.md](openspec/changes/v1-parity-opencode-2/design.md) — the fifteen design decisions behind this architecture

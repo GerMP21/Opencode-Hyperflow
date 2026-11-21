@@ -1,3 +1,5 @@
+> **Historical note.** Written during the May 2026 work session and superseded by
+> [`openspec/changes/v1-parity-opencode-2/`](../openspec/changes/v1-parity-opencode-2/proposal.md).
 ## Task 9 findings - 2026-05-17
 
 - Existing canonical state is `src/core/schemas/index.ts` `StateSchema`; the kernel should validate through that schema and never maintain a parallel state shape.

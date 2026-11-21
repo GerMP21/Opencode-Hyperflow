@@ -1,6 +1,8 @@
 ---
 description: Resolve open questions and ambiguities
 agent: product-interviewer
+version: 1.0.0
+status: released
 ---
 
 Resolve open questions blocking the workflow through user clarification.

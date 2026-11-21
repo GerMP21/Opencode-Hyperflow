@@ -77,6 +77,7 @@ export function selectTests(stack: StackDetection, conventions: ProjectConventio
     coverage,
     lint,
     typecheck,
+    browser: null,
     commands,
     missingDependencies: [...missing].sort()
   };

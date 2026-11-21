@@ -1,522 +1,249 @@
 # OpenCode HyperFlow
 
-Structured workflow automation for OpenCode. HyperFlow extends OpenCode with comprehensive software development lifecycle management—from PRD ingestion through deployment with strict quality gates and TDD discipline.
+**Structured workflow automation for OpenCode.** HyperFlow turns a PRD into a gated, auditable engineering workflow — atomic specs, an approved plan, a task graph, test-first implementation, and a verification report — with every artifact committed to your repository and every destructive step behind an approval.
+
+> **Status: TARGET — HyperFlow v1.0 on OpenCode 2.**
+> This page describes the behaviour HyperFlow will have once the change `v1-parity-opencode-2` is implemented.
+> It is written ahead of the code. The [Current shipped state](#current-shipped-state) section states what the released package does today and where the gap is.
+> Plan of record: `openspec/changes/v1-parity-opencode-2/` — [`proposal.md`](openspec/changes/v1-parity-opencode-2/proposal.md) · [`design.md`](openspec/changes/v1-parity-opencode-2/design.md) · [`specs/`](openspec/changes/v1-parity-opencode-2/specs/) · [`tasks.md`](openspec/changes/v1-parity-opencode-2/tasks.md).
 
 ## Overview
 
-HyperFlow is an **OpenCode plugin** that provides structured workflow automation. It turns software specifications into executable plans, manages quality gates, and guides implementation with Test-Driven Development discipline.
+HyperFlow is an **OpenCode plugin**. It extends the host through the host's own extension points:
 
-### Key Concept
+| Extension point | What HyperFlow provides |
+|---|---|
+| **Commands** | 21 `/hf-*` commands, registered programmatically, each with preconditions checked in code before the model runs |
+| **Agents** | 16 prompt configurations, installed into `.opencode/agents/` |
+| **Tools** | 36 deterministic functions in one registry, under one namespace |
+| **Skills** | 34 playbook modules plus 3 project extensions, registered from packaged content |
+| **Plugins** | One plugin, identity `hyperflow`, that wires the above together |
+
+The host's model is the orchestrator. HyperFlow supplies the deterministic capability and the discipline:
 
 ```
-User → OpenCode Command → LLM Orchestration → HyperFlow Tools → Results
+You type: /hf-load-prd docs/prd.md
+    ↓
+HyperFlow checks the workflow state — is the phase legal, are the approvals present?
+    ↓
+The prd-ingestor agent is engaged with the command's prompt body
+    ↓
+It calls deterministic tools: hf_ingest_prd, hf_atomize_prd, hf_write_atomic_spec
+    ↓
+Artifacts land in .hyperflow/ — SPEC-0001.md, Q-0001.md, DEC-0001.md
+    ↓
+The workflow kernel advances the phase and records the transition
+    ↓
+You get: "PRD ingested. 12 specs, 3 questions, 2 decisions created."
 ```
 
-The LLM orchestrates the workflow using HyperFlow's deterministic tools for:
-- PRD ingestion and atomization
-- Planning and task breakdown
-- TDD implementation guidance
-- Quality gate enforcement
-- Security auditing
-- And much more
+## Requirements
+
+- **OpenCode 2.x** (developed against 2.3.0). OpenCode 1.x is not supported — v1 plugin implementations do not load there.
+- **Node.js 20+** for the package CLI.
+- No runtime dependencies beyond the OpenCode plugin SDK.
 
 ## Installation
 
-### One-command install (Recommended)
-
 ```bash
 npx opencode-hyperflow install
 ```
 
-Or with Bun:
+The installer:
+
+1. Writes the 16 agent files to `.opencode/agents/`.
+2. Registers the plugin in your `opencode.json` under the `plugins` key, as a directory entry pointing at the installed plugin folder.
+3. Creates the `.hyperflow/` artifact tree.
+4. Never overwrites anything without a backup or an explicit `--force`.
+
+Everything else — commands, tools, skills — is registered by the plugin itself, so nothing else is copied into your project.
 
 ```bash
-bunx opencode-hyperflow install
+npx opencode-hyperflow install --global    # for every project
+npx opencode-hyperflow install --dry-run   # show what would happen, write nothing
+npx opencode-hyperflow doctor              # verify the installation
+npx opencode-hyperflow init                # create the .hyperflow/ tree and detect the stack
+npx opencode-hyperflow status              # report phase, blockers and next action
+npx opencode-hyperflow export              # bundle the artifacts for another tool
 ```
 
-This single command:
-1. Copies all agent, command, skill, and tool assets to `.opencode/` in your project
-2. Creates the `.hyperflow/` artifact directories
-3. Registers `opencode-hyperflow` as a plugin in your `opencode.json`
-4. Verifies the installation
+The doctor reports **measured** counts — never a floor, never a guess.
 
-### Global install (available in all projects)
+## The workflow
 
-```bash
-npx opencode-hyperflow install --global
-```
-
-### Verify installation
-
-```bash
-npx opencode-hyperflow doctor
-```
-
-### Uninstall
-
-```bash
-npx opencode-hyperflow uninstall
-```
-
-### Local install (before publishing)
-
-When developing HyperFlow itself, or testing from a local clone before publishing, you can install directly from the repo without npm.
-
-#### Option A: Build and run the CLI directly
-
-Build the package, then point `node` at the compiled CLI:
-
-```bash
-# Clone and build
-git clone https://github.com/anomalyco/opencode-hyperflow.git
-cd opencode-hyperflow
-npm install
-npm run build
-
-# In your target project, install from the local build:
-cd /path/to/your-project
-node /path/to/opencode-hyperflow/dist/cli.js install
-node /path/to/opencode-hyperflow/dist/cli.js doctor
-```
-
-#### Option B: npm link (global dev install)
-
-Make the package available globally from your local checkout:
-
-```bash
-# In the cloned repo
-cd opencode-hyperflow
-npm install
-npm run build
-npm link
-
-# Now in any project directory:
-opencode-hyperflow install
-opencode-hyperflow doctor
-
-# When done developing:
-npm unlink -g opencode-hyperflow
-```
-
-The `npm link` creates a global symlink, so running `opencode-hyperflow` in any terminal invokes your local build. Rebuild after code changes with `npm run build`.
-
-#### Option C: pack and install from tarball
-
-Simulate what `npm publish` produces by packing into a `.tgz` file and installing from it:
-
-```bash
-# In the cloned repo
-cd opencode-hyperflow
-npm run build
-npm pack                         # produces opencode-hyperflow-0.1.0.tgz
-
-# In your target project
-cd /path/to/your-project
-npm install /path/to/opencode-hyperflow/opencode-hyperflow-0.1.0.tgz
-npx opencode-hyperflow install
-```
-
-This is the closest simulation of a real `npm install opencode-hyperflow`. The package appears in `node_modules` with its `bin` entry available via `npx`.
-
-#### Option D: Bun build and bunx (if using Bun)
-
-```bash
-# In the cloned repo
-cd opencode-hyperflow
-bun install
-npm run build
-
-# In your target project:
-cd /path/to/your-project
-bun run /path/to/opencode-hyperflow/dist/cli.js install
-```
-
-#### Verifying a local install
-
-Regardless of which method you use, verify with:
-
-```bash
-npx opencode-hyperflow doctor
-```
-
-Expected output: all checks pass, and the asset counts should match (11 agents, 21 commands, 16 skills, 37 tools, 7 plugins).
-
-### Requirements
-
-- Node.js 20 or higher
-- OpenCode CLI installed (`opencode auth login` after install)
-- A project directory (git repository recommended)
-
-## Quickstart
-
-### The 5-Minute OpenCode Workflow
-
-```bash
-# 1. Navigate to your project
-cd your-project
-
-# 2. Start OpenCode
-opencode
-
-# 3. Initialize HyperFlow
-/hf-init
-
-# 4. Load a PRD
-/hf-load-prd docs/product-spec.md
-
-# 5. Generate a plan
-/hf-plan
-
-# 6. Create tasks
-/hf-tasks
-
-# 7. Start implementing
-/hf-loop
-
-# 8. Verify quality
-/hf-verify
-
-# 9. Ship it
-/hf-ship
-```
-
-## How It Works
-
-HyperFlow provides three layers of OpenCode integration:
-
-### 1. Commands (`/hf-*`)
-
-User-facing slash commands that trigger workflow steps:
-
-- `/hf-init` - Initialize workflow in project
-- `/hf-load-prd` - Ingest and atomize PRDs
-- `/hf-plan` - Generate technical plans
-- `/hf-implement` - TDD-guided implementation
-- `/hf-verify` - Run quality gates
-- And 16 more...
-
-### 2. Agents
-
-Specialized AI agents for different tasks:
-
-- **@hyper-conductor** - Primary workflow orchestrator
-- **@spec-architect** - Convert intent into atomic specs
-- **@prd-ingestor** - PRD processing specialist
-- **@planning-master** - Plan generation
-- **@task-slicer** - Task breakdown expert
-- **@build-engineer** - TDD implementation guide
-- **@review-sentinel** - Code reviewer
-- **@test-strategist** - Test strategy designer
-- **@security-auditor** - Security scanning
-- **@ablation-analyst** - Test sensitivity verification
-- **@context-steward** - Compact project memory and handoffs
-
-Invoke agents with `@agent-name` or they're automatically called by commands.
-
-### 3. Tools
-
-Deterministic tools the LLM uses to execute workflow steps:
-
-- `hf_detect_stack` - Auto-detect project technology stack
-- `hf_ingest_prd` - Parse PRD documents
-- `hf_atomize_prd` - Break PRD into atomic specs/questions/decisions
-- `hf_write_plan` - Generate implementation plans
-- `hf_run_tests` - Execute test suites
-- `hf_score_quality` - Assess code quality
-- `hf_security_audit` - Scan for vulnerabilities
-- And 30 more...
-
-## Commands Reference
-
-All 21 commands are implemented in v1.
-
-| Command | Purpose | Phase Transition |
-|---------|---------|------------------|
-| `/hf-init` | Initialize HyperFlow, detect stack | → INITIALIZED |
-| `/hf-load-prd` | Ingest PRD into atomic artifacts | → PRD_ATOMIZED |
-| `/hf-spec` | Write specifications without PRD | → SPEC_DRAFTED |
-| `/hf-clarify` | Resolve questions into decisions | Unblocks planning |
-| `/hf-plan` | Generate plan from specs | → PLAN_CONFIRMED |
-| `/hf-replan` | Create new plan version | → PLAN_CONFIRMED |
-| `/hf-tasks` | Build task dependency graph | → TASKS_READY |
-| `/hf-testmap` | Generate test strategy | → TEST_STRATEGY_READY |
-| `/hf-implement` | Implement task with TDD | → IMPLEMENTED |
-| `/hf-next` | Select next ready task | Task selection |
-| `/hf-loop` | Auto-implement until blocked | Loop mode |
-| `/hf-verify` | Run all quality gates | → VERIFIED |
-| `/hf-review` | Structured code review | → SHIP_READY |
-| `/hf-handoff` | Generate handoff document | → HANDOFF_READY |
-| `/hf-status` | Show current state | Status check |
-| `/hf-reset` | Reset workflow state | Reset |
-| `/hf-bugfix` | Regression-first bugfix workflow | Task selection |
-| `/hf-refactor` | Behavior-preserving refactoring | Task selection |
-| `/hf-ship` | Generate release artifacts | → SHIP_READY |
-| `/hf-fuzz` | Fuzz/property testing | Verification |
-| `/hf-ablate` | Ablation sensitivity checks | Verification |
-
-## Workflow Phases
-
-HyperFlow enforces a structured development workflow:
+Twenty-one phases, and the workflow kernel is the only thing that may change them:
 
 ```
-EMPTY → INITIALIZED → STACK_SELECTED → PRD_CAPTURED → PRD_ATOMIZED
-  → SPEC_DRAFTED → SPEC_CONFIRMED → PLAN_DRAFTED → PLAN_CONFIRMED
-  → TASKS_READY → TEST_STRATEGY_READY → IMPLEMENTING → IMPLEMENTED
-  → VERIFYING → VERIFIED → SHIP_READY → HANDOFF_READY
+EMPTY → INITIALIZED → STACK_UNKNOWN → STACK_SELECTED
+      → PRD_CAPTURED → PRD_ATOMIZED
+      → SPEC_DRAFTED → SPEC_CONFIRMED | SPEC_BLOCKED
+      → PLAN_DRAFTED → PLAN_CONFIRMED | PLAN_REJECTED
+      → TASKS_READY → TEST_STRATEGY_READY
+      → IMPLEMENTING → IMPLEMENTED
+      → VERIFYING → VERIFIED → SHIP_READY → HANDOFF_READY
 ```
 
-Each phase has defined entry criteria and quality gates. The workflow kernel prevents illegal transitions.
+Illegal transitions are refused: `SPEC_DRAFTED → IMPLEMENTING`, `PLAN_DRAFTED → SHIP_READY`, `PLAN_REJECTED → TASKS_READY`, `IMPLEMENTING → SHIP_READY`, `BLOCKED → SHIP_READY`, `STACK_UNKNOWN → PLAN_DRAFTED`. When a command cannot legally proceed, it returns the blockers and changes nothing.
 
-## Project Structure
+## Commands
 
-After running `npx opencode-hyperflow install`, your project will have:
+21 commands, and the surface stays at 21 — features extend existing commands rather than adding new ones.
 
-```
-your-project/
-├── opencode.json              # Registers opencode-hyperflow plugin
-├── .opencode/                 # HyperFlow OpenCode assets
-│   ├── package.json          # Plugin dependencies
-│   ├── agents/               # 11 agent definitions
-│   │   ├── hyper-conductor.md
-│   │   ├── spec-architect.md
-│   │   ├── prd-ingestor.md
-│   │   ├── planning-master.md
-│   │   ├── task-slicer.md
-│   │   ├── build-engineer.md
-│   │   ├── review-sentinel.md
-│   │   ├── test-strategist.md
-│   │   ├── security-auditor.md
-│   │   ├── ablation-analyst.md
-│   │   └── context-steward.md
-│   ├── commands/             # 21 command templates
-│   │   ├── hf-init.md
-│   │   ├── hf-load-prd.md
-│   │   ├── hf-plan.md
-│   │   ├── hf-implement.md
-│   │   ├── hf-verify.md
-│   │   └── ... (16 more)
-│   ├── skills/               # 16 reusable skills
-│   │   ├── tdd-workflow/
-│   │   ├── prd-atomization/
-│   │   ├── prd-normalizer/
-│   │   ├── prd-atomizer/
-│   │   ├── acceptance-criteria-writer/
-│   │   ├── task-dag-builder/
-│   │   ├── test-library-selector/
-│   │   ├── aat-test-writer/
-│   │   ├── tdd-red-green-refactor/
-│   │   ├── minimal-diff-editor/
-│   │   ├── context-budgeter/
-│   │   ├── failure-log-compressor/
-│   │   ├── handoff-writer/
-│   │   ├── stack-questionnaire/
-│   │   ├── dependency-questionnaire/
-│   │   └── workflow-gates/
-│   ├── tools/                # 37 deterministic tools
-│   │   ├── hf_detect_stack.ts
-│   │   ├── hf_ingest_prd.ts
-│   │   ├── hf_atomize_prd.ts
-│   │   ├── hf_write_plan.ts
-│   │   ├── hf_run_tests.ts
-│   │   └── ... (32 more)
-│   └── plugins/              # 7 plugin modules
-│       ├── hyperflow.ts      # Main plugin entry point
-│       ├── hyperflow-core.ts
-│       ├── hyperflow-router.ts
-│       ├── hyperflow-context.ts
-│       ├── hyperflow-permissions.ts
-│       ├── hyperflow-checkpoints.ts
-│       └── hyperflow-telemetry.ts
-│
-└── .hyperflow/               # HyperFlow state (created on init)
-    ├── state.json            # Workflow state
-    ├── prd/                  # PRD documents
-    ├── specs/                # Atomic specifications (SPEC-*.md)
-    ├── questions/            # Open questions (Q-*.md)
-    ├── decisions/            # Accepted decisions (DEC-*.md)
-    ├── plans/                # Versioned plans (PLAN-*.md)
-    ├── verification/         # Test logs and evidence
-    └── handoff.md            # Compact continuation state
-```
+| Command | What it does |
+|---|---|
+| `/hf-init` | Detect the stack (or ask for it) and create the artifact tree |
+| `/hf-load-prd <path>` | Ingest a PRD and atomize it into specs, questions and decisions |
+| `/hf-spec <text>` | Turn freeform text into atomic specs |
+| `/hf-clarify` | Resolve open questions into recorded decisions |
+| `/hf-plan` | Produce a stack-aware technical plan mapped to every confirmed spec |
+| `/hf-replan <feedback>` | Create a new plan version, with a comparison against the previous one |
+| `/hf-tasks` | Build the atomic, dependency-aware task graph |
+| `/hf-testmap` | Choose the test tooling for the detected stack |
+| `/hf-implement [task]` | Run the red-green-repair loop for one task |
+| `/hf-next` | Select and show the next ready task |
+| `/hf-loop` | Advance across tasks, stopping at checkpoints, blockers and the repair limit |
+| `/hf-verify` | Evaluate the 16 quality gates and write the verification report |
+| `/hf-fuzz [mode]` | Run a bounded property/fuzz smoke over the input space |
+| `/hf-ablate [target]` | Check that the tests would actually catch a removed behaviour |
+| `/hf-review` | Produce an evidence-derived review |
+| `/hf-ship` | Produce the release artifacts and instructions — never deploys |
+| `/hf-status` | Report the phase, blockers, questions and task lists |
+| `/hf-handoff` | Write the compact handoff a later session continues from |
+| `/hf-reset [mode]` | Reset soft, task-scoped, or full (full requires approval) |
+| `/hf-bugfix <report>` | Regression-first bugfix workflow |
+| `/hf-refactor <goal>` | Behaviour-preserving refactor workflow |
 
-## Key Features
+## Quality gates
 
-| Feature | Description |
-|---------|-------------|
-| **Structured PRD Ingestion** | Convert product requirements into atomic specs, questions, and decisions |
-| **Clarification Workflow** | Block on ambiguity until resolved through explicit decisions |
-| **Versioned Planning** | Plans are immutable artifacts; replanning creates new versions |
-| **Task Graph** | Dependency-aware task breakdown with parallelization hints |
-| **Dynamic Test Selection** | Auto-detect test framework and generate appropriate commands |
-| **TDD Enforcement** | Implementation requires failing tests first |
-| **Quality Gates** | Lint, typecheck, unit tests, coverage, BDD, security, fuzzing |
-| **Repair Cap** | Max 3 repair attempts before marking task blocked |
-| **Safety-First** | No silent overwrites, approval gates for destructive actions |
-| **Deterministic IDs** | SPEC-0001, TASK-0001, etc. for traceability |
+Sixteen gates are evaluated during `/hf-verify`. A gate that cannot run reports **setup-required**, which is not the same as failing. A failing *required* gate leaves the project unverified and blocks shipping.
 
-## Architecture
+| Gate | Required | Threshold |
+|---|---|---|
+| `stackKnown` | yes | — |
+| `specsAtomic` | yes | — |
+| `openQuestionsResolved` | yes | — |
+| `planApproved` | yes | — |
+| `tasksAtomic` | yes | — |
+| `testsExist` | yes | — |
+| `unitTestsPass` | yes | — |
+| `typecheckPasses` | yes | — |
+| `lintPasses` | yes | — |
+| `coverageMinimum` | no | 80 |
+| `bddPasses` | no | — |
+| `fuzzSmokePasses` | yes | — |
+| `ablationSensitive` | yes | — |
+| `securityReviewPasses` | yes | — |
+| `specDrift` | yes | max 0 |
+| `behaviorDriftForRefactor` | yes | max 0 |
+| `e2ePasses` (browser, optional) | no | — |
 
-HyperFlow follows the OpenCode-native execution model:
+## Safety model
+
+- Read is allowed. **Edit asks. Bash asks.** Dependency install, file deletion, migration and commit all ask.
+- **Deploy is denied in every phase.** `/hf-ship` produces artifacts and instructions; publishing, tagging and deploying are instructions behind an explicit approval.
+- Every phase has its own scope: the bugfix phase refuses application-code edits until a regression test has been observed failing; the refactor phase refuses them until characterization tests exist and are judged sufficient; the verification phase is read-only.
+- All ten approval kinds are recorded durably in `.hyperflow/state.json` and survive restarts.
+
+**The honest boundary:** HyperFlow cannot stop the model from using the host's own edit and bash capabilities on application code. What it guarantees is that every phase transition and every gate artifact is kernel-gated — a bypass leaves the workflow visibly stuck and shipping blocked.
+
+## Artifacts
+
+Everything HyperFlow produces lives in `.hyperflow/`, in plain text, under version control:
 
 ```
-User types /hf-command
-    ↓
-OpenCode loads command template
-    ↓
-Template sent to LLM as prompt
-    ↓
-LLM decides which tools to call
-    ↓
-Tools execute deterministic logic
-    ↓
-Results returned to LLM
-    ↓
-LLM synthesizes response
-    ↓
-User sees formatted output
+.hyperflow/
+├── state.json                  # phase, project, approvals, gates, metrics
+├── prd/                        # source.md, index.json, extracted-summary.md
+├── specs/SPEC-0001.md          # atomic specs
+├── questions/Q-0001.md         # open questions
+├── decisions/DEC-0001.md       # recorded decisions
+├── plans/PLAN-0001.md          # plans, plus comparisons/ between versions
+├── architecture/               # architecture notes
+├── contracts/                  # interface contracts
+├── tasks.json                  # the task graph
+├── task-dag.mmd                # the graph, rendered
+├── test-map.json               # the chosen test tooling
+├── quality-gates.json          # gate configuration
+├── quality-report.json         # the verification verdict
+├── verification/               # per-gate evidence, review, security review
+├── ci/                         # generated CI configuration
+├── telemetry/                  # local event stream and summary
+├── scheduler/                  # parallel run results
+├── ablation/                   # ablation run results
+├── release.md, rollback.md     # release artifacts
+└── handoff.md                  # the session handoff
 ```
 
-**Key insight**: The LLM is the orchestrator. HyperFlow provides deterministic tools that the LLM invokes.
+## Project structure
 
-### Components
-
-- **Commands**: Prompt templates in `.opencode/commands/`
-- **Agents**: LLM configurations in `.opencode/agents/`
-- **Tools**: Deterministic TypeScript in `.opencode/tools/`
-- **Skills**: Reusable instructions in `.opencode/skills/`
-- **Plugin**: Lifecycle hooks in `.opencode/plugins/`
-
-See [ARCHITECTURE.md](ARCHITECTURE.md) for detailed architecture documentation.
-
-## Safety Model
-
-HyperFlow operates with safety-first principles:
-
-1. **No Silent Overwrites**: Conflicting files detected and refused by default
-2. **Approval Gates**: Destructive operations require explicit approval
-3. **Backup Before Write**: All overwrites create backups first
-4. **Immutable Plans**: Once activated, plans are immutable
-5. **TDD Discipline**: Implementation requires failing tests first
-6. **Repair Cap**: Max 3 repair attempts prevent infinite loops
-7. **Quality Gates**: Must pass before shipping
-
-## Examples
-
-See the `examples/` directory for workflow examples:
-
-- [Greenfield Workflow](examples/greenfield-workflow.md): Starting a new project
-- [Bugfix Workflow](examples/bugfix-workflow.md): Fixing production bugs safely
-- [Refactor Workflow](examples/refactor-workflow.md): Behavior-preserving changes
-
-## Documentation
-
-- [ARCHITECTURE.md](ARCHITECTURE.md): Complete architecture and execution model
-
-## Troubleshooting
-
-| Issue | Solution |
-|-------|----------|
-| "Command not found" | Ensure you ran `npx opencode-hyperflow install` in your project |
-| "Tool not available" | Verify `opencode-hyperflow` is in your `opencode.json` plugin list |
-| "Blocked by unresolved questions" | Run `/hf-clarify` to resolve questions |
-| "Illegal phase transition" | Run `/hf-status` to see current phase and valid next action |
-| Tests fail after implementation | Check `.hyperflow/verification/` for logs |
-| Installation conflicts | Run `npx opencode-hyperflow install --force` to overwrite user-modified files |
-| Doctor shows warnings | Stack unknown is expected until `/hf-init` is run inside OpenCode |
+```
+src/
+├── index.ts                 # the plugin entry point
+├── plugin/                  # the only layer that knows about OpenCode
+├── core/                    # artifacts, schemas, workflow kernel, scheduler
+├── tools/                   # the deterministic tool implementations
+├── workflows/commands/      # the 21 command implementations
+├── installer/               # install, uninstall, doctor
+├── cli.ts                   # the package CLI
+└── assets/                  # agents, command prompt bodies, skills
+```
 
 ## Development
 
-### Project Structure
-
-```
-opencode-hyperflow/
-├── src/
-│   ├── assets/opencode/     # Assets installed to .opencode/ (agents, commands, skills, tools, plugins)
-│   ├── adapters/            # Stack detection, project conventions, test selection
-│   ├── core/
-│   │   ├── artifacts/       # ArtifactRepository, atomic writes, ID allocation
-│   │   └── schemas/         # Zod schemas for state, tasks, specs, plans
-│   ├── installer/           # install, uninstall, doctor, conflict policy, template renderer
-│   ├── tools/               # TypeScript tool implementations (called by .opencode/tools/ wrappers)
-│   ├── workflows/commands/  # Workflow command runners (runInitCommand, runPlanCommand, etc.)
-│   ├── agents/              # Agent TypeScript implementations
-│   ├── cli.ts               # CLI entry point (install / doctor / uninstall)
-│   └── index.ts             # Package library exports
-├── tests/                   # Test suites (113 tests, 26 files)
-├── scripts/
-│   └── copy-assets.js       # Copies src/assets/ to dist/assets/ after tsc
-└── dist/                    # Compiled output (generated by npm run build)
-```
-
-### Building
-
 ```bash
-npm install
-npm run build
-```
-
-### Testing
-
-```bash
+npm ci
+npm run typecheck
+npm run lint
 npm test
-npm run test:watch
+npm run build
+npm run release:check       # full release qualification
 ```
 
-### Release Check
+The test suite runs headless — no host required. Host-dependent behaviour is tested behind an adapter seam.
 
-```bash
-npm run release:check
-```
+## See also
 
-## Contributing
+| Page | Covers |
+|---|---|
+| [ARCHITECTURE.md](ARCHITECTURE.md) | How the system is put together and why |
+| [docs/architecture.md](docs/architecture.md) | Layers, execution model, data flow, directory layout |
+| [docs/commands.md](docs/commands.md) | The 21 commands in detail |
+| [docs/agents.md](docs/agents.md) | The 16 agents |
+| [docs/skills.md](docs/skills.md) | The 34 skills and 3 extensions |
+| [docs/tools.md](docs/tools.md) | The 42-entry tool registry |
+| [docs/plugins.md](docs/plugins.md) | The OpenCode 2 plugin model |
+| [docs/schemas.md](docs/schemas.md) | Every artifact and record format |
+| [docs/safety.md](docs/safety.md) | Permissions, approvals, phase-scoped rules |
+| [docs/migrations.md](docs/migrations.md) | State and installation migrations |
+| [docs/troubleshooting.md](docs/troubleshooting.md) | Symptom → cause → fix |
+| [examples/](examples/) | Three worked journeys |
+| [openspec/changes/v1-parity-opencode-2/](openspec/changes/v1-parity-opencode-2/) | The v1.0 plan: proposal, design, 17 specs, 80 tasks |
 
-1. Fork the repository
-2. Create a feature branch
-3. Make changes with tests
-4. Run `npm run release:check` to verify
-5. Submit a pull request
+## Current shipped state
 
-## NPM Package (Standalone Usage)
+The released package is v0.1.0 and predates the v1.0 plan. This is the honest gap:
 
-While HyperFlow is designed as an OpenCode plugin, it can also be used as a standalone NPM package:
-
-```bash
-npm install opencode-hyperflow
-```
-
-```typescript
-import { hf_ingest_prd, hf_atomize_prd } from 'opencode-hyperflow';
-
-const result = await hf_ingest_prd({
-  targetDir: '.',
-  prdPath: 'docs/prd.md'
-});
-```
-
-See [src/tools/](src/tools/) for available functions.
-
-## License
-
-MIT License. See LICENSE file for details.
+| Area | Released today | Target (v1.0) |
+|---|---|---|
+| Host | OpenCode 1 SDK; the package exports no plugin factory, so it exposes zero hooks | OpenCode 2 plugin, identity `hyperflow`, installed as a directory entry |
+| Tools | 37 copied wrapper files, 20 of which call the real functions with the wrong arguments | One registry of 42 entries (the PRD's 36 plus six declared additions) with declared arguments and stable results |
+| Commands | 14 of 21 implemented; the rest are prompt text that asks the model to behave | 21 registered programmatically, each with preconditions checked in code |
+| Agents | 11 installed; 5 named by the PRD are missing | 16 installed |
+| Skills | 16 installed (13 of the PRD's 34) | 34 plus 3 extensions, registered from packaged content |
+| Workflow kernel | Written but not called by any command; 6 phases unreachable | The only writer of the phase; all 21 phases reachable |
+| Quality gates | 11 evaluated, 6 missing, 3 decided by file existence | All 16, with thresholds and setup-required distinct from failure |
+| Safety | Deploy denial is a string match; 4 of 9 phase rules unenforced | Ten approval kinds, phase-scoped rules, deploy denied outright |
+| Doctor | Fabricates asset counts by reporting the larger of the real count and a fixed minimum | Reports measured counts |
+| Documentation | Counts and claims that do not match the code | This page and the pages it links |
 
 ## Version
 
-Current version: 0.1.0 (v1 MVP complete)
+Target version: **1.0.0**, released when the v1.0 plan lands.
 
-See [CHANGELOG.md](CHANGELOG.md) for release history.
+Released version: **0.1.0** — the deterministic core (artifact repository, schemas, migrations, installer, doctor, adapters, and the tool implementations) with a partial command surface, built for the OpenCode 1 SDK.
 
-### v1 MVP Coverage
+Release history: [CHANGELOG.md](CHANGELOG.md) — and the [v1.0 plan](openspec/changes/v1-parity-opencode-2/tasks.md) for what comes next.
 
-| Component | Count | Status |
-|-----------|-------|--------|
-| Agents | 11 | ✓ All implemented |
-| Commands | 21 | ✓ All implemented |
-| Skills | 16 | ✓ All implemented |
-| Tools | 37 | ✓ All implemented |
-| Plugins | 7 | ✓ All implemented |
-| Workflow commands | 11 | ✓ All tested |
-| Tests | 113 | ✓ All passing |
+## License
 
----
-
-**Built for OpenCode** | [Documentation](ARCHITECTURE.md) | [Issues](https://github.com/anomalyco/opencode-hyperflow/issues)
+[MIT](LICENSE).

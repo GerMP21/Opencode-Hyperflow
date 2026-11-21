@@ -1,3 +1,5 @@
+> **Historical note.** Written during the May 2026 work session and superseded by
+> [`openspec/changes/v1-parity-opencode-2/`](../openspec/changes/v1-parity-opencode-2/proposal.md).
 # Task 4 artifact repository findings
 
 - `state.json` remains canonical; `active-plan.md` is regenerated from the active plan artifact and is not read as workflow truth.

@@ -1,6 +1,8 @@
 ---
 description: Generate a technical implementation plan from validated specs
 agent: planning-master
+version: 1.0.0
+status: released
 ---
 
 Generate a technical plan for the current HyperFlow specs.

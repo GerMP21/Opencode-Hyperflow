@@ -67,8 +67,11 @@ export const ApprovalKindSchema = z.enum([
   "delete-files",
   "commit",
   "deploy",
-  "refactor-behavior-change"
+  "refactor-behavior-change",
+  "replan"
 ]);
+
+export type ApprovalKind = z.infer<typeof ApprovalKindSchema>;
 
 export const ApprovalRecordSchema = z.object({
   id: z.string().min(1),
@@ -97,9 +100,92 @@ export const QualityGateSchema = z.object({
   command: nullableStringSchema,
   required: z.boolean().default(true),
   lastRunAt: isoDateTimeSchema.nullable(),
-  details: z.string().nullable().default(null)
+  details: z.string().nullable().default(null),
+  // Gate limits. Optional so gate configurations written before these fields
+  // existed still load (defaults are applied by the verifier).
+  threshold: z.number().min(0).nullable().optional(),
+  maximum: z.number().min(0).nullable().optional(),
+  // Measured value the gate was judged against (for example a coverage percentage).
+  value: z.number().nullable().optional(),
+  // Relative path to the gate's persisted evidence under .hyperflow/verification/.
+  evidence: z.string().min(1).nullable().optional(),
+  // Elapsed evaluation time in milliseconds.
+  durationMs: z.number().int().min(0).nullable().optional()
 }).strict();
 export type QualityGate = z.infer<typeof QualityGateSchema>;
+
+/**
+ * The sixteen PRD quality gates, in evaluation order. This list is the single
+ * source of truth used by the verifier, the default gate configuration, and the
+ * quality score.
+ */
+export const gateIds = [
+  "stackKnown",
+  "specsAtomic",
+  "openQuestionsResolved",
+  "planApproved",
+  "tasksAtomic",
+  "testsExist",
+  "unitTestsPass",
+  "typecheckPasses",
+  "lintPasses",
+  "coverageMinimum",
+  "bddPasses",
+  "fuzzSmokePasses",
+  "ablationSensitive",
+  "securityReviewPasses",
+  "specDrift",
+  "behaviorDriftForRefactor"
+] as const;
+export type GateId = (typeof gateIds)[number];
+
+export interface GateDefaults {
+  required: boolean;
+  threshold: number | null;
+  maximum: number | null;
+}
+
+export const gateNames: Record<GateId, string> = {
+  stackKnown: "Stack known",
+  specsAtomic: "Atomic specs",
+  openQuestionsResolved: "Open questions resolved",
+  planApproved: "Plan approved",
+  tasksAtomic: "Atomic tasks",
+  testsExist: "Tests exist",
+  unitTestsPass: "Unit tests pass",
+  typecheckPasses: "Type check passes",
+  lintPasses: "Lint passes",
+  coverageMinimum: "Coverage minimum",
+  bddPasses: "BDD passes",
+  fuzzSmokePasses: "Fuzz smoke passes",
+  ablationSensitive: "Ablation sensitive",
+  securityReviewPasses: "Security review passes",
+  specDrift: "Spec drift",
+  behaviorDriftForRefactor: "Behavior drift for refactor"
+};
+
+/**
+ * PRD section 17 defaults: fourteen required gates; coverageMinimum (threshold
+ * 80) and bddPasses are optional, and the two drift gates have a zero maximum.
+ */
+export const defaultGateSettings: Record<GateId, GateDefaults> = {
+  stackKnown: { required: true, threshold: null, maximum: null },
+  specsAtomic: { required: true, threshold: null, maximum: null },
+  openQuestionsResolved: { required: true, threshold: null, maximum: null },
+  planApproved: { required: true, threshold: null, maximum: null },
+  tasksAtomic: { required: true, threshold: null, maximum: null },
+  testsExist: { required: true, threshold: null, maximum: null },
+  unitTestsPass: { required: true, threshold: null, maximum: null },
+  typecheckPasses: { required: true, threshold: null, maximum: null },
+  lintPasses: { required: true, threshold: null, maximum: null },
+  coverageMinimum: { required: false, threshold: 80, maximum: null },
+  bddPasses: { required: false, threshold: null, maximum: null },
+  fuzzSmokePasses: { required: true, threshold: null, maximum: null },
+  ablationSensitive: { required: true, threshold: null, maximum: null },
+  securityReviewPasses: { required: true, threshold: null, maximum: null },
+  specDrift: { required: true, threshold: null, maximum: 0 },
+  behaviorDriftForRefactor: { required: true, threshold: null, maximum: 0 }
+};
 
 export const StateSchema = z.object({
   version: z.literal(CURRENT_SCHEMA_VERSION),
@@ -127,6 +213,10 @@ export const StateSchema = z.object({
   gates: z.record(z.string().min(1), QualityGateStatusSchema),
   metrics: z.object({
     tasksCompleted: z.number().int().min(0),
+    /** Tasks that ended in failure. Recorded by the scheduler and the task lifecycle. */
+    tasksFailed: z.number().int().min(0).optional(),
+    /** Tasks that ended blocked, for example by an unreconciled merge conflict. */
+    tasksBlocked: z.number().int().min(0).optional(),
     repairLoops: z.number().int().min(0),
     fuzzRuns: z.number().int().min(0),
     ablationRuns: z.number().int().min(0),
@@ -180,6 +270,8 @@ export const PlanFrontmatterSchema = z.object({
   related_specs: z.array(SpecIdSchema),
   related_decisions: z.array(DecisionIdSchema),
   blocked_by: z.array(QuestionIdSchema),
+  /** The plan this one supersedes, so a re-plan keeps a readable chain. */
+  supersedes: PlanIdSchema.nullable().optional(),
   createdAt: isoDateTimeSchema,
   updatedAt: isoDateTimeSchema
 }).strict();
@@ -206,7 +298,9 @@ export const TaskSchema = z.object({
   depends_on: z.array(TaskIdSchema),
   blocked_by: z.array(QuestionIdSchema),
   files: z.array(z.string().min(1)),
-  testRefs: z.array(z.string().min(1))
+  testRefs: z.array(z.string().min(1)),
+  /** The registered repository this task belongs to, when the project is a workspace. */
+  repo: z.string().min(1).nullable().optional()
 }).strict();
 export type Task = z.infer<typeof TaskSchema>;
 
@@ -233,6 +327,8 @@ export const TestMapSchema = z.object({
   coverage: nullableStringSchema,
   lint: nullableStringSchema,
   typecheck: nullableStringSchema,
+  /** The browser end-to-end command, when the project already has one. */
+  browser: nullableStringSchema.optional(),
   commands: commandMapSchema,
   missingDependencies: z.array(z.string().min(1))
 }).strict();
@@ -357,6 +453,8 @@ export function createInitialState(projectName: string, now = new Date().toISOSt
     gates: {},
     metrics: {
       tasksCompleted: 0,
+      tasksFailed: 0,
+      tasksBlocked: 0,
       repairLoops: 0,
       fuzzRuns: 0,
       ablationRuns: 0,

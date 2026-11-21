@@ -1,6 +1,8 @@
 ---
 description: Execute bugfix workflow with regression-first safety
 agent: hyper-conductor
+version: 1.0.0
+status: released
 ---
 
 Execute a safe bugfix workflow with regression test priority.

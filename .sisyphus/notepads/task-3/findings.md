@@ -1,3 +1,5 @@
+> **Historical note.** Written during the May 2026 work session and superseded by
+> [`openspec/changes/v1-parity-opencode-2/`](../openspec/changes/v1-parity-opencode-2/proposal.md).
 # Task 3 schema findings
 
 - The PRD defines schema version `1`; current schema version is therefore `1`, and the v1 migration is intentionally an identity migration.

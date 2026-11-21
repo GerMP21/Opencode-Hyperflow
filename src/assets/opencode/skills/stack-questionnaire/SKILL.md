@@ -1,6 +1,8 @@
 ---
 name: stack-questionnaire
 description: Asks required stack questions when no project stack is detectable
+version: 1.0.0
+status: released
 ---
 
 ## Purpose

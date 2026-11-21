@@ -1,6 +1,8 @@
 ---
 description: Run HyperFlow quality gates and summarize verification evidence
 agent: hyper-conductor
+version: 1.0.0
+status: released
 ---
 
 Verify the project against HyperFlow quality gates before review or shipping.

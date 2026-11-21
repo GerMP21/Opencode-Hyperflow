@@ -1,6 +1,8 @@
 ---
 name: test-library-selector
 description: Selects testing tools dynamically from repo conventions, dependencies, stack, framework defaults, and ecosystem standards
+version: 1.0.0
+status: released
 ---
 
 ## Purpose

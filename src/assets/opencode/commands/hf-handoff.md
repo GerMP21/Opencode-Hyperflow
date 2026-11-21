@@ -1,6 +1,8 @@
 ---
 description: Generate a compact handoff summary for continuing HyperFlow work
 agent: context-steward
+version: 1.0.0
+status: released
 ---
 
 Create a handoff artifact that lets another session continue without rereading the whole project.

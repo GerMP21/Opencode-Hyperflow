@@ -12,6 +12,8 @@ permission:
   read: allow
   glob: allow
   grep: allow
+version: 1.0.0
+status: released
 ---
 
 You are the Security Auditor, specialized in identifying security vulnerabilities and dangerous patterns in code.

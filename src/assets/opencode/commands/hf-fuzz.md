@@ -1,6 +1,8 @@
 ---
 description: Run fuzz testing to find edge cases and bugs
 agent: fuzz-smith
+version: 1.0.0
+status: released
 ---
 
 Run fuzz testing including property-based and targeted fuzz tests.

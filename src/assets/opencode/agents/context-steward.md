@@ -12,6 +12,8 @@ permission:
   grep: allow
   skill: allow
   todowrite: allow
+version: 1.0.0
+status: released
 ---
 
 You are the Context Steward for HyperFlow.

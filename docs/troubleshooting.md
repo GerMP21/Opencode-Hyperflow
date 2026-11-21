@@ -1,512 +1,241 @@
-# Troubleshooting Guide
+> **Status: TARGET — HyperFlow v1.0 on OpenCode 2.**
+> This page describes the behaviour HyperFlow will have once the change `v1-parity-opencode-2` is implemented.
+> It is written ahead of the code. The **Current shipped state** section at the end of this page states what the released package does today and where the gap is.
+> Plan of record: `openspec/changes/v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
 
-This guide covers common problems encountered when installing or using HyperFlow, with accurate solutions. For context on how HyperFlow commands work, see [Architecture](architecture.md).
+# Troubleshooting
 
-## Terminology Recap
+Every entry on this page has the same three parts: the **symptom** you observe, the **cause** in the
+target system, and the **fix** that clears it. Entries are grouped by the layer that failed, because
+that is the order in which to check: host load, then tools, then commands, then gates, then tasks, then
+state.
 
-| Term | What it is |
-|------|-----------|
-| `npx opencode-hyperflow install` | CLI command — installs HyperFlow files into your project |
-| `npx opencode-hyperflow doctor` | CLI command — checks installation health |
-| `/hf-init`, `/hf-plan`, etc. | Slash commands — typed inside OpenCode's chat interface |
-| `@hyper-conductor` | Agent — invoked by typing `@agent-name` in OpenCode |
+## How to read this page
 
-The CLI (`npx opencode-hyperflow`) handles **installation only**. All workflow operations (`/hf-*`) run **inside OpenCode**.
+- **Commands starting with `opencode-hyperflow`** run in a shell, in the project root.
+- **Commands starting with `/hf-`** are slash commands registered by the plugin and used inside OpenCode.
+- **A refusal is not a crash.** In v1.0 a command that cannot legally proceed returns the current phase,
+  the blocking reasons, and the next legal action, and writes nothing. The tables below treat a refusal
+  as a diagnosis, not as a bug.
 
----
-
-## Installation Issues
-
-### "HyperFlow not installed" — assets missing from `.opencode/`
-
-**Symptom**: OpenCode doesn't recognize `/hf-*` commands, or `doctor` reports missing assets.
-
-**Cause**: HyperFlow was not installed, or was installed to the wrong directory.
-
-**Solution**:
-```bash
-# Install into the current project directory
-npx opencode-hyperflow install
-
-# Verify installation
-npx opencode-hyperflow doctor
-```
-
----
-
-### Conflicts detected during install
-
-**Symptom**:
-```
-[!] Conflict at .opencode/agents/hyper-conductor.md: user-file
-    (use --force to overwrite)
-```
-
-**Cause**: A file in `.opencode/` was manually modified after a previous install. HyperFlow detects the modification and refuses to overwrite silently.
-
-**Solution**:
-```bash
-# Preview what would change without writing anything
-npx opencode-hyperflow install --dry-run
-
-# Force overwrite — creates a timestamped backup of each conflicting file first
-npx opencode-hyperflow install --force
-```
-
-Backups are created alongside the overwritten file with names like `agents-hyper-conductor.md.backup.20240115-103000`. You can retrieve your changes from them.
-
----
-
-### Wrong number of agents/commands/skills in doctor output
-
-**Symptom**:
-```
-[x] Required HyperFlow OpenCode assets are missing
-```
-
-**Cause**: Partial installation, or assets were deleted.
-
-**Solution**:
-```bash
-# Re-run the installer — it skips files that are already identical
-npx opencode-hyperflow install
-
-# Check specific asset counts
-npx opencode-hyperflow doctor
-# Should report: 11 agents, 21 commands, 16 skills, 37 tools, 7 plugins
-```
-
----
-
-### OpenCode doesn't show `/hf-*` commands
-
-**Symptom**: Typing `/hf` in OpenCode shows no suggestions.
-
-**Cause**: HyperFlow is installed but OpenCode hasn't loaded the commands, or installation is in the wrong directory.
-
-**Checklist**:
-1. Make sure `.opencode/commands/hf-init.md` exists in your **project root** (not a subdirectory).
-2. Make sure `opencode.json` in your project root contains `"plugin": ["opencode-hyperflow"]`.
-3. Restart OpenCode after installation.
+Start with three checks, in this order:
 
 ```bash
-ls .opencode/commands/ | head -5    # Should show hf-*.md files
-cat opencode.json                    # Should show "plugin": ["opencode-hyperflow"]
+opencode-hyperflow doctor          # installation, host, plugin registration, measured counts
+opencode-hyperflow status          # phase, active plan, current task, blockers, next action
+/hf-status                         # same facts from inside OpenCode, plus question and task lists
 ```
 
----
+If `doctor` reports the host as unsupported or the plugin as not registered, skip to
+[the plugin does not load](#the-plugin-does-not-load). Nothing further down the page can work until the
+plugin loads.
 
-### Doctor reports partial install or running recovery record
+## If you are on OpenCode 1
 
-**Symptom**:
+**The plugin does not load on OpenCode 1, and v1.0 does not support it.**
+
+The v1.0 package targets OpenCode 2.x only (decision D1). It is installed as a directory entry under the
+`plugins` configuration key (decision D12), and it is built against the OpenCode 2 plugin contract. A V1
+plugin implementation is rejected at load time, and the host exposes no HyperFlow tools, commands, or
+skills.
+
+What you will see:
+
+- `opencode-hyperflow doctor` reports the host major as unsupported, not as a partial install.
+- The host session lists no `/hf-*` commands and no `hyperflow`-namespaced tools.
+- A `plugin` entry in the configuration may exist and still produce nothing.
+
+There is no dual-support path. Either upgrade the host to OpenCode 2.x and reinstall the plugin as a
+directory, or stay on the released `0.1.0` package with OpenCode 1 — but `0.1.0` is the package described
+in [Current shipped state](#current-shipped-state), not this page.
+
+> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
+
+## The plugin does not load
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Doctor reports the host major as unsupported; no `/hf-*` commands exist | The host is OpenCode 1.x. V1 plugin implementations do not load in OpenCode 2 and the v1.0 package does not target OpenCode 1 | Upgrade the host to 2.x, then reinstall. Do not look for a compatibility flag; none exists |
+| Doctor says the plugin is not registered, and the config path ends in `.js` | The `plugins` entry points at a plugin **file**. OpenCode 2 requires a directory path for a local plugin | Reinstall so `.opencode/plugins/hyperflow/` exists, and point the entry at that directory, not at a file inside it |
+| The plugin loads twice: hooks fire twice, commands appear duplicated, or diagnostics name a duplicate registration | Both the legacy singular `plugin` key and the current `plugins` key register HyperFlow | Keep exactly one entry, under `plugins`, with the directory value. Remove the singular `plugin` entry. Reinstall is the safe way to get this right |
+| Load fails with a diagnostic naming a duplicated tool entry | The tool registry contains two entries with the same name | This is a package defect, not a project problem. Reinstall the matching package version and report the diagnostic; the host refuses to register either entry rather than choosing one |
+
+The configuration shape the host needs:
+
+```jsonc
+{
+  // comments and unrelated settings must survive installation
+  "plugins": [".opencode/plugins/hyperflow"]
+}
 ```
-[x] HyperFlow installation appears incomplete
-[x] Install recovery record is still running
-```
 
-**Cause**: A previous `install` run was interrupted.
+An install that merges into this file must preserve the comment and every unrelated key. If it does
+not, you are running the pre-1.0 installer — see [Current shipped state](#current-shipped-state).
 
-**Solution**: Simply re-run the installer. It detects and automatically rolls back the incomplete installation before retrying:
+> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
+
+## Tools and namespaces
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| The session has commands but no `hf_*` tools | Not possible after a successful load: one load registers tools, commands, skills, and hooks together. If the session shows commands without tools, the plugin did not finish loading | Treat it as a load failure: restart the host, then check the doctor's plugin-registration check and identity before anything else |
+| No tools at all, and the doctor check for plugin registration fails | The registry was never loaded because the plugin did not load | Clear the load failure first — [the plugin does not load](#the-plugin-does-not-load) |
+| A tool call fails as unknown even though the plugin loaded | The tool was called by a bare name. Every tool is exposed under the single HyperFlow namespace | Use the namespaced name the host lists. If the host lists no namespaced tools, the registry is empty — treat it as a load failure |
+| The host lists a tool that is not in the registry, or a name appears twice | Package defect; the registry contract check should have failed the build | Reinstall the released version and report the listing |
+
+The form to check:
 
 ```bash
-npx opencode-hyperflow install
+opencode-hyperflow doctor --json   # plugin registration, identity, package version, measured counts
 ```
 
----
-
-## Workflow Issues (Inside OpenCode)
-
-All issues below happen when running `/hf-*` commands inside OpenCode.
-
----
-
-### "HyperFlow is not initialized"
-
-**Symptom**:
-```
-Error: HyperFlow state not found. Run /hf-init first.
-```
-
-**Cause**: The `.hyperflow/state.json` file does not exist.
-
-**Solution**: Run `/hf-init` inside OpenCode to create the `.hyperflow/` directory structure and initialize state.
-
----
-
-### "Blocked by unresolved questions"
-
-**Symptom**:
-```
-Error: Planning blocked by unresolved questions:
-  - Q-0001: Which database should we use?
-Run /hf-clarify to answer questions.
-```
-
-**Cause**: Open questions in `.hyperflow/questions/` are marked as blocking planning.
-
-**Solution**:
-```
-# Inside OpenCode:
-/hf-clarify
-```
-
-The `@spec-architect` agent will guide you through answering each blocking question. Answers are recorded as decisions in `.hyperflow/decisions/`.
-
-Alternatively, read the question file directly and answer it:
-```bash
-cat .hyperflow/questions/Q-0001.md
-```
-
----
-
-### "Illegal phase transition"
-
-**Symptom**:
-```
-Error: Illegal phase transition: IMPLEMENTING → SPEC_DRAFTED
-Current phase: IMPLEMENTING
-```
-
-**Cause**: The requested operation is not valid in the current workflow phase.
-
-**Solution**: Run `/hf-status` inside OpenCode to see the current phase and the recommended next action. Follow the recommended command.
-
-```
-# Inside OpenCode:
-/hf-status
-```
-
-The `@hyper-conductor` will tell you exactly what you should run next.
-
----
-
-### Stack shows as unknown after `/hf-init`
-
-**Symptom**:
-```
-⚠ Stack unknown — run /hf-clarify
-```
-
-**Cause**: HyperFlow could not detect the project's technology stack from the files in the directory. This is normal for empty or greenfield projects.
-
-**Solution**:
-```
-# Inside OpenCode:
-/hf-clarify
-```
-
-The `@spec-architect` will ask about your language, framework, runtime, package manager, database, and deployment target. Answers are saved as atomic decision files.
-
----
-
-### Tests fail after implementation — repair cap reached
-
-**Symptom**:
-```
-Warning: Repair cap reached for TASK-0001 (3/3 attempts)
-Task status: blocked
-See .hyperflow/verification/ for logs
-```
-
-**Cause**: The Build Engineer attempted to fix failing tests three times and could not resolve them.
-
-**Diagnosis**:
-```bash
-# View compressed failure summary
-cat .hyperflow/verification/TASK-0001-failure-summary.json
-
-# View raw test output
-ls .hyperflow/verification/
-cat .hyperflow/verification/unit.log
-```
-
-**Solution options**:
-1. Manually read the failing test and fix the implementation yourself, then run `/hf-implement TASK-0001` again inside OpenCode.
-2. Run `/hf-replan` with feedback to break the task into smaller steps.
-3. Run `/hf-clarify` if the failure indicates a spec ambiguity.
-
----
-
-### Plan was rejected or needs to be regenerated
-
-**Symptom**: You ran `/hf-plan` and the generated plan does not match your technical preferences.
-
-**Solution**:
-```
-# Inside OpenCode — provide specific feedback:
-/hf-replan Prefer FastAPI instead of Node.js, use PostgreSQL not SQLite
-
-# Or with updated requirements:
-/hf-replan Add a caching layer requirement from our architecture decision
-```
-
-Previous plan versions are preserved in `.hyperflow/plans/`. Replanning creates a new version (PLAN-0002, PLAN-0003, etc.).
-
----
-
-### "Path outside project root" when loading PRD
-
-**Symptom**:
-```
-Error: PRD path outside project root: ../external/prd.md
-Policy: PRD paths must be within project
-```
-
-**Cause**: HyperFlow enforces that PRD files must be inside the project directory to prevent accidental access to files outside the repo.
-
-**Solution**:
-```bash
-# Copy the PRD into your project first
-cp /path/to/external/prd.md ./docs/prd.md
-
-# Then load it inside OpenCode:
-# /hf-load-prd docs/prd.md
-```
-
----
-
-### Quality gate "setup-required"
-
-**Symptom**:
-```
-⚠ Quality gate 'coverage' status: setup-required
-   Missing dependencies: @vitest/coverage-v8
-```
-
-**Cause**: The test framework has been selected but the required npm/pip/etc. packages are not installed.
-
-**Solution**:
-```bash
-# Install the missing dependency (npm example)
-npm install --save-dev @vitest/coverage-v8
-
-# Then re-run the test map inside OpenCode:
-# /hf-testmap
-```
-
-HyperFlow will ask for your approval before auto-installing dependencies.
-
----
-
-## State and File Issues
-
-### Corrupt state.json
-
-**Symptom**: Doctor reports state as invalid, or commands fail with schema errors.
-
-**Diagnosis**:
-```bash
-# Check if state.json is valid JSON
-cat .hyperflow/state.json | python3 -m json.tool
-
-# Run doctor in JSON mode for full details
-npx opencode-hyperflow doctor --json
-```
-
-**Solution**:
-```bash
-# Option 1: Re-install to get a fresh state (only if workflow hasn't started)
-npx opencode-hyperflow install
-
-# Option 2: Manually edit state.json to fix the invalid field
-# See docs/schemas.md for the expected schema
-
-# Option 3: Reset inside OpenCode (you will lose workflow progress)
-# /hf-reset full
-```
-
----
-
-### Stale lock file
-
-**Symptom**:
-```
-Error: State is locked by another process
-Lock file: .hyperflow/.state.lock
-```
-
-**Cause**: A previous process crashed without releasing the lock.
-
-**Solution**:
-```bash
-# Check if the process is still running
-# (The PID may be in the lock file)
-cat .hyperflow/.state.lock
-
-# If the process is gone, remove the stale lock
-rm .hyperflow/.state.lock
-
-# Verify state is intact
-npx opencode-hyperflow doctor
-```
-
----
-
-### `.hyperflow/` directories are missing after install
-
-**Symptom**: Doctor reports required directories as missing.
-
-**Cause**: The installer creates directories only if they don't exist. If they were deleted manually, they won't be recreated by a subsequent install (which sees all files as identical).
-
-**Solution**:
-```bash
-# Create the directories manually
-mkdir -p .hyperflow/prd .hyperflow/specs .hyperflow/questions \
-         .hyperflow/decisions .hyperflow/plans .hyperflow/verification
-
-# Or re-run install which will also re-initialize state
-npx opencode-hyperflow install
-```
-
----
-
-## Recovery Procedures
-
-### Start over completely
+> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
+
+## Commands
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| No `/hf-*` commands appear at all | The plugin did not load, or the host is OpenCode 1.x. Commands are registered at plugin load, not installed as files | Check [the plugin does not load](#the-plugin-does-not-load), then restart the host |
+| `/hf-implement` refuses and names a missing task graph, missing task, or unmet phase precondition | A precondition is unmet. Preflight runs in code before any model turn, so nothing was written | Read the blocker list. The codes are literal: `PHASE_PRECONDITION_FAILED`, `TASK_REQUIRED`, `STACK_SELECTION_REQUIRED`. Produce the missing artifact — for a task graph, run `/hf-tasks`; then retry |
+| A command returns `Illegal phase transition: A -> B` | The requested transition is not in the legal transition table. For example, `PLAN_DRAFTED -> SHIP_READY` and `BLOCKED -> SHIP_READY` are refused by design | Run `/hf-status` and take the next legal action it names. Do not edit `phase` by hand; only the workflow kernel may write it |
+| A command refuses with `SPECS_APPROVAL_REQUIRED`, `PLAN_APPROVAL_REQUIRED`, or `APPROVAL_REQUIRED` | The approval the transition depends on has not been recorded. `APPROVAL_REQUIRED` on a dependency install means that task's dependency approval is missing | Grant the approval the blocker names. Grants are written to the project state and survive restarts, so this is a one-time act per artifact or task |
+| `/hf-ship` refuses and names failing gates | A required quality gate is not passing, so the project did not reach VERIFIED | Open `.hyperflow/quality-report.json`, fix the named failure, re-run `/hf-verify`. Setup-required gates are a separate case — see [quality gates](#quality-gates) |
+| `/hf-implement` refuses because the targeted test already passes | The red-first rule: implementation may only begin after a failing targeted test is observed | Either the behaviour is already implemented (complete the task through the task lifecycle with the passing test as evidence), or the test is wrong (fix the test so it fails for the right reason). Re-scope in `/hf-tasks` if the task is redundant |
+| `/hf-loop` stops without finishing the ready tasks | The loop halts at a boundary by design: an approval checkpoint, a blocker, a destructive action, a dependency install, a re-plan, or the repair limit | Read which boundary stopped it. Clear that boundary, then resume. This is not a partial run to retry blindly |
+
+Every refusal leaves the phase, the artifacts, and the task graph unchanged. Retrying the same
+invocation before clearing the blocker produces the same blocker set.
+
+> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
+
+## Quality gates
+
+Sixteen named gates are evaluated, and the report records every one of them. The browser end-to-end gate
+is optional and appears alongside them: with no suite configured it reports setup-required, and with a
+suite configured it can pass or fail. A gate that cannot run is reported as **setup-required** — distinct
+from pass and from fail.
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| A gate reports `setup-required` instead of `failed` | The tooling or configuration the gate needs is absent. The gate did not judge your change, so it has no verdict to give | Read the named missing prerequisite. Install or configure it, then re-run `/hf-verify`. If the gate is required, shipping stays blocked until it can run |
+| The browser end-to-end gate reports `setup-required` | No browser suite is configured. This is expected, not a failure: the browser capability is optional everywhere | Nothing, unless you want browser evidence. Configure a suite in the test map (`/hf-testmap`) and record the command; a configured suite that fails is a real failure and is never downgraded to setup-required |
+| `coverageMinimum` fails | Measured coverage was parsed and compared with the gate's threshold (default 80). The percentage and the threshold are both recorded | Raise coverage, or change the threshold in `.hyperflow/quality-gates.json` if 80 is wrong for this project. The gate is non-required by default; do not confuse "non-required" with "measured" — it still reports its number |
+| `coverageMinimum` does not pass and no percentage is recorded | The coverage command completed but its output contained no parseable percentage | The raw output is preserved as evidence. Fix the coverage command or its reporter so it prints a percentage; do not assume the command's exit code is the gate's verdict |
+| `specDrift` or `behaviorDriftForRefactor` fails with a zero maximum | At least one drifting item was found and the configured maximum is 0 | The report names the drifting items. Reconcile the spec with the implementation, or restore the behaviour. Raising the maximum is a deliberate project decision, not a fix |
+| A gate reports `setup-required` and the project still will not ship | A required gate cannot run | A required gate that is setup-required is not passing, so verification does not reach VERIFIED. Provide the prerequisite or make the gate non-required on purpose |
 
 ```bash
-# 1. Back up your current workflow state if you want to keep it
-cp -r .hyperflow .hyperflow-backup-$(date +%Y%m%d-%H%M%S)
-
-# 2. Remove HyperFlow artifacts
-rm -rf .hyperflow
-
-# 3. Optionally remove and re-install OpenCode assets
-#    (only if assets are corrupted)
-npx opencode-hyperflow install --force
-
-# 4. Re-initialize inside OpenCode
-# /hf-init
+# Per-gate records, failures, warnings, recommendations, and evidence references:
+cat .hyperflow/quality-report.json
 ```
 
----
+> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
-### Restore from git
+## Tasks and parallel runs
 
-If you commit `.hyperflow/` to git (recommended), you can restore any previous state:
+| Symptom | Cause | Fix |
+|---|---|---|
+| A task refuses to start because its targeted test already passes | The red-first rule. The lifecycle refuses to implement behaviour that is already covered, because no failure was observed | Complete the task if the behaviour genuinely exists, or correct the test so it fails for the intended reason, or re-scope the task |
+| A parallel run ends with a task `blocked` and names conflicting paths | Deterministic merge-back hit a conflict. The affected task is marked blocked, its result is preserved, and the conflicting paths and blocking task are recorded | Resolve the conflict in the working tree, then resume. Tasks recorded complete are not re-executed; the conflicting task is retried in a fresh copy |
+| A run serialises everything, or refuses to run tasks in parallel | Every task carries an empty dependency set, which is treated as **unknown**, not as independence | Regenerate the task graph with `/hf-tasks` so real edges and expected files are recorded. The scheduler derives parallelism from dependencies and file overlap, never from the stored `parallelizable` flag alone |
+| A task names a repository that is not registered | The workspace manifest is the single source of truth for repository membership | Register the repository, or correct the task's `repo`. The scheduler will not dispatch work into an unregistered repository |
+| A run stopped part-way and you want to continue | The run is resumable | Resume it: completed tasks are skipped, and a task that started without recording an outcome is re-run in a fresh isolated copy |
 
 ```bash
-# View history of state changes
-git log --oneline -- .hyperflow/state.json
-
-# Restore to a specific commit
-git checkout abc1234 -- .hyperflow/
-
-# Verify restored state
-npx opencode-hyperflow doctor
+# The per-run results artifact records every selected task, its final state, and any conflict:
+ls .hyperflow/scheduler/
 ```
 
----
+> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
-### Re-install without losing workflow state
+## State and recovery
 
-If you want to upgrade HyperFlow assets but keep your `.hyperflow/` workflow data:
+A corrupt or uninterpretable state file is never silently replaced. The project goes to **BLOCKED** with
+a diagnostic, and the original bytes are preserved.
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `opencode-hyperflow status` reports BLOCKED and a diagnostic names `.hyperflow/state.json` | The state could not be read: invalid JSON, a missing or non-numeric `version`, a version with no registered migration, or a value that failed validation after migration | Do not hand-edit the phase. Find `state.json.<timestamp>.bak`, and either restore it or repair the current file. Then reopen the project; the read re-validates it |
+| The doctor says the state is invalid but the file looks fine | The JSON parses but a field violates the schema — often a value that was correct in an older schema | Read the diagnostic in `doctor --json`. Restore the `.bak` produced by the last write, or fix the named field. A valid older version marker is migrated automatically |
+| A stale lock blocks every command: `State is locked by another process` | A previous process exited without releasing `.hyperflow/.state.lock` | Check whether the PID in the lock is still running. If it is gone, remove the lock file and retry. Do not remove it while a run is active |
+| You upgraded and now every command refuses | The state migrated, but the recorded phase or approvals no longer permit the action you want | Run `/hf-status`: it reports the phase, blockers, and next legal action from recorded state. Migrated projects keep their approvals and phase, so the blocker is usually a genuine precondition |
+| Doctor's counts disagree with what is on disk | In v1.0 this must not happen: counts are measured from the files present, a count of zero is reported as zero, and no minimum is substituted | Confirm the package version the doctor reports is `1.0.x`, then compare the report with the agent files actually present (command below). If a 1.0.x package still differs, that is a defect — report it with `doctor --json` |
 
 ```bash
-# Re-install assets only — .hyperflow/ is never touched by the installer
-npx opencode-hyperflow install
-# If there are conflicts with modified managed files:
-npx opencode-hyperflow install --force
+# What the doctor counts, against what is actually installed
+opencode-hyperflow doctor --json
+find .opencode/agents -maxdepth 1 -name '*.md' | wc -l
 ```
 
-The installer touches only `.opencode/` (agents, commands, skills, tools, plugins). Your `.hyperflow/` directory (state, specs, plans, decisions, etc.) is never modified by the installer.
+The recovery order is: **backup, then repair, then reopen.** Editing a file while a run holds the lock
+is what produces the next corrupt state.
 
----
+> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
-## Doctor Command Reference
+## Observability
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| You need to know why a command was refused, or when a migration ran | Every refusal, transition, migration, and approval is appended to `.hyperflow/audit.log` as one JSON object per line | Read it as JSONL and filter by `event` — see the recipe below. Refusals are recorded as `workflow.command.blocked` with the blocker list in `details` |
+| The telemetry summary is empty, or a metric shows "unavailable" | No events have been captured yet, or the events cannot determine that metric. Unmeasurable metrics are declared unavailable and never estimated | Work through a command that emits events and re-read the summary. Availability is per metric: one unavailable value does not invalidate the rest |
+| The telemetry reader refuses the store | The event or summary format carries a version the package does not support | Upgrade the package, or keep the store as-is; the reader reports the incompatibility instead of misreading the data. Nothing is uploaded anywhere — telemetry is local-only |
 
 ```bash
-# Standard health check
-npx opencode-hyperflow doctor
+# Latest refusals with their blockers
+jq -c 'select(.event == "workflow.command.blocked") | {occurredAt, phase, details}' .hyperflow/audit.log | tail -5
 
-# Machine-readable JSON output (for scripting)
-npx opencode-hyperflow doctor --json
+# Phase transitions, most recent last
+jq -c 'select(.event == "workflow.command.completed") | {occurredAt, phase}' .hyperflow/audit.log
 
-# Check a specific project directory
-npx opencode-hyperflow doctor --target /path/to/project
+# Migrations applied to this project
+jq -c 'select(.event | test("migration"))' .hyperflow/audit.log
 
-# Global install check
-npx opencode-hyperflow doctor --global
+# Aggregated metrics (also printed in text by `opencode-hyperflow status`)
+cat .hyperflow/telemetry/summary.json
 ```
 
-### What Doctor Checks
+An audit line has the shape `{ id, runId, event, phase, occurredAt, actor, details }`. The `actor` is
+`user`, `agent`, `tool`, or `system`. The static telemetry report is generated on request from the
+summary; it opens offline and needs no server or external asset.
 
-| Check Code | Description | Severity |
-|------------|-------------|----------|
-| `REPO_ROOT_DETECTED` | Repository root found | Pass |
-| `GIT_REPOSITORY` | Git repo initialized | Warning if missing |
-| `OPENCODE_CONFIG_FOUND` | `.opencode/` or `opencode.json` exists | Warning if missing |
-| `HYPERFLOW_DIRECTORY_PRESENT` | `.hyperflow/` subdirs exist | Fail if missing |
-| `REQUIRED_ASSETS_PRESENT` | All required assets installed | Fail if missing |
-| `OPTIONAL_ASSETS_MISSING` | Optional assets (skills, tools, plugins) | Warning if missing |
-| `STATE_SCHEMA_VALID` | `state.json` passes Zod schema | Fail if invalid |
-| `STACK_STATUS_UNKNOWN` | Stack not yet configured | Warning |
-| `TEST_MAP_MISSING` | No test map configured | Warning |
-| `PARTIAL_INSTALL_DETECTED` | Install did not complete | Fail |
+## Reporting a problem
 
-### Sample Healthy Output
-
-```
-OpenCode HyperFlow Install
-==============================
-
-[1/5] Copying agents, commands, skills, tools to .opencode/ ...
-[ok] Assets installed: 93 new, 0 updated → /my-project/.opencode
-
-[2/5] Creating .hyperflow/ artifact directories ...
-[ok] Created 7 .hyperflow/ subdirectories
-
-[3/5] Registering opencode-hyperflow plugin in OpenCode config ...
-[ok] Plugin registered → /my-project/opencode.json
-
-[4/5] Verifying installation ...
-[ok] Installation verified (3 warnings)
-
-★  HyperFlow installed!
-
-Next steps:
-  1. Start OpenCode: $ opencode
-  2. Initialize HyperFlow: > /hf-init
-  3. Load a PRD or write specs:
-     > /hf-load-prd docs/product.md
-     > /hf-spec Build a multi-tenant dashboard
-```
-
----
-
-## Error Code Reference
-
-| Code | Meaning | Typical Cause | Action |
-|------|---------|--------------|--------|
-| `E_PHASE` | Illegal phase transition | Wrong command for current phase | Run `/hf-status` for guidance |
-| `E_BLOCK` | Blocked by unresolved question | Unanswered question in `.hyperflow/questions/` | Run `/hf-clarify` |
-| `E_APPROVE` | Approval required | Destructive operation without consent | Review and confirm inside OpenCode |
-| `E_CONFLICT` | File conflict on install | User-modified managed file | Run `npx opencode-hyperflow install --force` |
-| `E_VALIDATION` | Schema validation failed | Corrupt or manually broken JSON | Fix JSON or restore from backup |
-| `E_LOCK` | Resource locked | Stale lock file | Remove `.hyperflow/.state.lock` |
-| `E_NOT_FOUND` | File not found | Missing artifact or wrong path | Check paths, re-run preceding command |
-| `E_PERMISSION` | Permission denied | File system permission issue | Check file/dir permissions |
-
----
-
-## Getting Help
-
-When reporting issues, include the following:
+Include:
 
 ```bash
-# Installation health
-npx opencode-hyperflow doctor --json
-
-# State file
+opencode-hyperflow doctor --json
+opencode-hyperflow status
 cat .hyperflow/state.json
-
-# Asset counts
-ls .opencode/agents/ | wc -l
-ls .opencode/commands/ | wc -l
-ls .opencode/tools/ | wc -l
-
-# Any verification logs
+jq -c 'select(.event == "workflow.command.blocked")' .hyperflow/audit.log | tail -20
 ls .hyperflow/verification/
 ```
 
-Report issues at: https://github.com/anomalyco/opencode-hyperflow/issues
+State the package version, the host version, and whether the plugin registration check passed. Do not
+paste secrets or the full contents of a proprietary PRD.
+
+## Current shipped state
+
+The released package is `0.1.0`, targets the OpenCode 1 SDK, and writes schema v1. The failures this
+page describes are largely not diagnosable in that package, because several of the checks do not exist.
+
+| Area | Released today | Target (v1.0) |
+|---|---|---|
+| Plugin loading | The package exports no plugin factory, and the shipped plugin assets use the V1 signature. On OpenCode 2 the session exposes zero hooks | One OpenCode 2 definition registers tools, commands, skills, and hooks; a V1 implementation is rejected with a diagnostic |
+| Plugin registration | The doctor does not check plugin registration at all | A check reads the actual configuration and names the file and expected entry |
+| Doctor counts | Fabricated: the doctor reports the larger of the measured count and a fixed minimum, so an install with 11 agents reports 16. The repository's own test asserts the fabricated value | Measured from the files present; zero is reported as zero |
+| Doctor command checks | The configured test command and configured lint command are never run | Both are executed and their failures reported with output |
+| Commands | Installed markdown files, with no kernel preflight | Registered programmatically; preflight refuses before any model turn |
+| Quality gates | Five of the 16 gates have no implementation, so the report cannot carry a real verdict for them | All 16 gates evaluated, with pass / fail / setup-required and per-gate evidence |
+| Task start | The implementation tool requires JavaScript callbacks a tool call cannot supply; no red-first refusal runs | Task lifecycle tools refuse to start when the targeted test already passes |
+| Parallel runs | The scheduler never consults dependencies; `parallelizable` is hardcoded `true` | Dependency- and overlap-aware scheduling; a merge conflict blocks and reports the task |
+| State recovery | A corrupt state is recovered into BLOCKED, performing only a v1 identity migration, legacy-key scrubbing, and recovery | v1 → v2 migration before validation, audit record, original file preserved |
+| Configuration merge | The merge re-serializes the project config, strips every comment, and understands only the singular `plugin` key | Comments and unrelated keys preserved; writes `plugins`, reads a legacy `plugin` without duplicating it |
+| This page | Stated asset counts that the doctor never measured | Every count, check, and path above is real |
+
+## See also
+
+- [Migration and Upgrade Guide](migrations.md) — schema v1 → v2, plugin layout migration, rollback, compatibility matrix
+- [The HyperFlow Plugin](plugins.md) — what a load registers and how the `plugins` entry is read
+- [Command Reference](commands.md) — preconditions and artifacts for each `/hf-*` command
+- [Safety and Permission Model](safety.md) — the approval kinds and the phase-scoped permission rules
+- [Schemas and Data Contracts](schemas.md) — the record shapes behind the files named on this page

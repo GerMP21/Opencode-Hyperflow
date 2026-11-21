@@ -1,6 +1,8 @@
 ---
 name: acceptance-criteria-writer
 description: Produces verifiable acceptance criteria in Given/When/Then, EARS, and measurable checklist formats
+version: 1.0.0
+status: released
 ---
 
 ## Purpose

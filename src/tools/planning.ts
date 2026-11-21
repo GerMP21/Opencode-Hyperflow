@@ -4,12 +4,15 @@ import { join, resolve } from "node:path";
 import { detectStack } from "../adapters/stack-detection.js";
 import { ArtifactRepository, type MarkdownArtifact } from "../core/artifacts/index.js";
 import { DecisionFrontmatterSchema, PlanFrontmatterSchema, QuestionFrontmatterSchema, SpecFrontmatterSchema, type DecisionFrontmatter, type PlanFrontmatter, type QuestionFrontmatter, type SpecFrontmatter, type State } from "../core/schemas/index.js";
+import { isComparisonFilename } from "./comparison.js";
 
 export interface WritePlanOptions {
   targetDir: string;
   title?: string;
   feedback?: string | null;
   relatedDecisionIds?: string[];
+  /** The plan version this one replaces, so a re-plan keeps a readable chain. */
+  supersedes?: string | null;
 }
 
 export interface WritePlanResult {
@@ -67,6 +70,7 @@ export async function hf_write_plan(options: WritePlanOptions): Promise<WritePla
     related_specs: specs.map((spec) => spec.frontmatter.id),
     related_decisions: relatedDecisionIds,
     blocked_by: unresolvedBlocking.map((question) => question.frontmatter.id),
+    supersedes: options.supersedes ?? null,
     createdAt: now,
     updatedAt: now
   });
@@ -138,9 +142,11 @@ export async function hf_activate_plan(options: { targetDir: string; planId: str
 
   const now = new Date().toISOString();
   await repository.writePlan({ frontmatter: { ...plan.frontmatter, status: "active", updatedAt: now }, body: plan.body });
+  // The workflow phase is owned by the kernel. The command layer requests the
+  // PLAN_CONFIRMED transition; an activation performed directly through this
+  // tool updates the active-plan bookkeeping without touching `phase`.
   const nextState: State = {
     ...state,
-    phase: "PLAN_CONFIRMED",
     activePlanId: options.planId,
     updatedAt: now,
     approvals: { ...state.approvals, planApproved: true },
@@ -149,6 +155,74 @@ export async function hf_activate_plan(options: { targetDir: string; planId: str
   await repository.writeState(nextState);
   const activePlanPath = await repository.regenerateActivePlan();
   return { ok: true, planId: options.planId, previousPlanId: state.activePlanId, activePlanPath, validation };
+}
+
+export interface PlanHistoryEntry {
+  id: string;
+  version: number;
+  supersedes: string | null;
+  status: PlanFrontmatter["status"];
+  createdAt: string;
+}
+
+/**
+ * Returns the plan version chain, newest first, by following `supersedes`
+ * links from the chain tip. The chain tip is the active plan when it is a tip,
+ * otherwise the newest unreferenced plan. Ids are never used to order the
+ * chain, only to break ties between several independent tips.
+ */
+export async function hf_plan_history(options: { targetDir: string }): Promise<PlanHistoryEntry[]> {
+  const root = resolve(options.targetDir);
+  const repository = new ArtifactRepository(root);
+  const plans = await readPlanArtifacts(root);
+  if (plans.length === 0) return [];
+
+  const byId = new Map(plans.map((plan) => [plan.frontmatter.id, plan]));
+  const referenced = new Set(plans.map((plan) => plan.frontmatter.supersedes).filter((id): id is string => id !== null));
+  const tips = plans.filter((plan) => !referenced.has(plan.frontmatter.id));
+  const state = await repository.readState();
+  const activePlanId = state?.activePlanId ?? null;
+  const activeTip = activePlanId === null ? undefined : tips.find((plan) => plan.frontmatter.id === activePlanId);
+  const head =
+    activeTip ??
+    [...tips].sort(
+      (left, right) =>
+        right.frontmatter.version - left.frontmatter.version ||
+        right.frontmatter.createdAt.localeCompare(left.frontmatter.createdAt) ||
+        right.frontmatter.id.localeCompare(left.frontmatter.id)
+    )[0];
+  if (head === undefined) return [];
+
+  const chain: PlanHistoryEntry[] = [];
+  const seen = new Set<string>();
+  let current: PlanFrontmatter | undefined = head.frontmatter;
+  while (current !== undefined && !seen.has(current.id)) {
+    seen.add(current.id);
+    chain.push({
+      id: current.id,
+      version: current.version,
+      supersedes: current.supersedes ?? null,
+      status: current.status,
+      createdAt: current.createdAt
+    });
+    current = current.supersedes === null || current.supersedes === undefined ? undefined : byId.get(current.supersedes)?.frontmatter;
+  }
+  return chain;
+}
+
+async function readPlanArtifacts(root: string): Promise<Array<ArtifactWithPath<PlanFrontmatter>>> {
+  const directory = join(root, ".hyperflow", "plans");
+  const entries = await readdir(directory).catch((error: unknown) => {
+    if (isFileNotFoundError(error)) return [];
+    throw error;
+  });
+  const plans: Array<ArtifactWithPath<PlanFrontmatter>> = [];
+  for (const entry of entries.filter((name) => name.endsWith(".md") && !isComparisonFilename(name)).sort()) {
+    const id = entry.slice(0, -3);
+    const plan = await new ArtifactRepository(root).readPlan(id);
+    if (plan !== null) plans.push({ ...plan, path: join(directory, entry) });
+  }
+  return plans;
 }
 
 async function readRequiredState(repository: ArtifactRepository): Promise<State> {

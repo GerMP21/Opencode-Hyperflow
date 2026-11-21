@@ -1,6 +1,8 @@
 ---
 description: Show current HyperFlow state, blockers, gates, and next action
 agent: hyper-conductor
+version: 1.0.0
+status: released
 ---
 
 Report the current HyperFlow workflow status without making changes.

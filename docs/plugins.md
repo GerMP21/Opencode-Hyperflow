@@ -1,29 +1,145 @@
-# OpenCode HyperFlow Plugins
+# The HyperFlow Plugin
 
-## What Are Plugins?
+> **Status: TARGET — HyperFlow v1.0 on OpenCode 2.**
+> This page describes the behaviour HyperFlow will have once the change `v1-parity-opencode-2` is implemented.
+> It is written ahead of the code. The **Current shipped state** section at the end of this page states what the released package does today and where the gap is.
+> Plan of record: `openspec/changes/v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
 
-In OpenCode, a **plugin** is a JavaScript or TypeScript module that hooks into the OpenCode runtime lifecycle. Plugins can intercept tool execution, modify shell environments, log events, register custom tools, and react to session changes. They are the most powerful extension point in OpenCode because they run actual code, not just prompts or instructions.
+HyperFlow is a single plugin: identity `hyperflow`, targeting OpenCode 2.x only. It registers the HyperFlow tools, commands and skills with the host at load time, injects the current workflow phase into each session, asserts permission before destructive operations, and denies deployment in every phase. Everything the plugin does is registered from one place, and everything it registers is released on unload.
 
-HyperFlow uses plugins to enforce safety boundaries, log workflow activity, inject environment variables, and coordinate between the deterministic tool layer and the LLM orchestration layer. Without plugins, HyperFlow would be a collection of disconnected commands and tools. With plugins, it becomes an integrated workflow system that can guard against dangerous operations, track state transitions, and optimize context usage behind the scenes.
+OpenCode 1 is not supported. The retired V1 SDK (`@opencode-ai/plugin`) is gone from the package and from the test matrix, and a V1-shaped plugin implementation is rejected at load time rather than silently registering nothing.
 
-## Why Plugins Matter for HyperFlow
-
-HyperFlow's philosophy is safety-first, structured, and observable. Plugins make that philosophy concrete:
-
-- **Safety**: The main plugin intercepts destructive bash commands and requires human approval before they execute.
-- **Observability**: Every HyperFlow command and tool execution is logged, creating an audit trail.
-- **Environment**: The plugin ensures subprocesses know where the HyperFlow root is and can find project-local binaries.
-- **Extensibility**: Scaffolded plugin modules provide hooks for future features like checkpointing, telemetry, and phase-aware permissions without requiring core OpenCode changes.
-
-Plugins matter because they bridge the gap between the LLM's reasoning and the real world of file systems, shells, and production deployments. The LLM proposes actions. Plugins can pause, log, modify, or block those actions.
+**Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
 ---
 
-## How the Plugin System Works
+## The host plugin model in OpenCode 2
 
-### Registration
+An OpenCode 2 plugin is a module the host loads at startup that declares a stable identity and a `setup` function. The setup function receives the host context (project directory, host client, host APIs) and performs registration explicitly: tools, commands, skills, hooks and event subscriptions are each registered through the host API they belong to. Setup returns a cleanup function, which the host calls on unload.
 
-Plugins are registered in your project's `opencode.json` file under the `plugin` array:
+This differs from OpenCode 1 in four ways that matter to HyperFlow:
+
+| Concern | OpenCode 1 (retired) | OpenCode 2 (target) |
+|---|---|---|
+| Entry | A function returning one `hooks` object keyed by V1 hook names | A plugin definition with a stable `id` and a `setup` function |
+| Registration | One hooks object plus a `tool` property | Explicit host APIs for tools, commands, skills, hooks and events |
+| Load failure | An unloaded or inert plugin could leave a session with zero hooks and no error | A V1 signature or V1 hook name is rejected at load, and diagnostics report the plugin as not registered |
+| Local install | Package name resolved from config | Directory path under `.opencode/plugins/` |
+| Commands and skills | Installed as files in the project | Registered from content packaged with the plugin |
+
+The V1 signature and the V1 hook names (`tool.execute.before`, `tool.execute.after`, `command.executed`, `shell.env`, `session.compacted`) no longer exist. Nothing in HyperFlow refers to them.
+
+### Plugin identity and install shape
+
+| Property | Value |
+|---|---|
+| Identity | `hyperflow` — stable across versions, installs and projects |
+| Install location | `.opencode/plugins/hyperflow/` (a directory, not a file) |
+| Configuration key | `plugins` |
+| Host target | OpenCode 2.x; the reference host for v1.0 verification is 2.3.0 |
+| Reported by doctor | Identity, package version, host contract version |
+
+The identity is what the doctor reports and what the loader deduplicates on. Two installs of the same version in two repositories report the same identity; they are distinguishable by project, not by plugin name.
+
+---
+
+## Lifecycle
+
+### 1. Load
+
+The host reads the project configuration, resolves the plugin directory, imports the module and reads its plugin definition. The plugin reads `.hyperflow/` state to know where the project stands, and fails with a diagnostic if the state it finds cannot be read. A plugin that declares a V1 signature or a V1 hook name fails here, by name, instead of loading into an inert session.
+
+### 2. Register
+
+`setup` registers, in one pass:
+
+- every entry in the tool registry, under the HyperFlow tool namespace;
+- all 21 `/hf-*` commands, each with a name, description, owning agent and packaged prompt body;
+- every HyperFlow skill, resolved from packaged content;
+- the session-context hook, which injects phase, blockers and next legal actions;
+- the permission assertions used by destructive operations;
+- the event subscription that feeds workflow telemetry.
+
+Registration is all-or-nothing per surface. A duplicate tool name, an unresolvable skill, or two command entries claiming one name fails the load and names the offending entry, rather than registering one of them arbitrarily.
+
+### 3. Run
+
+While the session runs the plugin does four things: it enforces command preflight, it answers session-context requests, it asserts permission before destructive operations, and it appends telemetry events.
+
+Command preflight runs before any model turn. Each command checks phase legality, approval state and gate state in code; only a passing preflight switches to the owning agent and sends the prompt body. A command that fails preflight returns the current phase, the blocking reasons and the next legal action, and writes nothing.
+
+Session context is bounded. The hook injects the current phase, the active blockers, and the next legal actions — derived from `.hyperflow/` — and never raw logs or full artifacts. When the project is BLOCKED the context names the blocking reasons and states that no advancing action is legal.
+
+Permission assertions apply to file deletion, dependency installation, migration, commit, and edits to security-critical code. Each requires a recorded grant for the operation and the resources it targets; without one the operation is refused and the refusal names the missing approval kind. Deployment is denied in every phase, regardless of approval state.
+
+### 4. Teardown
+
+The host unloads or replaces a plugin by calling the cleanup function returned from `setup`. Teardown releases every subscription, watcher, timer and hook the plugin created, and writes no workflow state. Unloading and reloading within one host process leaves each hook, subscription and command registered exactly once, and leaves `.hyperflow/` byte-identical.
+
+---
+
+## What the plugin registers
+
+### Tools — one registry, one namespace
+
+All 36 HyperFlow tools are entries in a single registry table: name, description, argument schema, handler. The table is the only source of the tool surface. A source file does not add a tool; adding an entry does. Every entry is registered under the HyperFlow tool namespace, the exposed name set contains no duplicates and no names outside the registry, and the count equals the number of registry entries.
+
+Arguments are declared once and converted to the host's schema. The host never sees the internal validation library, and the argument-shape divergence between a tool's declaration and its implementation is a build-time failure rather than a runtime surprise.
+
+### Commands — 21, preflight-first
+
+All 21 user-facing commands are registered programmatically at load, so a project with no installed command files still gets the full command surface:
+
+`init`, `load-prd`, `spec`, `bugfix`, `refactor`, `clarify`, `plan`, `replan`, `tasks`, `testmap`, `implement`, `next`, `loop`, `verify`, `fuzz`, `ablate`, `review`, `ship`, `status`, `handoff`, `reset`.
+
+Each command carries a stable name, a description and an owning agent, and its prompt body comes from content packaged with the plugin. The surface stays at 21: new behaviour lands inside an existing command rather than as an additional user-facing command.
+
+### Skills — registered from packaged content
+
+HyperFlow skills are registered from packaged content, so a project gains the skill set without copying skill directories, and each registered skill resolves to exactly one packaged definition. A registered skill name with no packaged definition fails registration with a diagnostic naming the skill.
+
+### Agents — installed files, not registered
+
+Agents are the one asset the plugin cannot register. The host's agent API can list, get, update and remove agents but cannot add one, so the 16 agents remain installed files in the project. Installation is therefore agents-only; commands and skills never touch the project tree.
+
+This asymmetry is deliberate and is the reason the installer still exists in v1.0: it installs agents, writes the state tree, and merges configuration. It does not install commands, tools or skills.
+
+---
+
+## Host domains used
+
+| Host domain | What HyperFlow uses it for | What it may not be used for |
+|---|---|---|
+| Tool registry | Registering the 36 registry entries under one namespace | Registering tools from outside the registry |
+| Command registry | Registering the 21 commands with their prompt bodies and owning agents | Installing command files into the project |
+| Skill registry | Registering skills from packaged content | Copying skill directories into the project |
+| Session context hook | Injecting phase, active blockers, next legal actions | Embedding raw logs or full artifacts |
+| Permission assertion API | Gating deletion, dependency install, migration, commit, security-critical edits | Granting itself an approval |
+| Event subscription | Feeding workflow telemetry | Sending data off the machine — telemetry is local-only |
+| Agent API | Reading the installed agent set for diagnostics | Adding agents — the host cannot, so agents are files |
+| Plugin storage | At most two preferences: telemetry consent and the last doctor run | Storing workflow state — `.hyperflow/` stays the state store |
+
+Workflow state lives in `.hyperflow/` files, which stay committable and diffable. Host plugin storage is opaque and invisible to the headless tests, so it never holds state, artifacts, approvals or gates.
+
+---
+
+## Configuration the installer writes
+
+For a project with no existing registration, `npx opencode-hyperflow install` adds one entry to the project OpenCode configuration:
+
+```json
+{
+  "plugins": [".opencode/plugins/hyperflow"]
+}
+```
+
+The value is a directory path, because a plugin in OpenCode 2 is loaded from a directory. Configuration merging preserves comments, formatting, unrelated keys and existing plugin entries; the installer does not re-serialize the file in a way that discards comments, and only the HyperFlow registration is added or updated.
+
+**Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
+
+### Legacy `plugin` entry
+
+Projects installed by earlier releases carry the singular `plugin` key with a package name:
 
 ```json
 {
@@ -31,375 +147,104 @@ Plugins are registered in your project's `opencode.json` file under the `plugin`
 }
 ```
 
-When you run `npx opencode-hyperflow install`, the installer adds this entry automatically. It also creates `.opencode/package.json` with the plugin dependency and copies the plugin modules into `.opencode/plugins/`.
+That key is legacy: it is still read, and it is read without producing a duplicate registration. The loader recognises an existing HyperFlow entry under either key and loads the plugin once. The installer recognises a legacy entry, carries it over to `plugins` in directory form, and does not leave the singular key alongside it, so no project ends up with both keys describing one plugin.
 
-### Loading
+### Uninstall
 
-When OpenCode starts, it reads `opencode.json`, resolves each plugin name to a module, and loads it. A plugin is a function that receives a context object and returns a hooks object. The context object contains:
-
-- `project`: The current project metadata.
-- `client`: The OpenCode client for logging and API calls.
-- `$`: The Bun shell instance for running commands.
-- `directory`: The current working directory.
-- `worktree`: The project root worktree path.
-
-### Hooks
-
-The returned hooks object maps event names to handler functions. OpenCode calls these handlers at specific points in its lifecycle. The main hook types are:
-
-- `tool.execute.before`: Fires before any tool runs. Can inspect the tool name and arguments, and can set `output.requiresApproval = true` to block execution pending human confirmation.
-- `tool.execute.after`: Fires after any tool completes. Receives the input arguments and the output result. Useful for logging, metrics, and side effects.
-- `command.executed`: Fires when a slash command is executed. Receives the command string.
-- `shell.env`: Fires when the shell environment is being prepared. Can inject or modify environment variables for subprocesses.
-- `session.compacted`: Fires when the conversation session is compacted to save context space.
-
-Plugins can also register custom tools via a `tool` property on the returned object. Tools registered through a plugin take precedence over built-in tools with the same name.
-
-### Execution Order
-
-If multiple plugins are registered, OpenCode loads them in the order listed in `opencode.json`. Hooks from multiple plugins run in sequence. A plugin can observe the effects of prior plugins but should not assume a specific order unless the project controls the `plugin` array explicitly.
+`npx opencode-hyperflow uninstall` removes the registration, removes the installed plugin directory, and leaves `.hyperflow/` state and artifacts in place unless the user explicitly asks otherwise.
 
 ---
 
-## The Main Plugin: hyperflow.ts
+## The six PRD plugin modules, mapped
 
-The primary plugin file is `hyperflow.ts`. It is the only fully implemented plugin in the HyperFlow suite. The other six modules are scaffolded for future development. Understanding `hyperflow.ts` is essential because it contains the safety and logging logic that protects your project.
+The PRD describes six plugin modules (§14). In v1.0 they are six responsibilities inside one plugin, not six files. Splitting them out would recreate the failure the rewrite removes: several entry points sharing one host lifecycle, each able to drift from the rest.
 
-### Plugin Initialization
+| PRD module | Target responsibility | Where it lives |
+|---|---|---|
+| `hyperflow-core.ts` — workflow state machine | Read and validate state, enforce legal transitions, track phase, task, active plan and gate status, prevent illegal jumps | Workflow kernel in `src/core/workflow/`; handles resolved by `src/plugin/runtime.ts` |
+| `hyperflow-router.ts` — route commands to agents | Command → owning agent, decided at registration and checked at preflight | `src/plugin/command-registry.ts` |
+| `hyperflow-context.ts` — token efficiency | Phase-scoped context: current phase, blockers, next legal actions; exclude raw logs, deduplicate artifacts | Session-context hook in `src/plugin/hooks.ts`, with skill content supplying the packs |
+| `hyperflow-permissions.ts` — phase-aware policy | Phase-scoped allowed paths, approval-required operations and denied operations | Permission assertions in `src/plugin/hooks.ts`, rules owned by the kernel |
+| `hyperflow-checkpoints.ts` — human approval gate | The ten approval kinds, their grants and their durability | Approval records in the kernel, surfaced through the plugin |
+| `hyperflow-telemetry.ts` — workflow performance | Phase duration, artifact and task counts, repair loops, test results, coverage, approvals | Event subscription in `src/plugin/hooks.ts`, metrics in the local telemetry store |
 
-When OpenCode loads the plugin, it executes the exported plugin function. The function immediately logs an initialization message to the OpenCode app log, recording the project name and worktree. This ensures there is always a record that HyperFlow was active in the session.
+What changes in each:
 
-### Hook: tool.execute.before
-
-This is the most important hook in HyperFlow. It runs before every tool invocation and acts as a safety gate.
-
-**Approval gate for deployment commands**: If the tool is `bash` and the command contains "deploy" or contains both "push" and "production", the plugin sets `output.requiresApproval = true`. This means OpenCode will pause and ask the user for explicit confirmation before running the command. No deployment happens by accident.
-
-**Approval gate for destructive git operations**: If the bash command contains "git reset --hard" or "git clean", the plugin also requires approval. These commands can destroy uncommitted work. HyperFlow refuses to let them run silently.
-
-**Approval gate for global package installation**: If the command matches `npm install`, `yarn add`, or `pnpm add` and includes `--global`, approval is required. Global installs affect the entire system and should not happen without consent.
-
-**Tool usage logging**: Regardless of whether approval is required, every tool execution is logged at the debug level. This creates a complete audit trail of what tools were invoked during the session.
-
-### Hook: tool.execute.after
-
-This hook runs after every tool completes. It specifically watches for HyperFlow tools, identified by the `hf_` prefix. When a HyperFlow tool finishes, the plugin logs the tool name and whether it succeeded. This is how HyperFlow builds its workflow telemetry. The log entries use the service name "hyperflow" so they can be filtered and aggregated.
-
-### Hook: command.executed
-
-This hook fires whenever the user runs a slash command. It watches for commands starting with `/hf-`, which are HyperFlow commands. Each HyperFlow command execution is logged at the info level with the command string. This lets you see not just what tools were used, but what high-level workflow steps the user initiated.
-
-### Hook: shell.env
-
-This hook modifies the environment variables available to shell subprocesses. It sets `HYPERFLOW_ROOT` to the current worktree path, so any script or tool that needs to know where the HyperFlow state lives can find it. It also prepends the project's local `node_modules/.bin` directory to the `PATH`, ensuring that locally installed binaries like `vitest`, `tsc`, or `eslint` are found before global versions.
-
-### Hook: session.compacted
-
-When OpenCode compacts a session to free up context space, this hook logs a debug message. While it does not currently take further action, the hook exists so that future versions of HyperFlow can trigger handoff document updates or checkpoint creation automatically when compaction occurs.
-
-### Why These Hooks Matter Together
-
-The combination of `tool.execute.before` and `tool.execute.after` creates a sandwich around every tool call. Before execution, dangerous commands are flagged. After execution, HyperFlow-specific tools are recorded. The `command.executed` hook adds a higher-level narrative layer. The `shell.env` hook ensures the environment is correct. Together, they make HyperFlow safe, observable, and consistent.
+- **Core.** The kernel becomes the only writer of `state.phase`. Commands request transitions; they never assign a phase. Six phases that were unreachable become reachable because `/hf-ship` and `/hf-handoff` exist.
+- **Router.** Routing is no longer a runtime guess based on failed gates: every command has a declared owning agent, and preflight decides whether the command runs at all.
+- **Context.** Context packs become a session-context injection derived from state, not an agent-side chore. The injected context stays bounded to phase, blockers and next legal actions.
+- **Permissions.** The all-or-nothing bash gate becomes a phase-scoped policy with ten approval kinds and a resolved-action deploy denial.
+- **Checkpoints.** Approvals become durable project state: kind, covered resources, timestamp, surviving restarts.
+- **Telemetry.** Log lines become workflow events: appended locally, aggregated on request, reported as unavailable rather than estimated when unmeasurable.
 
 ---
 
-## The Scaffolded Plugin Modules
+## Verifying a healthy installation
 
-HyperFlow ships with six additional plugin modules that are currently scaffolded. They contain hook definitions and comments describing their intended purpose, but their handlers are empty or minimal. These modules represent the roadmap for deeper plugin integration in future releases.
+**Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
-### hyperflow-core.ts
+`npx opencode-hyperflow doctor` is the single check. It is read-only: it creates, modifies and deletes nothing, including state, logs, caches and configuration. It reports:
 
-**Designed for**: Workflow state machine orchestration.
+- the plugin identity, the installed package version, and the host contract version the plugin targets;
+- that the project configuration registers the plugin — read from the actual configuration file, under `plugins` or the legacy `plugin` key — and whether that is a single registration;
+- that the plugin directory exists and is a directory;
+- measured asset counts, taken from the files actually present: agents installed, and zero when zero are present. No floor, no expected minimum;
+- `.hyperflow/` presence and directory set, `state.json` validity, `test-map` validity;
+- the configured test and lint commands, actually executed, with their output;
+- the PRD checks that are not implemented, marked as not implemented rather than as passing.
 
-This module is intended to become the central state machine for HyperFlow phases. Its hooks include `workflow:start`, `workflow:end`, and `phase:change`. In a future implementation, these hooks would:
+Inside a session, `/hf-status` reports the current phase, active blockers and next legal actions — the same facts the session context injects. If the two disagree, the plugin is not registered.
 
-- Validate that a phase transition is legal before allowing it.
-- Update `.hyperflow/state.json` atomically when phases change.
-- Trigger side effects like creating verification directories or generating handoff documents when the workflow ends.
-- Enforce that certain gates are passed before a phase can advance.
-
-Today, the module exports a minimal object with empty hook functions. It serves as a placeholder and a declaration of intent.
-
-### hyperflow-router.ts
-
-**Designed for**: Command-to-agent routing.
-
-This module is intended to intelligently route slash commands to the most appropriate agent. Its hooks include `command:register`, `command:route`, and `command:complete`. In a future implementation, these hooks would:
-
-- Inspect the command string and the current workflow phase.
-- Override the default agent selection if a specialized agent is better suited.
-- Log routing decisions for debugging.
-- Post-process command results before they reach the user.
-
-For example, `/hf-implement` might always route to @build-engineer, but `/hf-verify` might route to @review-sentinel or @security-auditor depending on what gates failed in the previous run.
-
-### hyperflow-context.ts
-
-**Designed for**: Token-efficient context pack generation.
-
-This module is intended to automate the work that the `context-budgeter` skill does manually. Its hooks include `context:load`, `context:save`, and `context:compact`. In a future implementation, these hooks would:
-
-- Intercept context loading and inject only the relevant specs, plans, and decisions.
-- Save compacted context snapshots to disk for later reuse.
-- Automatically compact context when token usage crosses a threshold, preserving the most important files and summaries.
-
-This would reduce the burden on agents to manually load skills and build context packs. The plugin would do it transparently.
-
-### hyperflow-permissions.ts
-
-**Designed for**: Phase-aware permission policy.
-
-This module is intended to extend the basic approval gates in `hyperflow.ts` with a full permission matrix based on workflow phase. Its hooks include `permission:check`, `safety:boundary`, and `action:approve`. In a future implementation, these hooks would:
-
-- Define which tools are allowed in which phases. For example, `hf_write_plan` might be allowed in PLAN_DRAFTED but not in IMPLEMENTED.
-- Apply stricter approval requirements for destructive actions late in the workflow.
-- Maintain a permission audit log separate from the general tool usage log.
-
-This would make HyperFlow's safety model more granular than the current all-or-nothing bash approval gates.
-
-### hyperflow-checkpoints.ts
-
-**Designed for**: Human approval gates and state snapshots.
-
-This module is intended to implement checkpointing, where the workflow state is snapshotted at key milestones and can be restored if something goes wrong. Its hooks include `checkpoint:create`, `checkpoint:restore`, and `checkpoint:list`. In a future implementation, these hooks would:
-
-- Create a checkpoint before every phase transition.
-- Save the current `.hyperflow/` directory state, git commit hash, and relevant file hashes.
-- Allow the user to list checkpoints and restore to a previous state.
-- Integrate with the approval system so that restoring a checkpoint requires explicit confirmation.
-
-This would make HyperFlow safer for long-running workflows where many files change across multiple phases.
-
-### hyperflow-telemetry.ts
-
-**Designed for**: Workflow performance metrics.
-
-This module is intended to collect and report metrics about the HyperFlow workflow itself. Its hooks include `telemetry:track`, `telemetry:report`, and `metric:record`. In a future implementation, these hooks would:
-
-- Track how long each phase takes.
-- Count tool invocations per phase.
-- Measure repair attempt frequency and success rates.
-- Report quality gate scores over time.
-- Export metrics to a file or external service for dashboarding.
-
-This would give teams visibility into their development velocity, test flakiness, and quality trends.
+A healthy install answers three questions without ambiguity: the plugin is registered once, it registered its surfaces on load, and the phase it reports matches the state on disk.
 
 ---
 
-## How Plugins Get Installed
+## Troubleshooting
 
-Plugins are installed as part of the HyperFlow installation process. When you run:
+### Host version too old
 
-```bash
-npx opencode-hyperflow install
-```
+**Symptom.** The plugin does not load, or the session exposes no HyperFlow tools or commands.
 
-The installer performs the following steps related to plugins:
+**Cause.** The host is OpenCode 1.x, or a 2.x release older than the supported minimum. V1 plugin implementations do not load in OpenCode 2, and this plugin targets OpenCode 2 only.
 
-1. **Copies plugin modules**: All seven plugin files are copied from the npm package into `.opencode/plugins/` in your project.
-2. **Adds managed markers**: Each installed file includes a header comment marking it as `hyperflow-managed version=1`. This marker tells the installer which files it owns and can update safely.
-3. **Creates package.json**: A `.opencode/package.json` is created with the `opencode-hyperflow` plugin dependency, ensuring OpenCode can resolve the plugin at runtime.
-4. **Registers in opencode.json**: The installer adds `"opencode-hyperflow"` to the `plugin` array in your project's `opencode.json`.
+**Resolution.** Upgrade the host to the supported 2.x line. There is no compatibility mode and no dual publication: OpenCode 1 is unsupported, and the plugin says so by name and version rather than loading partially.
 
-### Global Installation
+### Plugin path is not a directory
 
-If you run:
+**Symptom.** Load fails with a path diagnostic; `doctor` reports the plugin path as invalid; the registered path points at a `.ts` file.
 
-```bash
-npx opencode-hyperflow install --global
-```
+**Cause.** The registration still uses the V1 form — a package name or a single module file. OpenCode 2 loads a plugin from a directory.
 
-The plugin is installed into your global OpenCode configuration. Every new project you create will have HyperFlow available without running install again. The global `opencode.json` is updated with the plugin entry.
+**Resolution.** Re-run `npx opencode-hyperflow install` so the configuration entry becomes the directory path `.opencode/plugins/hyperflow`, and confirm the directory contains the packaged entry point. If the entry was added by hand, replace the file path with the directory path.
 
-### Conflict Policy
+### Duplicate registration
 
-If a plugin file already exists and was modified by the user (no `hyperflow-managed` marker, or the marker was removed), the installer skips it by default. You can force overwrite with:
+**Symptom.** `doctor` reports more than one registration, or a hook or command fires twice in one session.
 
-```bash
-npx opencode-hyperflow install --force
-```
+**Cause.** The project carries both a legacy `plugin` entry and a `plugins` entry for HyperFlow, or the entry was added manually in addition to the installed one.
 
-This is useful when updating to a new version of HyperFlow. The force flag overwrites all managed files, including plugins, while preserving user-modified files.
-
-### Uninstallation
-
-To remove HyperFlow plugins:
-
-```bash
-npx opencode-hyperflow uninstall
-```
-
-This removes the plugin entry from `opencode.json`, deletes the `.opencode/plugins/` directory, and cleans up `.opencode/package.json`. It does not delete `.hyperflow/` state or artifacts unless you pass additional flags.
+**Resolution.** Run `npx opencode-hyperflow install`. It recognises the existing registration under either key, keeps exactly one `plugins` entry, and reports that the registration was already present. Duplicate hook execution after a reload within one session is a teardown bug, not a configuration problem: the plugin must release every subscription on unload, and a reload must register each hook exactly once.
 
 ---
 
-## Plugin Registration in opencode.json
+## Current shipped state
 
-The `opencode.json` file is the central configuration for OpenCode. It tells OpenCode which agents, commands, skills, tools, and plugins are available in the project.
+| Area | Released today | Target (v1.0) |
+|---|---|---|
+| Host contract | All seven bundled plugin files use the OpenCode 1 signature and V1 hook names, and V1 implementations do not load on OpenCode 2. The package exports no plugin factory, so the registered package exposes zero hooks. | One `Plugin.define` entry targeting OpenCode 2, rejected at load if a V1 signature or hook name appears |
+| Plugin modules | Six stub modules whose hooks do nothing, plus one V1-signature file | Six responsibilities inside one plugin, each wired to the kernel |
+| Tool surface | 37 wrapper files, no registry, copied rather than compiled, several with wrong argument or result shapes | One registry, 42 entries, one namespace, contract-tested |
+| Commands | Markdown files copied into the project; no preflight in code | 21 commands registered programmatically, each preflighted before any model turn |
+| Skills | Copied into the project | Registered from packaged content; nothing copied |
+| Configuration | Installer writes the singular `plugin` key with a package name and cannot read or write `plugins`, so a project already using `plugins` ends up with both | One `plugins` entry naming a directory, with the legacy `plugin` key read and carried over without duplication |
+| `.opencode/package.json` | Documented as created by the installer; the installer does not create it | Not part of the install at all — registration is a directory path |
+| Doctor | Plugin check looks for the singular key and a single `.ts` file; asset counts are floored to an expected minimum | Identity, version and host contract reported; counts measured; read-only; unimplemented checks disclosed |
+| Teardown | No hooks or subscriptions are created, so teardown has nothing to release | Every subscription, watcher, timer and hook released; no state written |
 
-After HyperFlow installation, your `opencode.json` will contain an entry like this:
+## See also
 
-```json
-{
-  "plugin": ["opencode-hyperflow"]
-}
-```
-
-If you have other plugins, they appear in the same array:
-
-```json
-{
-  "plugin": ["opencode-hyperflow", "some-other-plugin"]
-}
-```
-
-OpenCode resolves each plugin name by looking for a matching package in `.opencode/package.json` dependencies, then in global OpenCode configuration, then in the npm registry. The plugin module must export a default function that conforms to the OpenCode `Plugin` type.
-
-### Plugin Precedence
-
-Tools registered via a plugin take precedence over built-in tools with the same name. This means HyperFlow can override OpenCode defaults if needed. For example, if HyperFlow registered a custom `read` tool, it would be used instead of OpenCode's built-in `read` tool. HyperFlow does not currently override built-in tools, but the capability exists for future extensibility.
-
-### Verification
-
-You can verify that plugins are loaded correctly by running:
-
-```bash
-npx opencode-hyperflow doctor
-```
-
-The doctor command checks that:
-- `opencode.json` contains the `opencode-hyperflow` plugin entry.
-- `.opencode/plugins/hyperflow.ts` exists and is readable.
-- All seven plugin modules are present.
-- The plugin dependency is resolvable.
-
-If any check fails, the doctor reports the issue and suggests a fix, usually re-running `npx opencode-hyperflow install`.
-
----
-
-## How to Write a Custom Plugin for HyperFlow
-
-If you want to extend HyperFlow with your own plugin, you can write a custom OpenCode plugin and register it alongside `opencode-hyperflow`.
-
-### Step 1: Create the Plugin File
-
-Create a TypeScript file in `.opencode/plugins/`:
-
-```bash
-touch .opencode/plugins/my-hyperflow-extension.ts
-```
-
-### Step 2: Implement the Plugin
-
-A minimal plugin looks like this:
-
-```typescript
-import type { Plugin } from "@opencode-ai/plugin";
-
-export const MyHyperFlowExtension: Plugin = async ({ project, client, $, worktree }) => {
-  return {
-    "tool.execute.before": async (input, output) => {
-      // Your logic here
-      if (input.tool === "bash") {
-        const command = input.args.command?.toLowerCase() || "";
-        if (command.includes("rm -rf")) {
-          output.requiresApproval = true;
-        }
-      }
-    },
-
-    "tool.execute.after": async (input, output) => {
-      await client.app.log({
-        body: {
-          service: "my-extension",
-          message: `Tool ${input.tool} completed with success=${output.success}`,
-        },
-      });
-    },
-  };
-};
-
-export default MyHyperFlowExtension;
-```
-
-### Step 3: Register the Plugin
-
-Add your plugin to `opencode.json`. If it is a local file, use a relative path or ensure it is resolvable as a module:
-
-```json
-{
-  "plugin": ["opencode-hyperflow", "./.opencode/plugins/my-hyperflow-extension.ts"]
-}
-```
-
-The exact registration syntax depends on OpenCode's plugin resolution rules. Consult the OpenCode documentation for the latest format.
-
-### Step 4: Test the Plugin
-
-Start OpenCode and run a command that should trigger your hook. Check the logs to confirm your plugin is active:
-
-```bash
-opencode
-```
-
-Inside OpenCode, run a bash command that matches your approval gate logic. You should see an approval prompt.
-
-### Best Practices for Custom Plugins
-
-- **Keep hooks fast**: Plugin hooks run on every tool call. Slow hooks degrade the user experience.
-- **Log responsibly**: Use the `client.app.log` API for structured logging. Avoid console.log, which may not be captured by OpenCode.
-- **Be selective with approval gates**: Requiring approval for too many commands creates alert fatigue. Reserve approval for truly destructive or irreversible operations.
-- **Do not duplicate HyperFlow logic**: If HyperFlow already guards a command, your plugin should not guard it again unless you want stricter rules.
-- **Handle errors gracefully**: If your hook throws an exception, it may break the tool execution chain. Wrap logic in try/catch and log errors rather than crashing.
-- **Respect the worktree**: Use the `worktree` context value to locate project files. Do not assume the current working directory is the project root.
-- **Version your plugin**: If you distribute your plugin as an npm package, follow semantic versioning so users know when breaking changes occur.
-
-### Example: A Custom Plugin That Tags Jira Tickets
-
-Here is a more complete example. Imagine you want a plugin that automatically comments on a Jira ticket when a HyperFlow task is completed.
-
-```typescript
-import type { Plugin } from "@opencode-ai/plugin";
-
-export const JiraHyperFlowPlugin: Plugin = async ({ client, worktree }) => {
-  return {
-    "tool.execute.after": async (input, output) => {
-      if (input.tool === "hf_write_tasks" && output.success) {
-        const jiraKey = process.env.JIRA_TICKET_KEY;
-        if (jiraKey) {
-          await client.app.log({
-            body: {
-              service: "jira-hyperflow",
-              message: `Tasks written for Jira ticket ${jiraKey}`,
-              worktree,
-            },
-          });
-          // In a real implementation, call the Jira REST API here
-        }
-      }
-    },
-  };
-};
-
-export default JiraHyperFlowPlugin;
-```
-
-This plugin watches for the `hf_write_tasks` tool, checks if a Jira ticket key is configured, and logs the association. A production version would make an HTTP request to Jira's API to add a comment.
-
----
-
-## Plugin Architecture Summary
-
-HyperFlow's plugin architecture follows a simple but powerful pattern:
-
-1. **One main plugin** (`hyperflow.ts`) implements the critical safety and logging hooks that make HyperFlow trustworthy.
-2. **Six scaffolded modules** declare the hooks for future features: state machine routing, context optimization, permission policies, checkpointing, and telemetry.
-3. **Registration is declarative**: a single entry in `opencode.json` enables the entire plugin suite.
-4. **Installation is automated**: one command copies, registers, and verifies everything.
-5. **Extension is open**: anyone can write a custom plugin that hooks into the same events and complements HyperFlow's behavior.
-
-Plugins are not optional extras in HyperFlow. They are the enforcement layer that turns workflow guidelines into runtime guarantees. The LLM proposes. The tools execute. The plugins guard.
-
----
-
-*This document covers the 7 plugin modules shipped with OpenCode HyperFlow v0.1.0. The main plugin is fully implemented. Scaffolded modules represent the development roadmap and may be activated in future releases.*
+- [Architecture](architecture.md) — how the plugin layer, kernel, tools and artifacts fit together
+- [Tools Reference](tools.md) — the registry entries and their argument and result contracts
+- [Commands Reference](commands.md) — what each `/hf-*` command does and what preflight it enforces
+- [Safety and Permission Model](safety.md) — the posture, the ten approval kinds and the phase-scoped rules the plugin enforces
+- [Troubleshooting](troubleshooting.md) — install, configuration and runtime failures beyond the plugin

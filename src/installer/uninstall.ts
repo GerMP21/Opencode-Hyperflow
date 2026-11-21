@@ -1,7 +1,10 @@
-import { readdir, rm, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { readdir, readFile, rm, rmdir, stat } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
-import { readAssets, isBackupFile } from "./asset-reader.js";
+
+import { managedVersion } from "./conflict-policy.js";
+import { planPluginRemoval, writePluginRemoval } from "./config-merge.js";
+import { renderTemplateAssets } from "./template-renderer.js";
 
 export interface UninstallOptions {
   target?: string;
@@ -15,87 +18,150 @@ export interface UninstallResult {
   isGlobal: boolean;
   filesRemoved: number;
   backupsKept: number;
+  /** HyperFlow registrations removed from the OpenCode configuration. */
+  configRemoved: number;
+  removedPaths: string[];
+  preservedPaths: string[];
   errors: string[];
 }
 
 export async function uninstall(options: UninstallOptions = {}): Promise<UninstallResult> {
   const isGlobal = options.global ?? false;
   const keepBackups = options.keepBackups ?? true;
-  const target = options.target ?? (isGlobal ? getGlobalTarget() : getLocalTarget());
-  
+  const target = normalizeTarget(options.target ?? (isGlobal ? getGlobalTarget() : getLocalTarget()));
+
   const result: UninstallResult = {
     ok: true,
     target,
     isGlobal,
     filesRemoved: 0,
     backupsKept: 0,
-    errors: []
+    configRemoved: 0,
+    removedPaths: [],
+    preservedPaths: [],
+    errors: [],
   };
-  
+
   try {
-    const assets = await readAssets();
-    
+    const assets = await renderTemplateAssets({ minimal: false });
+
     for (const asset of assets) {
+      const targetPath = join(target, asset.path);
       try {
-        const targetPath = join(target, asset.relativePath);
         const action = await removeAsset(targetPath, keepBackups);
-        
-        if (action === "removed") result.filesRemoved++;
-        if (action === "backup-kept") result.backupsKept++;
+        if (action === "removed") {
+          result.filesRemoved += 1;
+          result.removedPaths.push(asset.path);
+        } else if (action === "backup-kept") {
+          result.backupsKept += 1;
+        } else if (action === "preserved") {
+          result.preservedPaths.push(asset.path);
+        }
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        result.errors.push(`Failed to remove ${asset.relativePath}: ${message}`);
+        result.errors.push(`Failed to remove ${asset.path}: ${messageOf(error)}`);
       }
     }
-    
-    // Try to remove empty directories
-    await cleanupEmptyDirs(target);
-    
+
+    if (!keepBackups) {
+      result.filesRemoved += await removeBackupsFor(target, assets.map((asset) => asset.path));
+    }
+
+    await pruneEmptyDirectories(target);
+
+    const configPlan = await planPluginRemoval(target);
+    if (configPlan.changed) {
+      await writePluginRemoval(configPlan);
+      result.configRemoved = configPlan.removed;
+    }
+
     result.ok = result.errors.length === 0;
     return result;
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    result.errors.push(`Uninstall failed: ${message}`);
+    result.errors.push(`Uninstall failed: ${messageOf(error)}`);
     result.ok = false;
     return result;
   }
 }
 
-async function removeAsset(targetPath: string, keepBackups: boolean): Promise<"removed" | "backup-kept" | "not-found"> {
-  const exists = await fileExists(targetPath);
-  
-  if (!exists) {
+async function removeAsset(targetPath: string, keepBackups: boolean): Promise<"removed" | "backup-kept" | "not-found" | "preserved"> {
+  if (!(await fileExists(targetPath))) {
     return "not-found";
   }
-  
-  const filename = targetPath.split("/").pop() || "";
-  
+
+  const filename = basename(targetPath);
   if (isBackupFile(filename) && keepBackups) {
     return "backup-kept";
   }
-  
+
+  const content = await stat(targetPath);
+  if (!content.isFile()) {
+    return "not-found";
+  }
+
+  // Only files the installer wrote carry the managed marker. A user-modified
+  // file loses the marker and is preserved rather than deleted.
+  if (managedVersion(await readFile(targetPath, "utf8")) === null) {
+    return "preserved";
+  }
+
   await rm(targetPath);
   return "removed";
 }
 
-async function cleanupEmptyDirs(target: string): Promise<void> {
-  const dirs = ["agents", "commands", "skills", "tools", "plugins"];
-  
-  for (const dir of dirs) {
-    const dirPath = join(target, dir);
-    try {
-      const entries = await readdir(dirPath);
-      if (entries.length === 0) {
-        await rm(dirPath, { recursive: true });
+async function removeBackupsFor(target: string, paths: readonly string[]): Promise<number> {
+  let removed = 0;
+  for (const path of paths) {
+    const directory = join(target, dirname(path));
+    const prefix = `${basename(path)}.backup.`;
+    const entries = await readdir(directory).catch(() => []);
+    for (const entry of entries) {
+      if (entry.startsWith(prefix) && isBackupFile(entry)) {
+        await rm(join(directory, entry), { force: true });
+        removed += 1;
       }
-    } catch {
-      // Directory doesn't exist or can't be read, ignore
     }
+  }
+  return removed;
+}
+
+async function pruneEmptyDirectories(target: string): Promise<void> {
+  const candidates = [
+    ".opencode/plugins/hyperflow",
+    ".opencode/plugins",
+    ".opencode/agents",
+    ".opencode",
+  ];
+
+  for (const directory of candidates) {
+    await removeIfEmptyTree(join(target, directory));
   }
 }
 
+async function removeIfEmptyTree(directory: string): Promise<boolean> {
+  const entries = await readdir(directory, { withFileTypes: true }).catch(() => null);
+  if (entries === null) {
+    return false;
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !(await removeIfEmptyTree(join(directory, entry.name)))) {
+      return false;
+    }
+  }
+  await rmdir(directory).catch(() => undefined);
+  return true;
+}
+
+function normalizeTarget(target: string): string {
+  const resolved = resolve(target);
+  return basename(resolved) === ".opencode" ? dirname(resolved) : resolved;
+}
+
+export function isBackupFile(filename: string): boolean {
+  return /\.backup\.\d{8}-\d{6}$/.test(filename);
+}
+
 function getLocalTarget(): string {
-  return join(process.cwd(), ".opencode");
+  return process.cwd();
 }
 
 function getGlobalTarget(): string {
@@ -103,10 +169,9 @@ function getGlobalTarget(): string {
 }
 
 async function fileExists(path: string): Promise<boolean> {
-  try {
-    await stat(path);
-    return true;
-  } catch {
-    return false;
-  }
+  return stat(path).then(() => true).catch(() => false);
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

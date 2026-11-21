@@ -1,6 +1,8 @@
 ---
 name: handoff-writer
 description: Writes compact continuation state for future HyperFlow sessions
+version: 1.0.0
+status: released
 ---
 
 ## Purpose

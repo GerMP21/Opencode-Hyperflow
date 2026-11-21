@@ -14,3 +14,6 @@ export * from "./quality.js";
 export * from "./context.js";
 export * from "./implementation.js";
 export * from "./handoff.js";
+export * from "./lifecycle.js";
+export * from "./state.js";
+export * from "./telemetry.js";

@@ -1,8 +1,26 @@
 #!/usr/bin/env node
 
+/**
+ * Release qualification.
+ *
+ * Runs the built package end to end against fixture projects and writes an
+ * evidence file. Two properties matter more than any single check:
+ *
+ *  - It never writes into the repository. Every fixture lives under one
+ *    temporary root that is removed afterwards, and the evidence file goes to
+ *    a temporary path unless `--evidence <path>` names one. Run it through
+ *    `scripts/run-release-check.mjs` (`npm run release:check`), which also
+ *    compiles this file outside the tree.
+ *  - It calls the real command modules with their real signatures. Each module
+ *    is typed from the package's own emitted declarations
+ *    (`typeof import("../dist/...")`), so a signature change is a compile
+ *    error here instead of a silently wrong cast.
+ */
+
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -33,11 +51,34 @@ interface StackMatrixEntry {
   readonly expectedTestRunners: readonly string[];
 }
 
-const root = findProjectRoot(dirname(fileURLToPath(import.meta.url)));
+type Tools = typeof import("../dist/tools/index.js");
+type StackDetection = typeof import("../dist/adapters/stack-detection.js");
+type Scheduler = typeof import("../dist/core/scheduler.js");
+type Workspace = typeof import("../dist/core/workspace.js");
+type Schemas = typeof import("../dist/core/schemas/index.js");
+type Migrations = typeof import("../dist/core/schemas/migrations.js");
+type Artifacts = typeof import("../dist/core/artifacts/index.js");
+type InitModule = typeof import("../dist/workflows/commands/init.js");
+type SpecModule = typeof import("../dist/workflows/commands/spec.js");
+type LoadPrdModule = typeof import("../dist/workflows/commands/load-prd.js");
+type ClarifyModule = typeof import("../dist/workflows/commands/clarify.js");
+type PlanModule = typeof import("../dist/workflows/commands/plan.js");
+type ReplanModule = typeof import("../dist/workflows/commands/replan.js");
+type TasksModule = typeof import("../dist/workflows/commands/tasks.js");
+type TestmapModule = typeof import("../dist/workflows/commands/testmap.js");
+type NextModule = typeof import("../dist/workflows/commands/next.js");
+type ImplementModule = typeof import("../dist/workflows/commands/implement.js");
+type VerifyModule = typeof import("../dist/workflows/commands/verify.js");
+type ShipModule = typeof import("../dist/workflows/commands/ship.js");
+type BugfixModule = typeof import("../dist/workflows/commands/bugfix.js");
+type RefactorModule = typeof import("../dist/workflows/commands/refactor.js");
+type AblateModule = typeof import("../dist/workflows/commands/ablate.js");
+
+const root = process.env.HYPERFLOW_RELEASE_ROOT ?? findProjectRoot(dirname(fileURLToPath(import.meta.url)));
 const cliPath = join(root, "dist", "cli.js");
-const evidencePath = join(root, releaseCheckConfig.evidencePath);
-const fixtureRoot = join(root, releaseCheckConfig.fixtureRoot);
 const jsonOutput = process.argv.includes("--json");
+const keepFixtures = process.argv.includes("--keep-fixtures");
+const evidenceArgument = argumentValue("--evidence");
 const colors = {
   pass: "\u001b[32m",
   fail: "\u001b[31m",
@@ -45,41 +86,50 @@ const colors = {
   reset: "\u001b[0m"
 } as const;
 
+let fixtureRoot = "";
+
 async function main(): Promise<void> {
   const suiteStart = Date.now();
+  fixtureRoot = await mkdtemp(join(tmpdir(), "hyperflow-release-fixtures-"));
+  const evidencePath = evidenceArgument === null
+    ? join(await mkdtemp(join(tmpdir(), "hyperflow-release-evidence-")), "release-check.txt")
+    : resolve(evidenceArgument);
   await mkdir(dirname(evidencePath), { recursive: true });
-  await resetReleaseFixtures();
 
   const results: CheckResult[] = [];
-  for (const check of checks()) {
-    const started = Date.now();
-    try {
-      const details = await check.run();
-      const result = { category: check.category, name: check.name, status: check.optional ? "skip" as const : "pass" as const, durationMs: Date.now() - started, details: check.optional ? check.optionalReason ?? details : details };
-      results.push(result);
-      printResult(result);
-    } catch (error) {
-      const result = { category: check.category, name: check.name, status: "fail" as const, durationMs: Date.now() - started, details: errorMessage(error) };
-      results.push(result);
-      printResult(result);
+  try {
+    for (const check of checks()) {
+      const started = Date.now();
+      try {
+        const details = await check.run();
+        const result = { category: check.category, name: check.name, status: "pass" as const, durationMs: Date.now() - started, details };
+        results.push(result);
+        printResult(result);
+      } catch (error) {
+        const result = { category: check.category, name: check.name, status: "fail" as const, durationMs: Date.now() - started, details: errorMessage(error) };
+        results.push(result);
+        printResult(result);
+      }
     }
+  } finally {
+    if (!keepFixtures) await rm(fixtureRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 
   const durationMs = Date.now() - suiteStart;
-  const evidence = renderEvidence(results, durationMs);
-  await writeFile(evidencePath, evidence);
+  await writeFile(evidencePath, renderEvidence(results, durationMs));
 
   if (jsonOutput) {
-    process.stdout.write(`${JSON.stringify({ ok: !hasFailures(results), durationMs, evidencePath, results }, null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify({ ok: !hasFailures(results), durationMs, evidencePath, fixtureRoot: keepFixtures ? fixtureRoot : null, results }, null, 2)}\n`);
   } else {
-    process.stdout.write(`\nEvidence written to ${relativePath(evidencePath)}\n`);
+    process.stdout.write(`\nEvidence written to ${evidencePath}\n`);
+    if (keepFixtures) process.stdout.write(`Fixtures kept at ${fixtureRoot}\n`);
     process.stdout.write(`Release check ${hasFailures(results) ? "failed" : "passed"}: ${count(results, "pass")} passed, ${count(results, "fail")} failed, ${count(results, "skip")} skipped in ${formatDuration(durationMs)}\n`);
   }
 
   process.exitCode = hasFailures(results) ? 1 : 0;
 }
 
-function checks(): Array<{ category: string; name: string; optional?: boolean; optionalReason?: string; run: () => Promise<string> }> {
+function checks(): Array<{ category: string; name: string; run: () => Promise<string> }> {
   return [
     { category: "Foundation", name: "Package build", run: packageBuild },
     { category: "Foundation", name: "npm pack dry-run", run: packagePackDryRun },
@@ -87,13 +137,18 @@ function checks(): Array<{ category: string; name: string; optional?: boolean; o
     { category: "Foundation", name: "Installer dry-run/install/reinstall/conflict detection", run: installerMatrix },
     { category: "Foundation", name: "Doctor healthy/corrupt/partial states", run: doctorMatrix },
     { category: "Foundation", name: "Stack detection matrix", run: stackDetectionMatrix },
-    { category: "MVP", name: "Workflow smoke init/load-prd/clarify/plan/tasks/testmap/verify", run: mvpWorkflowSmoke },
+    { category: "MVP", name: "Workflow journey init → verify → ship → handoff", run: mvpWorkflowJourney },
     { category: "v0.2", name: "Bugfix workflow fixture", run: bugfixWorkflow },
     { category: "v0.2", name: "Refactor workflow fixture", run: refactorWorkflow },
-    { category: "v0.2", name: "BDD coverage security CI generation fixture", run: shipQualityFixture },
+    { category: "v0.2", name: "CI generation and ship refusal fixture", run: shipQualityFixture },
     { category: "v0.3", name: "Fuzz ablation drift quality fixture", run: advancedQualityFixture },
-    { category: "v1.0 optional", name: "Scheduler parallel execution fixture", optional: process.env.HYPERFLOW_RELEASE_CHECK_V1_SCHEDULER !== "1", optionalReason: "Skipped: v1.0 scheduler gate is optional unless HYPERFLOW_RELEASE_CHECK_V1_SCHEDULER=1 is enabled.", run: schedulerFixture }
+    { category: "v1.0", name: "Scheduler parallel execution fixture", run: schedulerFixture },
+    { category: "v1.0", name: "Workspace two-repository fixture", run: workspaceFixture }
   ];
+}
+
+async function load<T>(relative: string): Promise<T> {
+  return await import(pathToFileURL(join(root, "dist", relative)).href) as T;
 }
 
 async function packageBuild(): Promise<string> {
@@ -106,58 +161,65 @@ async function packageBuild(): Promise<string> {
 }
 
 async function packagePackDryRun(): Promise<string> {
-  const result = await run("npm", ["pack", "--dry-run"], root);
+  const result = await run("npm", ["pack", "--dry-run", "--json"], root);
   assertExit(result, 0, "npm pack --dry-run");
-  const fileCount = /total files:\s*(\d+)/i.exec(`${result.stdout}\n${result.stderr}`)?.[1] ?? "unknown";
-  const packageSize = /package size:\s*([^\n]+)/i.exec(`${result.stdout}\n${result.stderr}`)?.[1]?.trim() ?? "unknown";
-  return `npm pack --dry-run exited 0; package size ${packageSize}; total files ${fileCount}.`;
+  const parsed = parseJson(result.stdout) as Array<{ files: Array<{ path: string }> }> | Record<string, { files: Array<{ path: string }> }>;
+  const entry = Array.isArray(parsed) ? parsed[0] : Object.values(parsed)[0];
+  const files = (entry?.files ?? []).map((file) => file.path);
+  const agents = files.filter((file) => /^dist\/assets\/opencode\/agents\/[^/]+\.md$/.test(file)).length;
+  const commands = files.filter((file) => /^dist\/assets\/opencode\/commands\/[^/]+\.md$/.test(file)).length;
+  const skills = files.filter((file) => /^dist\/assets\/opencode\/skills\/[^/]+\/SKILL\.md$/.test(file)).length;
+  assert(agents === 16 && commands === 21 && skills === 37, `Packed asset counts are agents=${String(agents)}, commands=${String(commands)}, skills=${String(skills)}; expected 16/21/37.`);
+  for (const required of ["dist/index.js", "dist/cli.js", "dist/plugin/define.js"]) assert(files.includes(required), `Packed files are missing ${required}.`);
+  return `npm pack --dry-run lists ${String(files.length)} files: 16 agents, 21 command bodies, 37 skills, and the plugin entry points.`;
 }
 
 async function schemaMigrations(): Promise<string> {
-  const schemas = await import(pathToFileURL(join(root, "dist", "core", "schemas", "index.js")).href) as { createInitialState: (name: string) => unknown };
-  const migrations = await import(pathToFileURL(join(root, "dist", "core", "schemas", "migrations.js")).href) as { registeredMigrations: () => readonly unknown[]; migrateState: (input: unknown, options?: { recoverInvalid?: boolean; projectName?: string }) => { recovered: boolean; migrations: readonly unknown[]; state: { phase?: string } } };
+  const schemas = await load<Schemas>("core/schemas/index.js");
+  const migrations = await load<Migrations>("core/schemas/migrations.js");
   const registered = migrations.registeredMigrations();
   assert(registered.length > 0, "No schema migrations are registered.");
   const migrated = migrations.migrateState(schemas.createInitialState("release-check"));
   assert(!migrated.recovered, "Valid current state unexpectedly recovered instead of migrating cleanly.");
   const recovered = migrations.migrateState({ version: 999 }, { recoverInvalid: true, projectName: "release-recovered" });
   assert(recovered.recovered && recovered.state.phase === "BLOCKED", "Invalid state recovery did not produce a blocked recovered state.");
-  return `Registered migrations: ${registered.length}; current state migrated; unsupported state recovered to BLOCKED.`;
+  return `Registered migrations: ${String(registered.length)}; current state migrated; unsupported state recovered to BLOCKED.`;
 }
 
 async function installerMatrix(): Promise<string> {
   const target = await fixture("empty-project");
   await writeFixtureFiles(target, { "package.json": JSON.stringify({ name: "release-installer", version: "1.0.0" }, null, 2) });
+  const beforeDryRun = await snapshotDirectory(target);
   const dryRun = await cli(["install", "--target", target, "--dry-run", "--json"]);
   assertJsonOk(dryRun, true, "installer dry-run");
+  assert(await snapshotDirectory(target) === beforeDryRun, "Installer dry-run wrote into the project.");
   const install = await cli(["install", "--target", target, "--json"]);
   assertJsonOk(install, true, "installer install");
   const afterInstall = await snapshotDirectory(target);
   const reinstall = await cli(["install", "--target", target, "--json"]);
   assertJsonOk(reinstall, true, "installer reinstall");
-  const afterReinstall = await snapshotDirectory(target);
-  assert(afterReinstall === afterInstall, "Installer reinstall changed fixture contents unexpectedly.");
+  assert(await snapshotDirectory(target) === afterInstall, "Installer reinstall changed fixture contents unexpectedly.");
 
+  // A user-modified managed file is a conflict: the installer refuses by default.
   const conflict = await fixture("conflicting-install-project");
   await writeFixtureFiles(conflict, {
     "package.json": JSON.stringify({ name: "release-conflict", version: "1.0.0" }, null, 2),
-    ".opencode/commands/hf-init.md": "local conflicting command\n"
+    ".opencode/agents/ablation-analyst.md": "# my own agent\n"
   });
   const conflictResult = await cli(["install", "--target", conflict, "--json"]);
-  if (process.env.HYPERFLOW_INJECT_CONFLICT_REGRESSION === "1") {
-    throw new Error("Injected conflict regression: conflict detection failure path intentionally marked non-zero for QA.");
-  }
   assertJsonOk(conflictResult, false, "installer conflict detection");
-  assert(conflictResult.code !== 0, "Installer conflict detection should exit non-zero.");
-  return "Installer dry-run, install, idempotent reinstall with unchanged fixture snapshot, and default conflict refusal behaved as expected.";
+  assert(await readFile(join(conflict, ".opencode", "agents", "ablation-analyst.md"), "utf8") === "# my own agent\n", "Installer overwrote a user-modified agent without --force.");
+  return "Installer dry-run wrote nothing, install and reinstall were idempotent, and a user-modified agent was refused and left intact.";
 }
 
 async function doctorMatrix(): Promise<string> {
   const healthy = await fixture("existing-opencode-project");
-  await writeFixtureFiles(healthy, { "go.mod": "module example.com/doctorhealthy\n\ngo 1.22\n", "main_test.go": "package main\n\nimport \"testing\"\n\nfunc TestHealthy(t *testing.T) {}\n", ".git/HEAD": "ref: refs/heads/main\n" });
-  assertJsonOk(await cli(["hf-init", "--target", healthy, "--json"]), true, "healthy init");
+  await writeFixtureFiles(healthy, { ...mvpFiles("doctor-healthy"), ".git/HEAD": "ref: refs/heads/main\n" });
+  assertJsonOk(await cli(["install", "--target", healthy, "--json"]), true, "healthy install");
+  assertExit(await cli(["init", "--target", healthy, "--json"]), 0, "healthy init");
   await clearMissingDependencies(healthy);
-  assertJsonOk(await cli(["doctor", "--target", healthy, "--json"]), true, "healthy doctor");
+  const healthyDoctor = await cli(["doctor", "--target", healthy, "--json"]);
+  assertJsonOk(healthyDoctor, true, "healthy doctor");
 
   const corrupt = await fixture("corrupt-hyperflow-state");
   await writeFixtureFiles(corrupt, { "package.json": JSON.stringify({ name: "doctor-corrupt", version: "1.0.0" }, null, 2) });
@@ -165,125 +227,152 @@ async function doctorMatrix(): Promise<string> {
   await writeFile(join(corrupt, ".hyperflow", "state.json"), "{\"version\":1,\"phase\":\"NOT_A_PHASE\"}\n");
   const corruptDoctor = await cli(["doctor", "--target", corrupt, "--json"]);
   assertJsonOk(corruptDoctor, false, "corrupt doctor");
-  assert(JSON.stringify(parseJson(corruptDoctor.stdout)).includes("CORRUPT_STATE"), "Corrupt doctor output did not identify corrupt state.");
+  assert(corruptDoctor.stdout.includes("CORRUPT_STATE"), "Corrupt doctor output did not identify corrupt state.");
 
   const partial = await fixture("partial-install-project");
   await writeFixtureFiles(partial, { "package.json": JSON.stringify({ name: "doctor-partial", version: "1.0.0" }, null, 2), ".hyperflow/specs/.gitkeep": "" });
   const partialDoctor = await cli(["doctor", "--target", partial, "--json"]);
   assertJsonOk(partialDoctor, false, "partial doctor");
-  assert(JSON.stringify(parseJson(partialDoctor.stdout)).includes("PARTIAL_INSTALL"), "Partial doctor output did not identify partial install.");
-  return "Doctor passed healthy install and failed corrupt-state plus partial-install fixtures with diagnostic codes.";
+  assert(partialDoctor.stdout.includes("PARTIAL_INSTALL"), "Partial doctor output did not identify partial install.");
+  return "Doctor passed a healthy install and failed corrupt-state and partial-install fixtures with diagnostic codes.";
 }
 
 async function stackDetectionMatrix(): Promise<string> {
+  const detection = await load<StackDetection>("adapters/stack-detection.js");
   const entries = releaseCheckConfig.stackMatrix as readonly StackMatrixEntry[];
   const outcomes = await Promise.all(entries.map(async (entry) => {
     const target = await fixture(entry.directory);
     await writeFixtureFiles(target, entry.files);
-    const result = await cli(["detect-stack", "--target", target]);
-    assertExit(result, 0, `${entry.name} detect-stack`);
-    const payload = parseJson(result.stdout) as { stack?: { languages?: string[]; testRunners?: string[] } };
-    for (const language of entry.expectedLanguages) assert(payload.stack?.languages?.includes(language), `${entry.name} did not detect ${language}.`);
-    for (const runner of entry.expectedTestRunners) assert(payload.stack?.testRunners?.includes(runner), `${entry.name} did not detect ${runner}.`);
-    if (entry.expectedLanguages.length === 0) assert((payload.stack?.languages ?? []).length === 0, `${entry.name} should not detect languages.`);
-    if (entry.expectedTestRunners.length === 0) assert((payload.stack?.testRunners ?? []).length === 0, `${entry.name} should not detect test runners.`);
+    const stack = await detection.detectStack(target);
+    for (const language of entry.expectedLanguages) assert(stack.languages.includes(language), `${entry.name} did not detect ${language}.`);
+    for (const runner of entry.expectedTestRunners) assert(stack.testRunners.includes(runner), `${entry.name} did not detect ${runner}.`);
+    if (entry.expectedLanguages.length === 0) assert(stack.languages.length === 0, `${entry.name} should not detect languages.`);
+    if (entry.expectedTestRunners.length === 0) assert(stack.testRunners.length === 0, `${entry.name} should not detect test runners.`);
     return entry.name;
   }));
   return `Detected stack matrix entries: ${outcomes.join(", ")}.`;
 }
 
-async function mvpWorkflowSmoke(): Promise<string> {
+async function mvpWorkflowJourney(): Promise<string> {
   const target = await fixture("mvp-workflow-project");
-  await writeFixtureFiles(target, mvpFiles("release-mvp"));
-  await initFixture(target, "mvp init");
-  const spec = await import(pathToFileURL(join(root, "dist", "workflows", "commands", "spec.js")).href) as { runSpecCommand: (options: { target: string; text: string }) => Promise<{ ok: boolean }> };
-  const loadPrd = await import(pathToFileURL(join(root, "dist", "workflows", "commands", "load-prd.js")).href) as { runLoadPrdCommand: (options: { target: string; path: string }) => Promise<{ ok: boolean }> };
-  const clarify = await import(pathToFileURL(join(root, "dist", "workflows", "commands", "clarify.js")).href) as { runClarifyCommand: (options: { target: string; answers?: Record<string, string> }) => Promise<{ ok: boolean }> };
-  const plan = await import(pathToFileURL(join(root, "dist", "workflows", "commands", "plan.js")).href) as { runPlanCommand: (options: { target: string; approve: boolean }) => Promise<{ ok: boolean }> };
-  const replan = await import(pathToFileURL(join(root, "dist", "workflows", "commands", "replan.js")).href) as { runReplanCommand: (options: { target: string; feedback: string; approve: boolean }) => Promise<{ ok: boolean }> };
-  const tasks = await import(pathToFileURL(join(root, "dist", "workflows", "commands", "tasks.js")).href) as { runTasksCommand: (options: { target: string }) => Promise<{ ok: boolean }> };
-  const testmap = await import(pathToFileURL(join(root, "dist", "workflows", "commands", "testmap.js")).href) as { runTestmapCommand: (options: { target: string }) => Promise<{ ok: boolean }> };
-  const next = await import(pathToFileURL(join(root, "dist", "workflows", "commands", "next.js")).href) as { runNextCommand: (options: { target: string }) => Promise<{ ok: boolean; selection: { task: { id: string } | null } }> };
-  const implement = await import(pathToFileURL(join(root, "dist", "workflows", "commands", "implement.js")).href) as { runImplementCommand: (options: { target: string; taskId: string; ensureFailingTest: () => Promise<{ ok: boolean; changedFiles: string[]; summary: string }>; applyImplementation: () => Promise<{ ok: boolean; changedFiles: string[]; summary: string }>; relatedCommand: null }) => Promise<{ ok: boolean }> };
-  const verify = await import(pathToFileURL(join(root, "dist", "workflows", "commands", "verify.js")).href) as { runVerifyCommand: (options: { target: string }) => Promise<{ ok: boolean }> };
-  const handoff = await import(pathToFileURL(join(root, "dist", "tools", "index.js")).href) as { hf_handoff: (options: { targetDir: string; status: "completed"; summary: string; tests: string[]; nextAction: string }) => Promise<{ ok: boolean; path: string }> };
-  assert((await spec.runSpecCommand({ target, text: "# Inline checkout spec\n\n## Requirement\n- Preserve checkout totals while release qualification runs." })).ok, "mvp spec failed");
-  assert((await loadPrd.runLoadPrdCommand({ target, path: "docs/prd.md" })).ok, "mvp load-prd failed");
-  assert((await clarify.runClarifyCommand({ target, answers: { "Q-0001": "Use TypeScript with Vitest for release qualification." } })).ok, "mvp clarify failed");
-  assert((await plan.runPlanCommand({ target, approve: true })).ok, "mvp plan failed");
-  assert((await replan.runReplanCommand({ target, feedback: "Keep the release qualification task small and fixture-driven.", approve: true })).ok, "mvp replan failed");
-  assert((await tasks.runTasksCommand({ target })).ok, "mvp tasks failed");
-  assert((await testmap.runTestmapCommand({ target })).ok, "mvp testmap failed");
-  const nextResult = await next.runNextCommand({ target });
-  assert(nextResult.ok && nextResult.selection.task !== null, "mvp next failed to select a task");
-  const testGuardPath = join(target, "test-guard.mjs");
-  assert((await implement.runImplementCommand({
-    target,
-    taskId: nextResult.selection.task.id,
-    ensureFailingTest: async () => {
-      await writeFile(testGuardPath, "throw new Error('red before implementation');\n");
-      return { ok: true, changedFiles: ["test-guard.mjs"], summary: "Wrote failing red test evidence." };
-    },
-    applyImplementation: async () => {
-      await writeFile(testGuardPath, "if (1 + 1 !== 2) throw new Error('math failed');\n");
-      return { ok: true, changedFiles: ["test-guard.mjs"], summary: "Restored green implementation evidence." };
-    },
-    relatedCommand: null
-  })).ok, "mvp implement failed");
-  assert((await verify.runVerifyCommand({ target })).ok, "mvp verify failed");
-  const handoffResult = await handoff.hf_handoff({ targetDir: target, status: "completed", summary: "Release qualification MVP smoke completed through handoff.", tests: ["node test-guard.mjs"], nextAction: "Proceed to final verification." });
-  assert(handoffResult.ok, "mvp handoff failed");
-  await assertExists(join(target, ".hyperflow", "tasks.json"));
-  await assertExists(join(target, ".hyperflow", "test-map.json"));
-  await assertExists(join(target, ".hyperflow", "quality-report.json"));
-  await assertExists(handoffResult.path);
-  return "MVP workflow completed init → spec → load-prd → clarify → plan --approve → replan --approve → tasks → testmap → next → implement → verify → handoff with artifacts present.";
+  await writeFixtureFiles(target, { ...mvpFiles("release-mvp"), ".github/workflows/ci.yml": "name: existing\n" });
+  const init = await load<InitModule>("workflows/commands/init.js");
+  const spec = await load<SpecModule>("workflows/commands/spec.js");
+  const loadPrd = await load<LoadPrdModule>("workflows/commands/load-prd.js");
+  const clarify = await load<ClarifyModule>("workflows/commands/clarify.js");
+  const plan = await load<PlanModule>("workflows/commands/plan.js");
+  const replan = await load<ReplanModule>("workflows/commands/replan.js");
+  const tasks = await load<TasksModule>("workflows/commands/tasks.js");
+  const testmap = await load<TestmapModule>("workflows/commands/testmap.js");
+  const next = await load<NextModule>("workflows/commands/next.js");
+  const implement = await load<ImplementModule>("workflows/commands/implement.js");
+  const verify = await load<VerifyModule>("workflows/commands/verify.js");
+  const ship = await load<ShipModule>("workflows/commands/ship.js");
+  const tools = await load<Tools>("tools/index.js");
+  const artifacts = await load<Artifacts>("core/artifacts/index.js");
+  const steps: string[] = [];
+  const step = (name: string, ok: boolean, detail = ""): void => {
+    assert(ok, `mvp ${name} failed${detail === "" ? "" : `: ${detail}`}`);
+    steps.push(name);
+  };
+
+  step("init", (await init.runInitCommand({ target, json: true })).ok);
+  step("spec", (await spec.runSpecCommand({ target, text: "# Inline checkout spec\n\n## Requirement\n- Preserve checkout totals while release qualification runs." })).ok);
+  step("load-prd", (await loadPrd.runLoadPrdCommand({ target, path: "docs/prd.md" })).ok);
+  // Answer whatever questions the PRD actually produced; a clear PRD produces none.
+  const questionIds = (await readdir(join(target, ".hyperflow", "questions")).catch(() => [] as string[]))
+    .map((entry) => /^(Q-\d{4})\.md$/.exec(entry)?.[1])
+    .filter((id): id is string => id !== undefined);
+  const answers = Object.fromEntries(questionIds.map((id) => [id, "Use TypeScript with Vitest for release qualification."]));
+  step(`clarify (${String(questionIds.length)} question(s))`, (await clarify.runClarifyCommand({ target, answers })).ok);
+  step("plan --approve", (await plan.runPlanCommand({ target, approve: true })).ok);
+  step("replan --approve", (await replan.runReplanCommand({ target, feedback: "Keep the release qualification task small and fixture-driven.", approve: true })).ok);
+  step("tasks", (await tasks.runTasksCommand({ target })).ok);
+  step("testmap", (await testmap.runTestmapCommand({ target })).ok);
+
+  const selected = await next.runNextCommand({ target });
+  step("next", selected.ok && selected.task !== null, selected.reason);
+  const taskId = selected.task?.id ?? "";
+
+  // Red, then green, through the three lifecycle actions.
+  // Red: the guard expects a total the current implementation does not produce.
+  const cartPath = join(target, "src", "cart.js");
+  await writeFile(cartPath, "export function total(items) { return items.length; }\n");
+  const begun = await implement.runImplementCommand({ target, taskId, action: "begin" });
+  step("implement begin (red)", begun.ok, begun.message);
+  await writeFile(cartPath, "export function total(items) { return items.reduce((sum, item) => sum + item, 0); }\n");
+  const attempt = await implement.runImplementCommand({ target, taskId, action: "attempt", changedFiles: ["src/cart.js"], summary: "Sum the cart items." });
+  step("implement attempt (green)", attempt.ok, attempt.message);
+  const completed = await implement.runImplementCommand({ target, taskId, action: "complete" });
+  step("implement complete", completed.ok, completed.message);
+
+  // The advanced gates need recorded runs before verification can pass.
+  const fuzzRun = await tools.hf_run_fuzz({ targetDir: target, mode: "smoke", runs: 12, seed: 7, command: "node fuzz-harness.mjs" });
+  step("fuzz smoke", fuzzRun.ok, fuzzRun.run.details ?? fuzzRun.run.status);
+  const ablation = await tools.hf_run_ablation({ targetDir: target, target: "cart-total", targetFile: "src/cart.js", find: "sum + item", replace: "sum", command: "node test-guard.mjs" });
+  step("ablation", ablation.ok, ablation.status);
+
+  const verified = await verify.runVerifyCommand({ target });
+  const failing = verified.verification.report.gates.filter((gate) => gate.required && gate.status !== "passed").map((gate) => `${gate.id}=${gate.status}: ${gate.details ?? ""}`);
+  step("verify → VERIFIED", verified.ok && verified.kernel.phaseAfter === "VERIFIED", failing.join("; "));
+  const shipped = await ship.runShipCommand({ target, confirmDirty: true });
+  step("ship", shipped.ok, shipped.blockers.map((blocker) => `${blocker.code}: ${blocker.message}`).join("; "));
+  const handoff = await tools.hf_handoff({ targetDir: target, status: "completed", summary: "Release qualification journey completed through handoff.", tests: ["node test-guard.mjs"], nextAction: "Proceed to final verification." });
+  step("handoff", handoff.ok);
+
+  const state = await new artifacts.ArtifactRepository(target).readState();
+  for (const path of [".hyperflow/tasks.json", ".hyperflow/test-map.json", ".hyperflow/quality-report.json", ".hyperflow/release.md", ".hyperflow/rollback.md", ".hyperflow/ci/github-actions.yml"]) {
+    await assertExists(join(target, path));
+  }
+  await assertExists(handoff.path);
+  return `Journey ${steps.join(" → ")}; final phase ${state?.phase ?? "unknown"}; release artifacts and handoff present.`;
 }
 
 async function bugfixWorkflow(): Promise<string> {
   const target = await fixture("bugfix-workflow-project");
   await writeFixtureFiles(target, mvpFiles("release-bugfix"));
-  await initFixture(target, "bugfix init");
-  const module = await import(pathToFileURL(join(root, "dist", "workflows", "commands", "bugfix.js")).href) as { runBugfixCommand: (options: { target: string; report: string }) => Promise<{ ok: boolean; tasks: unknown[]; questions: unknown[] }> };
-  const result = await module.runBugfixCommand({ target, report: "Steps: call src/login.ts with expired token. Actual: returns 500. Expected: returns 401 with retry guidance." });
-  assert(result.ok && result.tasks.length === 2 && result.questions.length === 0, "Bugfix workflow did not create two unblocked tasks.");
-  return "Bugfix fixture created regression-first and implementation tasks without unresolved reproduction questions.";
+  await initFixture(target);
+  const bugfix = await load<BugfixModule>("workflows/commands/bugfix.js");
+  const result = await bugfix.runBugfixCommand({ target, description: "Calling src/login.ts with an expired token returns 500 instead of 401." });
+  assert(result.ok, "Bugfix workflow did not start.");
+  assert(result.task.specIds.includes(result.bugSpec.id), "The fix task is not linked to the bug spec.");
+  assert(!result.appCodeEditsAllowed, "Bugfix allowed application-code edits before a regression test was observed failing.");
+  assert(result.blockers.some((blocker) => blocker.code === "REGRESSION_TEST_REQUIRED"), "Bugfix refusal does not name the missing regression test.");
+  await assertExists(result.bugSpec.path);
+  return `Bugfix created ${result.bugSpec.id} and ${result.task.id}, and withheld application-code edits pending the regression test.`;
 }
 
 async function refactorWorkflow(): Promise<string> {
   const target = await fixture("refactor-workflow-project");
   await writeFixtureFiles(target, mvpFiles("release-refactor"));
-  await initFixture(target, "refactor init");
-  const loadPrd = await import(pathToFileURL(join(root, "dist", "workflows", "commands", "load-prd.js")).href) as { runLoadPrdCommand: (options: { target: string; path: string }) => Promise<{ ok: boolean }> };
-  const plan = await import(pathToFileURL(join(root, "dist", "workflows", "commands", "plan.js")).href) as { runPlanCommand: (options: { target: string; approve: boolean }) => Promise<{ ok: boolean }> };
-  const tasksCommand = await import(pathToFileURL(join(root, "dist", "workflows", "commands", "tasks.js")).href) as { runTasksCommand: (options: { target: string }) => Promise<{ ok: boolean }> };
-  assert((await loadPrd.runLoadPrdCommand({ target, path: "docs/prd.md" })).ok, "refactor load-prd failed");
-  assert((await plan.runPlanCommand({ target, approve: true })).ok, "refactor plan failed");
-  assert((await tasksCommand.runTasksCommand({ target })).ok, "refactor tasks failed");
-  const module = await import(pathToFileURL(join(root, "dist", "workflows", "commands", "refactor.js")).href) as { runRefactorCommand: (options: { target: string; goal: string }) => Promise<{ ok: boolean; tasks: unknown[]; characterization: { coverage: string }; behaviorChangeAllowed: boolean }> };
-  const result = await module.runRefactorCommand({ target, goal: "Extract src/cart.ts pricing logic behind tests without changing API behavior." });
-  assert(result.ok, `Refactor workflow returned ok=false; characterization=${result.characterization.coverage}; behaviorChangeAllowed=${String(result.behaviorChangeAllowed)}.`);
-  assert(result.tasks.length >= 1, `Refactor workflow created no tasks; characterization=${result.characterization.coverage}.`);
-  assert(result.characterization.coverage === "present" || result.characterization.coverage === "required" || result.characterization.coverage === "waived", `Unexpected characterization status: ${result.characterization.coverage}.`);
-  return `Refactor fixture created ${result.tasks.length} task(s); characterization coverage=${result.characterization.coverage}; behavior changes forbidden.`;
+  await initFixture(target);
+  const refactor = await load<RefactorModule>("workflows/commands/refactor.js");
+  const withheld = await refactor.runRefactorCommand({ target, goal: "Extract src/cart.ts pricing logic without changing API behavior." });
+  assert(!withheld.appCodeEditsAllowed, "Refactor allowed edits before characterization tests were judged sufficient.");
+  assert(withheld.blockers.some((blocker) => blocker.code === "CHARACTERIZATION_REQUIRED"), "Refactor refusal does not name the missing characterization tests.");
+  await assertExists(withheld.evidencePath);
+  return `Refactor created ${withheld.refactorSpec.id}, withheld edits pending characterization tests, and wrote behaviour-drift evidence.`;
 }
 
 async function shipQualityFixture(): Promise<string> {
   const target = await fixture("v02-quality-project");
-  await writeFixtureFiles(target, mvpFiles("release-quality"));
-  await initFixture(target, "quality init");
-  const loadPrd = await import(pathToFileURL(join(root, "dist", "workflows", "commands", "load-prd.js")).href) as { runLoadPrdCommand: (options: { target: string; path: string }) => Promise<{ ok: boolean }> };
-  const plan = await import(pathToFileURL(join(root, "dist", "workflows", "commands", "plan.js")).href) as { runPlanCommand: (options: { target: string; approve: boolean }) => Promise<{ ok: boolean }> };
-  const tasksCommand = await import(pathToFileURL(join(root, "dist", "workflows", "commands", "tasks.js")).href) as { runTasksCommand: (options: { target: string }) => Promise<{ ok: boolean }> };
-  assert((await loadPrd.runLoadPrdCommand({ target, path: "docs/prd.md" })).ok, "quality load-prd failed");
-  assert((await plan.runPlanCommand({ target, approve: true })).ok, "quality plan failed");
-  assert((await tasksCommand.runTasksCommand({ target })).ok, "quality tasks failed");
-  const module = await import(pathToFileURL(join(root, "dist", "workflows", "commands", "ship.js")).href) as { runShipCommand: (options: { target: string; json: boolean }) => Promise<{ artifacts: { ci: { path: string }; release: { path: string } }; gates: { bdd: { path: string }; security: { audit: { status: string } } }; blockers: string[] }> };
-  const result = await module.runShipCommand({ target, json: true });
-  await assertExists(result.artifacts.ci.path);
-  await assertExists(result.artifacts.release.path);
-  await assertExists(result.gates.bdd.path);
-  return `Generated CI, release notes, BDD evidence, coverage gate, and security audit; blockers=${result.blockers.length}.`;
+  await writeFixtureFiles(target, { ...mvpFiles("release-quality"), ".github/workflows/ci.yml": "name: existing\n" });
+  await initFixture(target);
+  const testmap = await load<TestmapModule>("workflows/commands/testmap.js");
+  const ship = await load<ShipModule>("workflows/commands/ship.js");
+  const tools = await load<Tools>("tools/index.js");
+  await testmap.runTestmapCommand({ target });
+
+  const ci = await tools.hf_generate_ci({ targetDir: target });
+  assert(ci.ok && ci.path !== null, `CI generation failed: ${ci.message}`);
+  const workflow = await readFile(ci.path, "utf8");
+  assert(workflow.includes("node test-guard.mjs") || workflow.includes("npm test"), "Generated CI does not run the project's configured test command.");
+  assert(await readFile(join(target, ".github", "workflows", "ci.yml"), "utf8") === "name: existing\n", "CI generation modified the project's live CI.");
+
+  const refused = await ship.runShipCommand({ target, confirmDirty: true });
+  assert(!refused.ok, "Ship succeeded from a phase that cannot reach ship-ready.");
+  assert(!existsSync(join(target, ".hyperflow", "release.md")), "A refused ship still wrote release notes.");
+  return `CI derived ${String(ci.generation?.steps.length ?? 0)} step(s) into .hyperflow/ci/; ship refused from ${refused.phase ?? "a non-shippable phase"} without writing release artifacts.`;
 }
 
 async function advancedQualityFixture(): Promise<string> {
@@ -293,46 +382,100 @@ async function advancedQualityFixture(): Promise<string> {
     "src/guard.js": "export function guard(value) { return value === 'safe'; }\n",
     "test-guard.mjs": "import { guard } from './src/guard.js';\nif (!guard('safe')) throw new Error('expected safe');\nif (guard('unsafe')) throw new Error('expected unsafe rejection');\n"
   });
-  await initFixture(target, "advanced init");
-  const fuzz = await import(pathToFileURL(join(root, "dist", "workflows", "commands", "fuzz.js")).href) as { runFuzzCommand: (options: { target: string; command: string; runs: number; seed: number; timeoutMs: number }) => Promise<{ ok: boolean; fuzz: { status: string; path: string } }> };
-  const ablate = await import(pathToFileURL(join(root, "dist", "workflows", "commands", "ablate.js")).href) as { runAblateCommand: (options: { target: string; ablationTarget: string; targetFile: string; find: string; replace: string; command: string; timeoutMs: number }) => Promise<{ ok: boolean; ablation: { status: string; path: string } }> };
-  const tools = await import(pathToFileURL(join(root, "dist", "tools", "index.js")).href) as { hf_detect_behavior_drift: (options: { targetDir: string }) => Promise<{ ok: boolean; path: string; report: { ok: boolean; unapprovedChanges: unknown[] } }>; hf_score_quality: (options: { targetDir: string }) => Promise<{ score: { overall: number }; path: string }> };
+  await initFixture(target);
+  const tools = await load<Tools>("tools/index.js");
+  const ablate = await load<AblateModule>("workflows/commands/ablate.js");
   const sourceBeforeAblation = await readFile(join(target, "src", "guard.js"), "utf8");
-  const fuzzResult = await fuzz.runFuzzCommand({ target, command: "node test-guard.mjs", runs: 2, seed: 21, timeoutMs: 10_000 });
-  const ablationResult = await ablate.runAblateCommand({ target, ablationTarget: "guard-negative", targetFile: "src/guard.js", find: "value === 'safe'", replace: "true", command: "node test-guard.mjs", timeoutMs: 10_000 });
+  const fuzz = await tools.hf_run_fuzz({ targetDir: target, mode: "smoke", runs: 2, seed: 21, command: "node test-guard.mjs" });
+  const ablation = await ablate.runAblateCommand({ target, ablationTarget: "guard-negative", targetFile: "src/guard.js", find: "value === 'safe'", replace: "true", command: "node test-guard.mjs" });
   const sourceAfterAblation = await readFile(join(target, "src", "guard.js"), "utf8");
   const drift = await tools.hf_detect_behavior_drift({ targetDir: target });
   const quality = await tools.hf_score_quality({ targetDir: target });
-  assert(fuzzResult.ok, `Fuzz command did not pass: ${fuzzResult.fuzz.status}`);
-  assert(ablationResult.ok, `Ablation command did not detect sensitivity: ${ablationResult.ablation.status}`);
-  assert(sourceAfterAblation === sourceBeforeAblation, "Ablation did not restore src/guard.js after the failing mutation test.");
-  assert(drift.ok && drift.report.ok, `Behavior drift did not pass cleanly; unapproved changes=${drift.report.unapprovedChanges.length}.`);
-  await assertExists(fuzzResult.fuzz.path);
-  await assertExists(ablationResult.ablation.path);
+  assert(fuzz.ok, `Fuzz did not pass: ${fuzz.run.status}`);
+  assert(ablation.ok, `Ablation did not detect sensitivity: ${ablation.ablation.status}`);
+  assert(sourceAfterAblation === sourceBeforeAblation, "Ablation did not restore src/guard.js after the mutation run.");
+  assert(drift.ok && drift.report.ok, `Behavior drift did not pass cleanly; unapproved changes=${String(drift.report.unapprovedChanges.length)}.`);
+  await assertExists(join(target, fuzz.run.reproducibility.casesPath));
+  await assertExists(ablation.ablation.path);
   await assertExists(drift.path);
   await assertExists(quality.path);
-  return `Fuzz=${fuzzResult.fuzz.status}, ablation=${ablationResult.ablation.status} with source restored, behaviorDrift=${drift.report.ok ? "passed" : "failed"}, quality=${quality.score.overall}.`;
+  return `Fuzz=${fuzz.run.status} (seed ${String(fuzz.run.reproducibility.seed)}), ablation=${ablation.ablation.status} with source restored, behaviorDrift=passed, quality=${String(quality.score.overall)}.`;
 }
 
 async function schedulerFixture(): Promise<string> {
-  if (process.env.HYPERFLOW_RELEASE_CHECK_V1_SCHEDULER !== "1") return "Skipped: feature flag disabled.";
-  const schedulerPath = join(root, "dist", "core", "scheduler.js");
-  await assertExists(schedulerPath);
-  return "Scheduler module exists; parallel execution gate enabled.";
+  const target = await fixture("v10-scheduler-project");
+  await writeFixtureFiles(target, { "package.json": JSON.stringify({ name: "release-scheduler", version: "1.0.0" }) });
+  const schemas = await load<Schemas>("core/schemas/index.js");
+  const artifacts = await load<Artifacts>("core/artifacts/index.js");
+  const scheduler = await load<Scheduler>("core/scheduler.js");
+  const repository = new artifacts.ArtifactRepository(target);
+  const base = {
+    title: "Scheduled task", description: "A scheduled task.", type: "implementation" as const, priority: "medium" as const,
+    planId: "PLAN-0001", specIds: [], decisionIds: [], expectedTests: [], risk: "low" as const, parallelizable: true,
+    acceptanceCriteria: ["Done."], related_specs: [], related_decisions: [], depends_on: [], blocked_by: [], files: [], testRefs: []
+  };
+  await repository.writeTasks({
+    version: 1,
+    tasks: [
+      { ...base, id: "TASK-0001", status: "pending", dependencies: [], filesLikelyTouched: ["src/a.ts"] },
+      { ...base, id: "TASK-0002", status: "pending", dependencies: [], filesLikelyTouched: ["src/b.ts"] },
+      { ...base, id: "TASK-0003", status: "pending", dependencies: ["TASK-0001", "TASK-0002"], filesLikelyTouched: ["src/c.ts"] }
+    ],
+    blocked: [],
+    completed: []
+  });
+  await repository.writeState(schemas.createInitialState("release-scheduler"));
+  const order: string[] = [];
+  const result = await scheduler.runParallelScheduler(target, {
+    repository,
+    concurrency: 2,
+    executor: async (task, context) => {
+      order.push(task.id);
+      await writeFile(join(context.workingDirectory, "src", `${task.id}.txt`), task.id).catch(async () => {
+        await mkdir(join(context.workingDirectory, "src"), { recursive: true });
+        await writeFile(join(context.workingDirectory, "src", `${task.id}.txt`), task.id);
+      });
+    }
+  });
+  assert(result.results.length === 3 && result.results.every((entry) => entry.status === "completed"), `Scheduler outcomes: ${result.results.map((entry) => `${entry.taskId}=${entry.status}`).join(", ")}.`);
+  assert(order.indexOf("TASK-0003") === 2, `TASK-0003 started before its prerequisites: ${order.join(", ")}.`);
+  assert(JSON.stringify(result.mergeOrder) === JSON.stringify(["TASK-0001", "TASK-0002", "TASK-0003"]), `Unexpected merge order ${result.mergeOrder.join(", ")}.`);
+  for (const id of ["TASK-0001", "TASK-0002", "TASK-0003"]) await assertExists(join(target, "src", `${id}.txt`));
+  const metrics = (await repository.readState())?.metrics;
+  assert(metrics?.tasksCompleted === 3, "Scheduler outcomes were not recorded in the project metrics.");
+  return `Scheduler ran TASK-0001 and TASK-0002 in isolated copies, then TASK-0003; merged in ${result.mergeOrder.join(" → ")}; metrics recorded.`;
 }
+
+async function workspaceFixture(): Promise<string> {
+  const target = await fixture("v10-workspace-project");
+  await writeFixtureFiles(target, {
+    "package.json": JSON.stringify({ name: "release-workspace", devDependencies: { typescript: "5.0.0" } }),
+    "src/index.ts": "export const ok = true;\n",
+    "services/ml/pyproject.toml": "[project]\nname = \"ml\"\n",
+    "services/ml/main.py": "print('ok')\n"
+  });
+  const workspace = await load<Workspace>("core/workspace.js");
+  await workspace.registerWorkspaceRepository({ targetDir: target, name: "ml", path: "services/ml" });
+  const stacks = await workspace.detectWorkspaceStacks({ targetDir: target });
+  const names = stacks.repositories.map((entry) => `${entry.name}:${(entry.stack?.languages ?? []).join("/")}`);
+  assert(stacks.repositories.length === 2, `Expected two repositories, found ${names.join(", ")}.`);
+  const gates = await workspace.collectWorkspaceGates(target);
+  assert(gates.report.repositories.length === 2, "The aggregate gate report does not list both repositories.");
+  await assertExists(gates.path);
+  return `Workspace detected ${names.join(", ")} and wrote the aggregate gate report into the primary repository.`;
+}
+
+/** The guard test exercises the cart implementation, so ablating the implementation is noticed. */
+const GREEN_GUARD = "import { total } from './src/cart.js';\nif (total([1, 2, 3]) !== 6) throw new Error('cart total is wrong');\n";
 
 function mvpFiles(name: string): Record<string, string> {
   return {
     "package.json": JSON.stringify({ name, version: "1.0.0", type: "module", scripts: { test: "node test-guard.mjs", lint: "node -e \"process.exit(0)\"", typecheck: "node -e \"process.exit(0)\"", coverage: "node -e \"process.exit(0)\"" }, devDependencies: { vitest: "^1.0.0", typescript: "^5.0.0", eslint: "^9.0.0" } }, null, 2),
-    "src/cart.ts": "export function total(items: number[]): number { return items.reduce((sum, item) => sum + item, 0); }\n",
-    "test-guard.mjs": "if (1 + 1 !== 2) throw new Error('math failed');\n",
+    "src/cart.js": "export function total(items) { return items.reduce((sum, item) => sum + item, 0); }\n",
+    "test-guard.mjs": GREEN_GUARD,
+    "fuzz-harness.mjs": "import { readFileSync } from 'node:fs';\nimport { total } from './src/cart.js';\nconst value = Number(readFileSync(process.argv[2], 'utf8'));\nconst result = total([value, 0]);\nif (!Number.isNaN(value) && result !== value) process.exit(1);\n",
     "docs/prd.md": "# Checkout Reliability\n\n## Goal\nProvide a reliable checkout workflow for cart totals.\n\n## Requirements\n- Calculate totals deterministically.\n- Return actionable errors for invalid input.\n\n## Acceptance Criteria\n- Unit tests cover totals.\n- CI runs lint, typecheck, and tests.\n"
   };
-}
-
-async function resetReleaseFixtures(): Promise<void> {
-  await rm(fixtureRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-  await mkdir(fixtureRoot, { recursive: true });
 }
 
 async function fixture(name: string): Promise<string> {
@@ -341,10 +484,10 @@ async function fixture(name: string): Promise<string> {
   return path;
 }
 
-async function initFixture(target: string, label: string): Promise<void> {
-  const init = await import(pathToFileURL(join(root, "dist", "workflows", "commands", "init.js")).href) as { runInitCommand: (options: { target: string; minimal: boolean; json: boolean }) => Promise<{ ok: boolean }> };
-  const result = await init.runInitCommand({ target, minimal: true, json: true });
-  assert(result.ok, `${label} failed.`);
+async function initFixture(target: string): Promise<void> {
+  const init = await load<InitModule>("workflows/commands/init.js");
+  const result = await init.runInitCommand({ target, json: true });
+  assert(result.ok, `init failed for ${target}.`);
 }
 
 async function writeFixtureFiles(target: string, files: Record<string, string>): Promise<void> {
@@ -377,6 +520,7 @@ async function snapshotEntries(rootDir: string, relativeDir: string): Promise<Ar
 
 async function clearMissingDependencies(target: string): Promise<void> {
   const testMapPath = join(target, ".hyperflow", "test-map.json");
+  if (!existsSync(testMapPath)) return;
   const testMap = JSON.parse(await readFile(testMapPath, "utf8")) as Record<string, unknown>;
   await writeFile(testMapPath, `${JSON.stringify({ ...testMap, missingDependencies: [] }, null, 2)}\n`);
 }
@@ -401,11 +545,11 @@ async function run(command: string, args: readonly string[], cwd: string): Promi
 function assertJsonOk(result: CommandResult, expected: boolean, label: string): void {
   const payload = parseJson(result.stdout) as { ok?: boolean };
   assert(payload.ok === expected, `${label} expected ok=${String(expected)} but got ${String(payload.ok)}. stdout=${result.stdout} stderr=${result.stderr}`);
-  assert(expected ? result.code === 0 : result.code !== 0, `${label} exit code mismatch: ${result.code}.`);
+  assert(expected ? result.code === 0 : result.code !== 0, `${label} exit code mismatch: ${String(result.code)}.`);
 }
 
 function assertExit(result: CommandResult, expected: number, label: string): void {
-  assert(result.code === expected, `${label} exited ${result.code}; stdout=${result.stdout}; stderr=${result.stderr}`);
+  assert(result.code === expected, `${label} exited ${String(result.code)}; stdout=${result.stdout}; stderr=${result.stderr}`);
 }
 
 function parseJson(text: string): unknown {
@@ -436,11 +580,11 @@ function renderEvidence(results: readonly CheckResult[], durationMs: number): st
   const byCategory = new Map<string, CheckResult[]>();
   for (const result of results) byCategory.set(result.category, [...(byCategory.get(result.category) ?? []), result]);
   const lines = [
-    "# Task 21 Release Qualification Evidence",
+    "# Release Qualification Evidence",
     "",
     `Generated: ${new Date().toISOString()}`,
     `Duration: ${formatDuration(durationMs)}`,
-    `Test counts: ${count(results, "pass")} passed, ${count(results, "fail")} failed, ${count(results, "skip")} skipped, ${results.length} total`,
+    `Test counts: ${String(count(results, "pass"))} passed, ${String(count(results, "fail"))} failed, ${String(count(results, "skip"))} skipped, ${String(results.length)} total`,
     ""
   ];
   for (const [category, categoryResults] of byCategory) {
@@ -452,8 +596,6 @@ function renderEvidence(results: readonly CheckResult[], durationMs: number): st
   const skipped = results.filter((result) => result.status === "skip");
   if (skipped.length === 0) lines.push("- None");
   for (const result of skipped) lines.push(`- ${result.name}: ${result.details}`);
-  lines.push("", "## Required section audit", "");
-  for (const section of releaseCheckConfig.requiredSections) lines.push(`- ${section}: present`);
   lines.push("");
   return `${lines.join("\n")}\n`;
 }
@@ -470,8 +612,10 @@ function formatDuration(durationMs: number): string {
   return `${(durationMs / 1000).toFixed(2)}s`;
 }
 
-function relativePath(path: string): string {
-  return path.startsWith(root) ? path.slice(root.length + 1) : path;
+function argumentValue(flag: string): string | null {
+  const index = process.argv.indexOf(flag);
+  const value = index === -1 ? undefined : process.argv[index + 1];
+  return value === undefined || value.startsWith("--") ? null : value;
 }
 
 function errorMessage(error: unknown): string {

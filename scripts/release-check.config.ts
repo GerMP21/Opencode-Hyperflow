@@ -1,17 +1,9 @@
-import { join } from "node:path";
-
+/**
+ * Fixture data for the release qualification. Paths are deliberately absent:
+ * fixtures and evidence are written under temporary directories chosen at run
+ * time, never into the repository.
+ */
 export const releaseCheckConfig = {
-  evidencePath: join(".sisyphus", "evidence", "task-21-release-check.txt"),
-  fixtureRoot: join("fixtures", "release-check"),
-  requiredSections: [
-    "Foundation",
-    "MVP",
-    "v0.2",
-    "v0.3",
-    "v1.0 optional",
-    "Skipped gates",
-    "Duration"
-  ],
   stackMatrix: [
     {
       name: "Node TypeScript Vitest",

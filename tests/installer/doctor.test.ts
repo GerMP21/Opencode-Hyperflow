@@ -13,7 +13,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { writeDoctorText } from "../../src/cli/commands/doctor.js";
 import { createInitialState } from "../../src/core/schemas/index.js";
-import { runDoctor } from "../../src/installer/doctor.js";
+import { runDoctor, PRD_DOCTOR_CHECKS } from "../../src/installer/doctor.js";
 import { installHyperflow } from "../../src/installer/install.js";
 
 const tempRoots: string[] = [];
@@ -22,6 +22,42 @@ async function tempProject(name = "project"): Promise<string> {
 	const root = await mkdtemp(join(tmpdir(), `hyperflow-doctor-${name}-`));
 	tempRoots.push(root);
 	await writeFile(join(root, "package.json"), '{"name":"fixture"}\n', "utf8");
+	return root;
+}
+
+async function installedProject(name: string, commands: { unit: string | null; lint: string | null }): Promise<string> {
+	const root = await tempProject(name);
+	await installHyperflow({ target: root });
+	await mkdir(join(root, ".git"), { recursive: true });
+	const initial = createInitialState("fixture", "2026-01-01T00:00:00.000Z");
+	await writeFile(
+		join(root, ".hyperflow", "state.json"),
+		`${JSON.stringify({
+			...initial,
+			project: { ...initial.project, root, stackStatus: "detected", packageManager: "npm" },
+		}, null, 2)}\n`,
+		"utf8",
+	);
+	await writeFile(
+		join(root, ".hyperflow", "test-map.json"),
+		`${JSON.stringify({
+			version: 1,
+			language: "TypeScript",
+			framework: "Vitest",
+			packageManager: "npm",
+			unit: commands.unit,
+			integration: null,
+			bdd: null,
+			property: null,
+			fuzz: null,
+			coverage: null,
+			lint: commands.lint,
+			typecheck: null,
+			commands: {},
+			missingDependencies: [],
+		}, null, 2)}\n`,
+		"utf8",
+	);
 	return root;
 }
 
@@ -34,79 +70,148 @@ afterEach(async () => {
 });
 
 describe("runDoctor", () => {
-	it("reports a fully configured install as healthy with asset counts and commands", async () => {
-		const root = await tempProject("healthy");
-		await installHyperflow({ target: root });
-		await mkdir(join(root, ".git"));
-		await writeFile(
-			join(root, ".hyperflow", "state.json"),
-			`${JSON.stringify(
-				{
-					...createInitialState("fixture", "2026-01-01T00:00:00.000Z"),
-					project: {
-						...createInitialState("fixture", "2026-01-01T00:00:00.000Z")
-							.project,
-						root,
-						stackStatus: "selected",
-					},
-				},
-				null,
-				2,
-			)}\n`,
-			"utf8",
-		);
-		await writeFile(
-			join(root, ".hyperflow", "test-map.json"),
-			`${JSON.stringify(
-				{
-					version: 1,
-					language: "TypeScript",
-					framework: "Vitest",
-					packageManager: "npm",
-					unit: "npm test",
-					integration: null,
-					bdd: null,
-					property: null,
-					fuzz: null,
-					coverage: null,
-					lint: "npm run lint",
-					typecheck: "npm run typecheck",
-					commands: { build: "npm run build" },
-					missingDependencies: [],
-				},
-				null,
-				2,
-			)}\n`,
-			"utf8",
-		);
+	it("reports a fully installed project as healthy with measured counts", async () => {
+		const root = await installedProject("healthy", { unit: "node -e \"process.exit(0)\"", lint: "node -e \"process.exit(0)\"" });
 
 		const result = await runDoctor({ target: root, json: true });
 
 		expect(result.ok).toBe(true);
 		expect(result.repoRoot).toBe(root);
-		expect(result.openCodeConfig).toBe(join(root, ".opencode"));
+		expect(result.openCodeConfig).toBe(join(root, "opencode.json"));
 		expect(result.assetCounts).toEqual({
 			agents: 16,
-			commands: 21,
-			skills: 34,
-			tools: 37,
-			plugins: 6,
+			commands: null,
+			skills: null,
+			tools: null,
+			plugins: 1,
 		});
-		expect(result.stackStatus).toBe("selected");
+		expect(result.plugin).toMatchObject({ id: "hyperflow", registered: true, registrationKey: "plugins" });
+		expect(result.stackStatus).toBe("detected");
 		expect(result.git.isRepo).toBe(true);
-		expect(result.configuredCommands).toMatchObject({
-			build: "npm run build",
-			unit: "npm test",
-			lint: "npm run lint",
-			typecheck: "npm run typecheck",
-		});
-		expect(result.checks.every((check) => check.severity === "pass")).toBe(
-			true,
+		expect(result.commandResults.test).toMatchObject({ configured: true, status: "passed", exitCode: 0 });
+		expect(result.commandResults.lint).toMatchObject({ configured: true, status: "passed", exitCode: 0 });
+
+		const codes = result.checks.map((check) => check.code);
+		expect(codes).toEqual(expect.arrayContaining([
+			"AGENTS_INSTALLED",
+			"PLUGIN_REGISTERED",
+			"PLUGIN_DIRECTORY_PRESENT",
+			"PLUGIN_IDENTITY",
+			"TEST_COMMAND_PASSED",
+			"LINT_COMMAND_PASSED",
+			"DOCTOR_CHECKS_IMPLEMENTED",
+		]));
+		expect(result.checks.some((check) => check.severity === "fail")).toBe(false);
+		expect(PRD_DOCTOR_CHECKS).toHaveLength(18);
+	});
+
+	it("reports the real number of installed agents rather than a floor", async () => {
+		const root = await installedProject("measured", { unit: null, lint: null });
+		const directory = join(root, ".opencode", "agents");
+		const agents = (await readdir(directory)).sort();
+		for (const agent of agents.slice(0, 5)) {
+			await rm(join(directory, agent));
+		}
+
+		const result = await runDoctor({ target: root, json: true });
+
+		expect(result.assetCounts.agents).toBe(11);
+		const check = result.checks.find((entry) => entry.code === "AGENTS_INSTALLED");
+		expect(check?.message).toContain("11 agent");
+		expect(check?.details).toMatchObject({ measured: 11 });
+		expect(result.checks.some((entry) => entry.code === "REQUIRED_ASSETS_MISSING")).toBe(true);
+	});
+
+	it("distinguishes a missing agent directory from an installed but empty one", async () => {
+		const root = await installedProject("empty-agents", { unit: null, lint: null });
+
+		await rm(join(root, ".opencode", "agents"), { recursive: true, force: true });
+		const missing = await runDoctor({ target: root, json: true });
+		expect(missing.assetCounts.agents).toBeNull();
+		expect(missing.checks.map((check) => check.code)).toContain("AGENTS_DIRECTORY_MISSING");
+
+		await mkdir(join(root, ".opencode", "agents"), { recursive: true });
+		const empty = await runDoctor({ target: root, json: true });
+		expect(empty.assetCounts.agents).toBe(0);
+		expect(empty.checks.map((check) => check.code)).toContain("AGENTS_EMPTY");
+	});
+
+	it("fails when the plugin is not registered and reports duplicate registrations", async () => {
+		const root = await installedProject("registration", { unit: null, lint: null });
+
+		await rm(join(root, "opencode.json"));
+		const missing = await runDoctor({ target: root, json: true });
+		expect(missing.ok).toBe(false);
+		expect(missing.plugin.registered).toBe(false);
+		expect(missing.checks.map((check) => check.code)).toContain("PLUGIN_NOT_REGISTERED");
+
+		await writeFile(
+			join(root, "opencode.json"),
+			`${JSON.stringify({
+				plugin: ["opencode-hyperflow"],
+				plugins: [".opencode/plugins/hyperflow", ".opencode/plugins/hyperflow"],
+			}, null, 2)}\n`,
+			"utf8",
 		);
-		expect(JSON.parse(JSON.stringify(result))).toMatchObject({
-			command: "doctor",
-			ok: true,
-		});
+		const duplicate = await runDoctor({ target: root, json: true });
+		const codes = duplicate.checks.map((check) => check.code);
+		expect(codes).toContain("PLUGIN_REGISTRATION_DUPLICATE");
+		expect(codes).toContain("PLUGIN_REGISTRATION_LEGACY_KEY_PRESENT");
+	});
+
+	it("recognises a legacy singular plugin registration", async () => {
+		const root = await installedProject("legacy", { unit: null, lint: null });
+		await writeFile(join(root, "opencode.json"), `${JSON.stringify({ plugin: ["opencode-hyperflow"] }, null, 2)}\n`, "utf8");
+
+		const result = await runDoctor({ target: root, json: true });
+
+		expect(result.plugin).toMatchObject({ registered: true, registrationKey: "plugin" });
+		const codes = result.checks.map((check) => check.code);
+		expect(codes).toContain("PLUGIN_REGISTERED");
+		expect(codes).toContain("PLUGIN_REGISTRATION_LEGACY");
+	});
+
+	it("executes the configured lint command and reports its failure", async () => {
+		const root = await installedProject("lint-fail", { unit: "node -e \"process.exit(0)\"", lint: "node -e \"process.exit(2)\"" });
+
+		const result = await runDoctor({ target: root, json: true });
+
+		expect(result.ok).toBe(false);
+		expect(result.commandResults.lint).toMatchObject({ configured: true, status: "failed", exitCode: 2 });
+		const check = result.checks.find((entry) => entry.code === "LINT_COMMAND_FAILED");
+		expect(check?.severity).toBe("fail");
+		expect(check?.message).toContain("exit 2");
+	});
+
+	it("executes the configured test command and reports its failure", async () => {
+		const root = await installedProject("test-fail", { unit: "node -e \"process.exit(1)\"", lint: null });
+
+		const result = await runDoctor({ target: root, json: true });
+
+		expect(result.commandResults.test).toMatchObject({ configured: true, status: "failed", exitCode: 1 });
+		expect(result.checks.map((check) => check.code)).toContain("TEST_COMMAND_FAILED");
+	});
+
+	it("reports setup-required when no test or lint command is configured", async () => {
+		const root = await installedProject("unconfigured", { unit: null, lint: null });
+
+		const result = await runDoctor({ target: root, json: true });
+
+		expect(result.commandResults.test.status).toBe("not-configured");
+		expect(result.commandResults.lint.status).toBe("not-configured");
+		const codes = result.checks.map((check) => check.code);
+		expect(codes).toContain("TEST_COMMAND_SETUP_REQUIRED");
+		expect(codes).toContain("LINT_COMMAND_SETUP_REQUIRED");
+		expect(result.checks.filter((check) => check.code.endsWith("_FAILED"))).toEqual([]);
+	});
+
+	it("writes nothing while inspecting a project", async () => {
+		const root = await installedProject("read-only", { unit: "node -e \"process.exit(0)\"", lint: "node -e \"process.exit(0)\"" });
+		const before = await snapshotFiles(root);
+
+		await runDoctor({ target: root, json: true });
+
+		await expect(snapshotFiles(root)).resolves.toEqual(before);
 	});
 
 	it("detects corrupt state without modifying fixture files", async () => {
@@ -117,9 +222,7 @@ describe("runDoctor", () => {
 
 		expect(result.ok).toBe(false);
 		expect(result.corruptState).toBe(true);
-		expect(result.checks.map((check) => check.code)).toContain(
-			"STATE_SCHEMA_INVALID",
-		);
+		expect(result.checks.map((check) => check.code)).toContain("STATE_SCHEMA_INVALID");
 		await expect(snapshotFiles(root)).resolves.toEqual(before);
 	});
 
@@ -139,7 +242,7 @@ describe("runDoctor", () => {
 		);
 	});
 
-	it("reports missing HyperFlow structure for an empty project", async () => {
+	it("reports missing structure and null counts for an empty project", async () => {
 		const root = join(process.cwd(), "fixtures", "empty-project");
 
 		const result = await runDoctor({ target: root, json: true });
@@ -147,23 +250,24 @@ describe("runDoctor", () => {
 		expect(result.ok).toBe(false);
 		expect(result.repoRoot).toBe(root);
 		expect(result.assetCounts).toEqual({
-			agents: 0,
-			commands: 0,
-			skills: 0,
-			tools: 0,
-			plugins: 0,
+			agents: null,
+			commands: null,
+			skills: null,
+			tools: null,
+			plugins: null,
 		});
 		expect(result.checks.map((check) => check.code)).toEqual(
 			expect.arrayContaining([
-				"HYPERFLOW_DIRECTORY_PRESENT",
+				"HYPERFLOW_DIRECTORY_MISSING",
+				"AGENTS_DIRECTORY_MISSING",
+				"PLUGIN_NOT_REGISTERED",
 				"REQUIRED_ASSETS_MISSING",
-				"OPTIONAL_ASSETS_MISSING",
 				"PARTIAL_INSTALL_DETECTED",
 			]),
 		);
 	});
 
-	it("renders human-readable output with pass/warn/fail indicators", async () => {
+	it("renders human-readable output with measured counts and pass/warn/fail indicators", async () => {
 		const root = join(process.cwd(), "fixtures", "partial-install-project");
 		const result = await runDoctor({ target: root });
 		const writes: string[] = [];
@@ -181,6 +285,7 @@ describe("runDoctor", () => {
 
 		const output = writes.join("");
 		expect(output).toContain("HyperFlow doctor issues found");
+		expect(output).toContain("not installed");
 		expect(output).toContain("✅");
 		expect(output).toContain("⚠️");
 		expect(output).toContain("❌");
@@ -195,7 +300,7 @@ async function snapshotFiles(root: string): Promise<Record<string, string>> {
 				[path.slice(root.length + 1), await readFile(path, "utf8")] as const,
 		),
 	);
-	return Object.fromEntries(entries);
+	return Object.fromEntries(entries.sort(([left], [right]) => left.localeCompare(right)));
 }
 
 async function listFiles(directory: string): Promise<string[]> {

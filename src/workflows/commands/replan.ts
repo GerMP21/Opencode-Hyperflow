@@ -1,5 +1,7 @@
 import { ArtifactRepository } from "../../core/artifacts/index.js";
-import { hf_activate_plan, hf_write_plan } from "../../tools/planning.js";
+import { checkPhaseTransition, requestPhaseTransition } from "../../core/workflow/command-transition.js";
+import { writePlanComparison, type PlanComparison } from "../../tools/comparison.js";
+import { hf_validate_plan, hf_write_plan } from "../../tools/planning.js";
 import { hf_write_atomic_decision } from "../../tools/prd.js";
 import { rootOf } from "./shared.js";
 
@@ -7,8 +9,112 @@ export async function runReplanCommand(options: { target: string; feedback: stri
   const root = rootOf(options.target);
   const repository = new ArtifactRepository(root);
   const previousPlanId = (await repository.readState())?.activePlanId ?? null;
+  const previousPlan = previousPlanId === null ? null : await repository.readPlan(previousPlanId);
+
+  const reject = { command: "hf-replan.reject", targetPhase: "PLAN_REJECTED" as const, operations: ["read", "edit-hyperflow"] };
+  const rejectPreflight = await checkPhaseTransition(root, reject);
+  if (!rejectPreflight.ok) {
+    return { ok: false, command: "hf-replan" as const, previousPlanId, plan: null, feedbackDecision: null, comparison: null, activation: null, blockers: rejectPreflight.blockers, kernel: { phaseAfter: rejectPreflight.phaseAfter, state: null } };
+  }
+
+  const rejected = await requestPhaseTransition(root, reject, (state) => ({ state }));
+  if (!rejected.ok) {
+    return { ok: false, command: "hf-replan" as const, previousPlanId, plan: null, feedbackDecision: null, comparison: null, activation: null, blockers: rejected.blockers, kernel: { phaseAfter: rejected.phaseAfter, state: rejected.state } };
+  }
+
   const feedbackDecision = await hf_write_atomic_decision({ targetDir: root, title: "Replan feedback", decision: options.feedback, consequences: ["Create a new plan version from feedback."] });
-  const plan = await hf_write_plan({ targetDir: root, feedback: options.feedback, relatedDecisionIds: [feedbackDecision.id] });
-  const activation = options.approve === true ? await hf_activate_plan({ targetDir: root, planId: plan.id }) : null;
-  return { ok: true, command: "hf-replan" as const, previousPlanId, plan, feedbackDecision, activation };
+  const plan = await hf_write_plan({ targetDir: root, feedback: options.feedback, relatedDecisionIds: [feedbackDecision.id], supersedes: previousPlanId });
+
+  // The comparison is mandatory: when it cannot be produced the operation
+  // fails before the predecessor is touched and the new version is left as a
+  // non-active draft.
+  let comparison: PlanComparison | null = null;
+  if (previousPlanId !== null && previousPlan !== null) {
+    try {
+      const written = await writePlanComparison({ targetDir: root, previousPlanId, planId: plan.id });
+      comparison = written.comparison;
+    } catch (error) {
+      return {
+        ok: false,
+        command: "hf-replan" as const,
+        previousPlanId,
+        plan,
+        feedbackDecision,
+        comparison: null,
+        activation: null,
+        blockers: [{ code: "COMPARISON_FAILED", message: `Cannot compare ${previousPlanId} with ${plan.id}: ${error instanceof Error ? error.message : String(error)}` }],
+        kernel: { phaseAfter: rejected.phaseAfter, state: rejected.state }
+      };
+    }
+  }
+
+  if (previousPlan !== null && previousPlanId !== null) {
+    // Preserve the predecessor's content: only its status changes. The body
+    // and every other frontmatter field are written back unchanged.
+    await repository.writePlan({
+      frontmatter: { ...previousPlan.frontmatter, status: "superseded", updatedAt: new Date().toISOString() },
+      body: previousPlan.body
+    });
+  }
+
+  const draft = { command: "hf-replan", targetPhase: "PLAN_DRAFTED" as const, operations: ["read", "edit-hyperflow"] };
+  let transition = await requestPhaseTransition(root, draft, (state) => ({ state }));
+  if (!transition.ok) {
+    return { ok: false, command: "hf-replan" as const, previousPlanId, plan, feedbackDecision, comparison, activation: null, blockers: transition.blockers, kernel: { phaseAfter: transition.phaseAfter, state: transition.state } };
+  }
+
+  if (options.approve !== true) {
+    return { ok: true, command: "hf-replan" as const, previousPlanId, plan, feedbackDecision, comparison, activation: null, blockers: [], kernel: { phaseAfter: transition.phaseAfter, state: transition.state } };
+  }
+
+  const validation = await hf_validate_plan({ targetDir: root, planId: plan.id });
+  if (!validation.ok) {
+    return {
+      ok: false,
+      command: "hf-replan" as const,
+      previousPlanId,
+      plan,
+      feedbackDecision,
+      comparison,
+      activation: null,
+      blockers: validation.errors.map((message) => ({ code: "PLAN_INVALID", message })),
+      kernel: { phaseAfter: transition.phaseAfter, state: transition.state }
+    };
+  }
+
+  const stored = await repository.readPlan(plan.id);
+  if (stored === null) {
+    return { ok: false, command: "hf-replan" as const, previousPlanId, plan, feedbackDecision, comparison, activation: null, blockers: [{ code: "PLAN_MISSING", message: `Plan ${plan.id} was not written.` }], kernel: { phaseAfter: transition.phaseAfter, state: transition.state } };
+  }
+  const now = new Date().toISOString();
+  await repository.writePlan({ frontmatter: { ...stored.frontmatter, status: "active", updatedAt: now }, body: stored.body });
+  transition = await requestPhaseTransition(
+    root,
+    { command: "hf-replan.approve", targetPhase: "PLAN_CONFIRMED", operations: ["read", "edit-hyperflow"] },
+    (state) => ({
+      state: {
+        ...state,
+        activePlanId: plan.id,
+        approvals: { ...state.approvals, planApproved: true },
+        metrics: { ...state.metrics, planVersions: Math.max(state.metrics.planVersions, stored.frontmatter.version) }
+      }
+    })
+  );
+
+  if (!transition.ok) {
+    return { ok: false, command: "hf-replan" as const, previousPlanId, plan, feedbackDecision, comparison, activation: null, blockers: transition.blockers, kernel: { phaseAfter: transition.phaseAfter, state: transition.state } };
+  }
+
+  const activePlanPath = await repository.regenerateActivePlan();
+  return {
+    ok: true,
+    command: "hf-replan" as const,
+    previousPlanId,
+    plan,
+    feedbackDecision,
+    comparison,
+    activation: { ok: true, planId: plan.id, previousPlanId, activePlanPath, validation },
+    blockers: [],
+    kernel: { phaseAfter: transition.phaseAfter, state: transition.state }
+  };
 }

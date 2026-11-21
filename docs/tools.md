@@ -1,1362 +1,683 @@
-# HyperFlow Tools Reference
+# HyperFlow Tool Reference
 
-This page documents the complete set of 37 deterministic tools that HyperFlow exposes to the LLM orchestrator. If you are new to HyperFlow, start with the [Architecture Overview](architecture.md) to understand how commands, agents, and tools fit together. This reference is designed for contributors, advanced users, and anyone who wants to understand exactly what happens under the hood when HyperFlow executes a workflow step.
+> **Status: TARGET — HyperFlow v1.0 on OpenCode 2.**
+> This page describes the tool surface HyperFlow will have once the change `v1-parity-opencode-2` is implemented.
+> It is written ahead of the code. The **Current shipped state** section at the end of this page states what the released package does today and where the gap is.
+> Plan of record: `openspec/changes/v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
 
----
+HyperFlow's tools are where the workflow stops being advice. A command decides *what* should happen next, an agent reasons about *how*, and a tool is the code that actually reads the file, runs the command, writes the artifact, and returns a result the model cannot talk its way around.
 
-## What Are HyperFlow Tools?
-
-In HyperFlow, a **tool** is a deterministic TypeScript function that performs a concrete action: reading a file, running a test suite, writing a specification, or detecting the technology stack. Tools live as individual files in `.opencode/tools/` inside your project after installation. They are not suggestions or prompts. They are executable code with typed arguments, schema validation, and predictable return values.
-
-The LLM does not guess file contents or hallucinate test results. When the LLM needs to know something that requires filesystem access, process execution, or structured data transformation, it calls a tool. The tool runs, produces a result, and returns that result to the LLM. The LLM then decides what to do next based on the actual output.
-
-This separation of concerns is central to HyperFlow's design:
-
-- The **LLM** handles reasoning, planning, and natural language understanding.
-- **Tools** handle deterministic side effects, exact file I/O, and external process execution.
-- **Agents** configure the LLM's persona and context for specific domains.
-- **Commands** are user-facing slash commands that trigger workflow steps.
-
-Without tools, the LLM would be limited to generating text. With tools, the LLM becomes an orchestrator that can inspect project state, run tests, write artifacts, and enforce quality gates through code it can actually execute.
+This page is the reference for that surface: every tool, its arguments, its result, when it refuses, what it writes, and which quality gate its evidence feeds. If you are looking for which command calls which tool, read [Command Reference](commands.md) first.
 
 ---
 
-## Tools vs Agents vs Commands
+## What a tool is
 
-It is easy to conflate these three concepts because they all participate in the same workflow. Here is how they differ.
+A tool is a deterministic function over a resolved project root: `(args, projectRoot) → result`. Given the same project state and the same arguments, it does the same thing and returns the same shape. It has no judgement to exercise and no gaps to fill in.
 
-**Commands** (`/hf-init`, `/hf-plan`, `/hf-verify`) are user-facing triggers. When you type `/hf-plan` in OpenCode, the command template loads from `.opencode/commands/hf-plan.md` and is sent to the LLM as a prompt. The command itself does not execute code. It tells the LLM what the user wants.
+| Property | Contract |
+|---|---|
+| Deterministic | Same input, same project state, same outcome. No sampling, no model calls, no network. |
+| Typed | Every argument is declared; an undeclared or missing argument is rejected before the handler runs. |
+| Bounded | It reads and writes only under the resolved project root (or the repository that owns the task, in a multi-repository workspace). |
+| Phase-neutral | It never sets the workflow phase. Only the kernel does. |
+| Evidenced | If it writes an artifact or runs a command, it reports the path and status. If it produced no evidence, it says so. |
+| Refusing | It returns a structured refusal rather than throwing, guessing, or reporting a suspicious success. |
 
-**Agents** (`@hyper-conductor`, `@build-engineer`, `@test-strategist`) are LLM configurations. An agent file defines the system prompt, tone, and domain focus for a conversation thread. Agents help the LLM stay in character, but they do not execute code either. They are the "who" and "how" of reasoning.
+### Tools, agents, and skills
 
-**Tools** (`hf_write_plan`, `hf_run_tests`, `hf_score_quality`) are the "what" of execution. They are the only component that touches the filesystem, spawns processes, or performs exact computations. The LLM decides which tool to call and with what arguments, but the tool itself runs the logic.
+| | Tool | Agent | Skill |
+|---|---|---|---|
+| What it is | A deterministic function | A configured persona for a model turn | Packaged prompt guidance for a technique |
+| Who executes it | The host invokes it; code runs | The model reasons under the configuration | The model loads and applies it |
+| What it decides | Nothing — it executes or refuses | Routing, selection, interpretation | How to perform a technique |
+| What it writes | Artifacts, logs, task status, state fields other than `phase` | Application code, through tools | Nothing directly |
+| How it fails | A structured refusal naming the unmet precondition and the next legal action | A blocker report to the user | Not applicable |
+| Where it lives | One registry entry | An installed agent file | Packaged skill content |
 
-Think of it this way: the command asks a question, the agent shapes the answer, and the tool does the work.
-
----
-
-## How Tools Are Called
-
-Tool invocation in HyperFlow follows the OpenCode plugin model. Here is the full flow from user input to tool execution.
-
-### 1. User Triggers a Command
-
-The user types `/hf-verify` in the OpenCode interface. OpenCode loads the command template from `.opencode/commands/hf-verify.md`.
-
-### 2. LLM Receives the Prompt
-
-The command template is sent to the LLM along with the current conversation context. The template instructs the LLM to verify the project by running tests, checking coverage, running lint, and scoring quality.
-
-### 3. LLM Decides Which Tools to Call
-
-The LLM examines the available tools registered in the OpenCode plugin system. It sees `hf_run_tests`, `hf_run_coverage`, `hf_run_lint`, `hf_run_typecheck`, and `hf_score_quality`. Based on the command's intent, the LLM constructs tool calls with appropriate arguments.
-
-### 4. Tool File Executes
-
-Each tool file in `.opencode/tools/` is a TypeScript module that exports a default object created by the `tool()` wrapper from `@opencode-ai/plugin`. The wrapper provides schema validation, argument parsing, and result formatting.
-
-Here is the anatomy of a typical tool file:
-
-```typescript
-import { tool } from "@opencode-ai/plugin";
-import { hf_run_tests } from "opencode-hyperflow/dist/tools/testing.js";
-
-export default tool({
-  description: "Execute tests for the project or a specific task...",
-  args: {
-    targetDir: tool.schema.string().describe("Target directory containing the project"),
-    command: tool.schema.string().optional().describe("Test command to run"),
-    taskId: tool.schema.string().optional().describe("Optional task ID"),
-  },
-  async execute(args, context) {
-    const result = await hf_run_tests({
-      targetDir: args.targetDir,
-      command: args.command,
-      taskId: args.taskId,
-    });
-
-    return {
-      success: result.passed,
-      passed: result.passed,
-      exitCode: result.exitCode,
-      summary: result.summary,
-      failures: result.failures,
-      duration: result.duration,
-    };
-  },
-});
-```
-
-The `tool()` wrapper handles:
-
-- **Schema validation**: Arguments are validated against the declared schema before `execute` runs.
-- **Context injection**: The `context` object provides access to the worktree path and other OpenCode runtime information.
-- **Result serialization**: The return value is serialized and sent back to the LLM.
-
-### 5. Results Return to the LLM
-
-After the tool executes, its return value is sent back to the LLM as structured data. The LLM reads the `success` flag, the `summary`, and any failure details. It then decides whether to call another tool, ask the user for clarification, or report the final result.
-
-### 6. User Sees the Synthesized Response
-
-The LLM formats the tool results into a human-readable message. The user sees something like "All tests passed (42/42). Coverage is 87%. No lint errors."
+The distinction matters in both directions. A tool that started "deciding" whether a spec is good enough would be an agent in disguise and would make the gate unreproducible. An agent that started writing `state.phase` directly would be a second kernel. The design keeps both from happening: tools execute and refuse; the kernel and the gates judge.
 
 ---
 
-## Quick Reference: All 37 Tools
+## The delivery model in v1.0
 
-The following table lists every HyperFlow tool, grouped by category. Use this as a quick lookup. Detailed documentation for each category follows in the next sections.
+### One registry, one namespace
 
-### Stack and State
+Every tool is an entry in a single table: `{ name, description, args, handler }`. The plugin registers that table in one host call, under one namespace. Adding a source file does not add a tool; adding an entry does, and an implementation file with no entry is never exposed.
 
-| Tool | Key Arguments | Creates / Returns | Used By |
-|------|-------------|-------------------|---------|
-| `hf_detect_stack` | `targetDir` | Stack detection report (languages, frameworks, package manager, test runners, linters, typechecker, CI, evidence, questions) | `/hf-init`, `@hyper-conductor` |
-| `hf_prompt_for_stack` | `targetDir`, `language`, `runtime`, `packageManager`, plus optional framework and database fields | Updated `.hyperflow/state.json` with user-provided stack | `/hf-init` when auto-detection fails |
-| `hf_read_state` | `targetDir` | Current workflow state from `.hyperflow/state.json` | Most commands and agents |
-| `hf_write_state` | `targetDir`, optional `phase`, `currentTaskId`, `activePlanId`, `stackStatus` | Updated state with selective field changes | State transitions across all phases |
+There are no per-file tool wrappers. A tool exists because the registry says so, and the registry is the only place the host learns a tool's name.
 
-### PRD Ingestion
+### Arguments declared once
 
-| Tool | Key Arguments | Creates / Returns | Used By |
-|------|-------------|-------------------|---------|
-| `hf_ingest_prd` | `prdPath`, `targetDir`, optional `allowExternalPrd` | PRD index, section summary, parsed sections | `/hf-load-prd`, `@prd-ingestor` |
-| `hf_atomize_prd` | `targetDir`, `sourcePath`, `sourceRelativePath`, `raw`, `sections` | Atomic specs, questions, decisions with IDs | `/hf-load-prd`, `@spec-architect` |
+Each entry declares its arguments in zod. Registration converts that declaration to JSON Schema with `z.toJSONSchema()` and hands it to the host, so the host's validation and the tool's own validation are two views of one declaration rather than two things to keep in sync.
 
-### Specifications
+- An undeclared argument is rejected with a message naming it; the handler does not run.
+- A missing required argument is rejected the same way.
+- An entry whose declaration cannot be converted is a registration failure naming the entry, not a tool with unvalidated arguments.
 
-| Tool | Key Arguments | Creates / Returns | Used By |
-|------|-------------|-------------------|---------|
-| `hf_write_atomic_spec` | `targetDir`, `title`, optional `type`, `source`, `acceptanceCriteria`, `edgeCases`, `relatedQuestions`, `relatedDecisions`, `body` | `SPEC-XXXX.md` file in `.hyperflow/specs/` | `/hf-spec`, `@spec-architect` |
-| `hf_write_atomic_question` | `targetDir`, `title`, optional `reason`, `blocks`, `body` | `Q-XXXX.md` file in `.hyperflow/questions/` | `/hf-clarify`, `@spec-architect` |
-| `hf_write_atomic_decision` | `targetDir`, `title`, optional `context`, `decision`, `consequences`, `relatedSpecs`, `resolvedQuestions`, `body` | `DEC-XXXX.md` file in `.hyperflow/decisions/` | `/hf-clarify`, `@spec-architect` |
-| `hf_resolve_question` | `targetDir`, `questionId`, `decision`, optional `context`, `consequences` | New decision file, updated linked specs | `/hf-clarify` |
-| `hf_validate_specs` | `targetDir` | Validation report with errors, warnings, spec count | `/hf-spec`, `@spec-architect` |
+### A stable result envelope
 
-### Planning
+Every result carries the same outer fields, whether the call succeeded or was refused. Tool-specific payload sits beside them and keeps its field names across calls.
 
-| Tool | Key Arguments | Creates / Returns | Used By |
-|------|-------------|-------------------|---------|
-| `hf_write_plan` | `targetDir`, optional `title`, `feedback`, `relatedDecisionIds` | `PLAN-XXXX.md` file in `.hyperflow/plans/` | `/hf-plan`, `@planning-master` |
-| `hf_validate_plan` | `targetDir`, `planId` | Coverage report, errors, warnings, unmapped specs | `/hf-plan`, `@planning-master` |
-| `hf_activate_plan` | `targetDir`, `planId` | Activated plan reference, state updated to `PLAN_CONFIRMED` | `/hf-plan`, `/hf-replan` |
+| Field | Meaning |
+|---|---|
+| `ok` | Whether the tool did the work. `false` on refusal and on a measured failure, never on "done but suspicious". |
+| `tool` | The registry name, so a result cannot be mistaken for another tool's output. |
+| `status` | The tool-specific outcome: `passed`, `failed`, `setup-required`, `skipped`, `detected`, `blocked`, and so on. |
+| `evidence` | Array of `{ path, id, status }` for every artifact, log, or record the call produced. Empty means "produced none", and the summary says so. |
+| *payload* | The documented fields of that tool — the test run, the spec list, the score, the plan validation. |
+| `refusal` | Present only on a refusal: the current phase, the unmet precondition, the reason, and the next legal action. |
 
-### Tasks
+### Refusals instead of exceptions
 
-| Tool | Key Arguments | Creates / Returns | Used By |
-|------|-------------|-------------------|---------|
-| `hf_write_tasks` | `targetDir`, optional `planId` | `tasks.json` with dependency graph, parallelization hints | `/hf-tasks`, `@task-slicer` |
-| `hf_next_task` | `targetDir` | Next ready task with ID, title, priority, spec IDs | `/hf-next`, `/hf-implement`, `/hf-loop` |
+A tool that cannot satisfy its preconditions returns a refusal. It does not throw, does not abort the session, and does not leave a half-written artifact behind.
 
-### Testing
+A refusal names four things:
 
-| Tool | Key Arguments | Creates / Returns | Used By |
-|------|-------------|-------------------|---------|
-| `hf_select_tests` | `targetDir` | Test framework, command, config path, dependencies, coverage/typecheck/lint commands | `/hf-testmap`, `@test-strategist` |
-| `hf_generate_test_command` | `targetDir`, optional `taskId` | Generated test command with reasoning | `/hf-implement`, `@build-engineer` |
-| `hf_run_tests` | `targetDir`, optional `command`, `taskId` | Test results (passed, exit code, summary, failures, duration) | `/hf-verify`, `/hf-implement`, `@build-engineer` |
-| `hf_run_lint` | `targetDir` | Lint results (passed, exit code, output, summary) | `/hf-verify`, `@review-sentinel` |
-| `hf_run_typecheck` | `targetDir` | Typecheck results (passed, exit code, output, summary) | `/hf-verify`, `@build-engineer` |
-| `hf_run_coverage` | `targetDir` | Coverage results (passed, exit code, output, summary) | `/hf-verify`, `@test-strategist` |
-| `hf_run_bdd` | `targetDir`, optional `featurePath` | BDD scenario results (passed, scenarios, failures, summary) | `/hf-verify`, `@test-strategist` |
-| `hf_run_fuzz` | `targetDir`, optional `mode`, `duration` | Fuzz report (passed, runs, failures, duration, summary) | `/hf-fuzz`, `@test-strategist` |
-| `hf_run_ablation` | `targetDir`, optional `testCommand`, `maxMutations` | Ablation sensitivity report (mutations, caught, missed, sensitivity) | `/hf-ablate`, `@ablation-analyst` |
-| `hf_parse_failures` | `log`, optional `maxSummaryLines` | Compressed failure summary with likely cause and suggested fix | All testing and verification tools |
+1. The current phase (or "unknown" when no state exists).
+2. The precondition that did not hold — the missing file, the unapproved plan, the unresolved question, the exhausted budget.
+3. Why it did not hold, in one sentence.
+4. The next legal action — usually the command or tool that would satisfy the precondition.
 
-### Quality
+Nothing is written on the refusal path. A refused state write leaves `.hyperflow/state.json` byte-identical; a refused artifact write leaves any previous version in place.
 
-| Tool | Key Arguments | Creates / Returns | Used By |
-|------|-------------|-------------------|---------|
-| `hf_score_quality` | `targetDir`, optional `weights` | Overall score, grade, breakdown, recommendations | `/hf-verify`, `@review-sentinel` |
-| `hf_detect_spec_drift` | `targetDir` | Drift items, unmapped files, orphaned specs | `/hf-verify`, `@review-sentinel` |
-| `hf_detect_behavior_drift` | `targetDir`, optional `baselinePath` | Drift items, new behaviors, missing behaviors | `/hf-verify`, `@ablation-analyst` |
-| `hf_verify_project` | `targetDir`, optional `gates` | Comprehensive gate results and summary | `/hf-verify` |
+### Tools never change the phase
 
-### Security
+`state.phase` belongs to the workflow kernel. No tool sets it.
 
-| Tool | Key Arguments | Creates / Returns | Used By |
-|------|-------------|-------------------|---------|
-| `hf_security_audit` | `targetDir`, optional `paths` | Security findings, summary, pass/fail status | `/hf-verify`, `@security-auditor` |
+- A state-writing call whose payload contains a `phase` is refused: the stored phase is unchanged and the refusal names the kernel as the required path.
+- A tool that needs the workflow to advance returns the evidence and lets the command request the transition from the kernel.
+- A repository check fails the build if `phase` is written outside the core, so this cannot quietly regress.
 
-### Implementation
+The consequence is worth stating plainly: a tool can complete its work while the project stays exactly where it was. That is not a bug. The phase moves when the command asks the kernel to move it, with the evidence in hand.
 
-| Tool | Key Arguments | Creates / Returns | Used By |
-|------|-------------|-------------------|---------|
-| `hf_implement_task` | `targetDir`, `taskId`, optional `strategy`, `maxRepairAttempts` | Implementation result (completed, blocked, repair attempts, files modified) | `/hf-implement`, `/hf-loop`, `@build-engineer` |
-| `hf_write_bdd` | `targetDir`, `specId`, optional `framework` | `.feature` file with Given/When/Then scenarios | `/hf-testmap`, `@test-strategist` |
+### Evidence
 
-### Release
+Every tool that produces an artifact, a command log, or a measurement reports it:
 
-| Tool | Key Arguments | Creates / Returns | Used By |
-|------|-------------|-------------------|---------|
-| `hf_generate_ci` | `targetDir`, `provider`, optional `workflow` | CI configuration file (GitHub Actions, GitLab CI, etc.) | `/hf-ship` |
-| `hf_generate_release_notes` | `targetDir`, `version`, optional `since` | Release notes with changelog | `/hf-ship` |
-| `hf_handoff` | `targetDir`, optional `includeVerification`, `format` | `handoff.md` with project summary | `/hf-handoff` |
-| `hf_compact_context` | `targetDir`, optional `includeHistory`, `maxSize` | Compact context bundle for session continuation | `/hf-handoff`, `@context-steward` |
+- the path (relative to the project root where practical),
+- an identifier when the artifact has one (`SPEC-0004`, `RUN-0001`, `TASK-0012`),
+- the status the evidence supports.
+
+The verification report links those paths, so a gate result and the artifact behind it stay connected across sessions. A command never claims a phase it cannot evidence; neither does a tool.
+
+### The contract test
+
+An automated check invokes every registry entry against a fixture project root and compares the declared arguments and result fields with what the code actually does. A wrong argument type, a field that does not exist, or an entry with no exercised outcome fails the build and names the tool.
+
+### Note on the count
+
+The PRD names 36 tools, and that list is the contract set the registry is checked against. The registry also holds six declared additions, so it carries **42 entries** in total:
+
+| Declared addition | Why it exists |
+|---|---|
+| `hf_begin_task` | Marks a task in progress and runs its target test, refusing to start when the test already passes |
+| `hf_record_attempt` | Runs the tests, parses the failures, and enforces the repair budget for one attempt |
+| `hf_complete_task` | Confirms the task is green, writes its evidence, and closes the task |
+| `hf_verify_project` | The aggregate verification path the `/hf-verify` command runs |
+| `hf_security_audit` | The read-only security scan that produces the `securityReviewPasses` evidence |
+| `hf_write_bdd` | Writes the behaviour feature file the `bddPasses` gate consumes |
+
+The first three replace `hf_implement_task`, which was never one of the PRD's 36; this page documents them in their own section as well. Every entry above is declared here, and the inventory check fails if an entry appears in the registry without a declaration here.
 
 ---
 
-## Stack and State Tools
+## The registry at a glance
 
-These four tools manage the foundation of every HyperFlow workflow: understanding what kind of project you are working with, and tracking where you are in the workflow.
+Thirty-six PRD entries, grouped by family, plus the six declared additions above. "Gate" names the quality gate this tool's evidence feeds; `—` means no gate depends on it.
+
+| Tool | Family | Purpose | Reads | Writes | Gate |
+|---|---|---|---|---|---|
+| `hf_detect_stack` | Detection | Identify languages, frameworks, package manager, test runners, build tools | Manifests, lockfiles, config files | — (evidence paths in the result) | `stackKnown` |
+| `hf_prompt_for_stack` | Detection | Turn a failed detection into a stack question | State, detection result | `.hyperflow/questions/Q-*.md` | — (answers `stackKnown`) |
+| `hf_detect_project_conventions` | Detection | Read the project's folder, naming, import, and test conventions | Directory tree, sample sources | — | — |
+| `hf_read_state` | State | Read the workflow state | `.hyperflow/state.json` | — | — |
+| `hf_write_state` | State | Write selected state fields, never the phase | `.hyperflow/state.json` | `state.json`, `audit.log`, backup | — |
+| `hf_update_task` | State | Change one task's status | `.hyperflow/tasks.json` | `tasks.json` | — |
+| `hf_ingest_prd` | PRD | Read a PRD, index its sections, extract a summary | The PRD source | `prd/source.md`, `prd/index.json`, `prd/extracted-summary.md` | — |
+| `hf_atomize_prd` | PRD | Break the PRD into atomic specs, questions, and decisions | Ingested PRD and sections | `specs/SPEC-*`, `questions/Q-*`, `decisions/DEC-*` | `specsAtomic` |
+| `hf_write_atomic_spec` | Spec | Write one spec artifact | `specs/` | One `SPEC-*.md` | — |
+| `hf_write_atomic_question` | Spec | Write one question artifact | `questions/` | One `Q-*.md` | — |
+| `hf_write_atomic_decision` | Spec | Write one decision artifact | `decisions/` | One `DEC-*.md` | — |
+| `hf_resolve_question` | Spec | Record a question's answer and link the decision | The question, specs, decisions | Updated `Q-*`, linked `DEC-*` | `openQuestionsResolved` |
+| `hf_validate_specs` | Spec | Check specs, questions, and decisions for completeness | `specs/`, `questions/`, `decisions/` | — | `specsAtomic` |
+| `hf_write_plan` | Planning | Write a plan version, architecture, contracts, and re-plan comparison | Specs, questions, decisions, active plan | `plans/PLAN-*`, `architecture/ARCH-*`, `contracts/*`, comparison | — |
+| `hf_validate_plan` | Planning | Check a plan maps to specs and has no unresolved stack question | The plan, specs, questions | — | — (checks what `planApproved` requires) |
+| `hf_activate_plan` | Planning | Make a confirmed plan the active one | The plan, approval record | `active-plan.md`, `state.json` | `planApproved` |
+| `hf_write_tasks` | Task | Generate the dependency-aware task graph and DAG | Active plan | `tasks.json`, `task-dag.mmd` | `tasksAtomic` |
+| `hf_next_task` | Task | Select the next eligible task and report why | `tasks.json`, spec links | — | — |
+| `hf_select_tests` | Testing | Select test tooling, commands, and the browser slot; write the gates | Stack, conventions, manifests | `test-map.json`, `quality-gates.json` | `testsExist` |
+| `hf_generate_test_command` | Testing | Emit the command that runs a task's tests | Test map, task | — | — (reads the `testsExist` map) |
+| `hf_run_tests` | Testing | Run a test command and record the run | Test map, command | `verification/*.log` | `unitTestsPass` |
+| `hf_run_lint` | Testing | Run the configured lint command | `test-map.json` | `verification/lint.log` | `lintPasses` |
+| `hf_run_typecheck` | Testing | Run the configured typecheck command | `test-map.json` | `verification/typecheck.log` | `typecheckPasses` |
+| `hf_run_coverage` | Testing | Run coverage, parse the percentage, compare it to the threshold | `test-map.json`, gate config | `verification/coverage.json` | `coverageMinimum` |
+| `hf_parse_failures` | Testing | Compress a failure log into an actionable summary | A run result or log text | — | — |
+| `hf_run_bdd` | Testing | Run the configured BDD suite | Test map, command | `verification/bdd.log` | `bddPasses` |
+| `hf_run_fuzz` | Fuzz | Run a smoke, targeted, or deep fuzz pass | Fuzz harness, command | `verification/fuzz.log`, run record | `fuzzSmokePasses` |
+| `hf_run_ablation` | Ablation | Disable a behaviour, run the tests, restore the source | Target source, test command | Ablation record, patch backup | `ablationSensitive` |
+| `hf_score_quality` | Quality | Score the project from recorded evidence | Quality report, tasks, fuzz, ablation, drift | `quality-score.json` | — |
+| `hf_detect_spec_drift` | Quality | Find implementation, tests, or contracts not covered by a spec | Tasks, source, tests, contracts | `drift/spec-drift.json` | `specDrift` |
+| `hf_detect_behavior_drift` | Quality | Find behaviour changes a refactor was not allowed to make | Baseline, changed files, tests | `drift/behavior-drift.json` | `behaviorDriftForRefactor` |
+| `hf_generate_ci` | Release | Generate CI configuration from the stack and gates | Stack, gate config | `.hyperflow/ci/*` | — |
+| `hf_generate_release_notes` | Release | Write release, rollback, migration, and observability artifacts | State, tasks, decisions | `release.md`, `rollback.md`, checklists | — |
+| `hf_compact_context` | Context | Assemble the minimum context a task needs | State, tasks, specs, plan, diffs | — | — |
+| `hf_handoff` | Context | Write the continuation summary | State, tasks, decisions, quality report | `.hyperflow/handoff.md` | — |
+| `hf_doctor` | Release | Check the installation, configuration, and artifacts, with measured counts | Install tree, config, state, test map | — | — |
+
+---
+
+## Reading a tool entry
+
+Every entry below uses the same five fields:
+
+- **Purpose** — what it does, in one sentence.
+- **Arguments** — the declared inputs. `?` marks an optional argument.
+- **Result** — the payload fields beside the envelope.
+- **Refuses** — the conditions that produce a refusal instead of work.
+- **Evidence** — what the result points at, and where it lives.
+
+Common to all of them: `targetDir` is the resolved project root, results carry the envelope described above, and nothing writes outside the root or the owning repository.
+
+---
+
+## Detection tools
+
+Detection answers "what is this project" without asking, and asks only when the answer is not there.
 
 ### `hf_detect_stack`
 
-**Purpose**: Automatically determine the technology stack of a project by inspecting files, configuration, and directory structure.
-
-**What it reads**: The project directory (`targetDir`). It scans for `package.json`, `Cargo.toml`, `go.mod`, `requirements.txt`, `pom.xml`, and other stack indicators.
-
-**What it returns**: A structured report containing:
-
-- `status`: `"detected"` or `"unknown"`
-- `languages`: Array of detected programming languages
-- `frameworks`: Array of detected frameworks
-- `packageManager`: The package manager or build tool
-- `testRunners`: Detected test frameworks
-- `linters`: Tools matching `/eslint|lint/i`
-- `typecheck`: Tool matching `/typescript|typecheck|tsc/i`, or `null`
-- `ci`: Always `null` at detection time (configured later)
-- `requiresUserStackInput`: `true` when status is `"unknown"`
-- `evidence`: What files led to each conclusion
-- `questions`: Follow-up questions for ambiguous stacks
-
-**Used by**: `/hf-init` command, `@hyper-conductor` agent.
-
-**Example return value**:
-
-```json
-{
-  "status": "detected",
-  "languages": ["TypeScript"],
-  "frameworks": ["Node.js", "Express"],
-  "packageManager": "npm",
-  "testRunners": ["vitest"],
-  "linters": ["eslint"],
-  "typecheck": "tsc",
-  "ci": null,
-  "requiresUserStackInput": false,
-  "evidence": { "package.json": "dependencies include express" },
-  "questions": []
-}
-```
+**Purpose.** Detect the language, framework, package manager, test runners, build tools, and the CI and container tooling the project already uses.
+**Arguments.** `targetDir`.
+**Result.** `status` (`detected` or `unknown`), `languages`, `frameworks`, `packageManager`, `testRunners`, `buildTools`, `missingDependencies`, `evidence` (the manifest or config files that proved each finding), and `questions` (what could not be determined).
+**Refuses.** Argument and path violations only. An undetected stack is a `status: "unknown"` result, not an error — the workflow asks a question instead of failing.
+**Evidence.** The evidence list names the files the detection rested on. Nothing is written.
 
 ### `hf_prompt_for_stack`
 
-**Purpose**: Record user-provided stack information when automatic detection fails or returns ambiguous results.
+**Purpose.** Ask for the stack when detection cannot establish one, as a recorded question rather than a chat prompt.
+**Arguments.** `targetDir`.
+**Result.** `id`, `path`, `title` of the written question.
+**Refuses.** Argument and path violations only. It does not treat an unknown stack as a failure.
+**Evidence.** One `Q-*.md` under `.hyperflow/questions/`, blocking the specs and plan that depend on the answer. The question covers language, backend, frontend, runtime, package manager, database, API style, deployment target, and testing preference.
 
-**What it reads**: Existing `.hyperflow/state.json` to preserve current workflow state.
+### `hf_detect_project_conventions`
 
-**What it writes**: A complete state object with the user-provided stack details saved into `.hyperflow/state.json`.
+> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
-**Key arguments**:
+**Purpose.** Read how this project already does things, so generated tests and code follow it instead of a house style.
+**Arguments.** `targetDir`.
+**Result.** `folders`, `sourceFolders`, `testFolders`, `testFilePatterns`, `importStyles`, `namingConventions`, `packageLayout`.
+**Refuses.** Argument and path violations only. A project with no recognisable convention returns empty lists rather than guessed ones.
+**Evidence.** Nothing is written; the result is input to `hf_select_tests` and to the writing skills.
 
-- `targetDir`: Project directory
-- `language`: Primary language (required)
-- `runtime`: Primary runtime or platform (required)
-- `packageManager`: Package manager or build tool (required)
-- `backendFramework`, `frontendFramework`, `database`, `apiStyle`, `deploymentTarget`, `testingPreference`: All optional
+---
 
-**What it returns**: Confirmation that the stack was saved, including the new phase (`STACK_SELECTED`) and stack status (`"selected"`).
+## State tools
 
-**Used by**: `/hf-init` when `hf_detect_stack` returns `requiresUserStackInput: true`.
-
-**Important**: This tool constructs a full state object from scratch if none exists, initializing all required fields including `approvals`, `artifactCounters`, and `metrics`. It preserves existing state values when updating.
+State is the workflow's memory, kept in committable files under `.hyperflow/`.
 
 ### `hf_read_state`
 
-**Purpose**: Read the current HyperFlow workflow state from `.hyperflow/state.json`.
-
-**What it reads**: `.hyperflow/state.json` in the target directory.
-
-**What it returns**: The complete state object, or `null` if the state file does not exist.
-
-**Used by**: Nearly every command and agent. Before making decisions, the LLM reads state to know the current phase, active plan, current task, and stack status.
-
-**State shape**: The state includes `version`, `phase`, `createdAt`, `updatedAt`, `project` (name, root, languages, frameworks, packageManager, ci, stackStatus), `activePlanId`, `currentTaskId`, `approvals`, `artifactCounters`, `gates`, and `metrics`.
+**Purpose.** Read the current workflow state.
+**Arguments.** `targetDir`.
+**Result.** `state` — `version`, `phase`, `project`, `activePlanId`, `currentTaskId`, `approvals`, `gates`, `metrics` — or `null` when the project has no state yet.
+**Refuses.** A state file that exists but cannot be parsed and could not be recovered is a refusal naming the path; it is never reported as an empty state, because "no state" and "corrupt state" lead to different next actions.
+**Evidence.** The state path and its schema version.
 
 ### `hf_write_state`
 
-**Purpose**: Update selected fields in `.hyperflow/state.json` while preserving all other state data.
+**Purpose.** Write the state fields a workflow step legitimately owns.
+**Arguments.** `targetDir`, plus any of `project`, `activePlanId`, `currentTaskId`, `approvals`, `gates`, `metrics`. There is no `phase` argument.
+**Result.** `state` (the stored state) and `auditEvent`.
+**Refuses.** A payload containing `phase` — refused, nothing written, the kernel named as the required path. A payload that fails the state schema. A missing state file. A lock held by another live process.
+**Evidence.** `.hyperflow/state.json`, the prior version kept as a backup, and an `audit.log` event.
 
-**What it reads**: The existing state file.
+### `hf_update_task`
 
-**What it writes**: The updated state file with only the specified fields changed.
+> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
-**Key arguments**:
-
-- `targetDir`: Project directory
-- `phase`: One of 19 workflow phases (optional)
-- `currentTaskId`: Task ID like `TASK-0001` (optional)
-- `activePlanId`: Plan ID like `PLAN-0001` (optional)
-- `stackStatus`: `"unknown"`, `"detected"`, or `"selected"` (optional)
-
-**What it returns**: The updated phase, timestamp, current task ID, active plan ID, and stack status.
-
-**Error handling**: If the state file does not exist, it returns an error message: "HyperFlow state is not initialized. Run /hf-init first."
-
-**Used by**: State transitions across all workflow phases. Every command that advances the workflow uses this tool.
+**Purpose.** Change one task's status without rewriting the graph.
+**Arguments.** `targetDir`, `taskId`, `status` (one of `pending`, `in_progress`, `blocked`, `failed`, `passed`, `skipped`), `reason?`.
+**Result.** `task` (the updated task) and `status`.
+**Refuses.** An unknown task id. A status outside the six the PRD permits. A blocked task whose blocker has not been cleared, when the request is to unblock it without a recorded reason. A payload carrying a workflow phase, which is not this tool's business.
+**Evidence.** `.hyperflow/tasks.json` after the atomic write, with the previous version backed up.
 
 ---
 
-## PRD Ingestion Tools
+## PRD and specification tools
 
-Product Requirement Documents (PRDs) are the starting point for many HyperFlow workflows. These two tools convert a raw markdown PRD into structured, traceable artifacts.
+A PRD becomes a set of small, addressable artifacts — not a summary the model paraphrases later.
 
 ### `hf_ingest_prd`
 
-**Purpose**: Parse a PRD markdown file into structured sections and create a PRD index for traceability.
-
-**What it reads**: The PRD markdown file at `prdPath`.
-
-**What it creates**: A PRD summary and index in `.hyperflow/prd/`.
-
-**Key arguments**:
-
-- `prdPath`: Path to the PRD markdown file
-- `targetDir`: Target directory for HyperFlow artifacts
-- `allowExternalPrd`: Whether to allow PRDs outside the project (default: `false`)
-
-**What it returns**:
-
-- `success`: Boolean
-- `sourcePath`: Absolute path to the source PRD
-- `sections`: Number of sections parsed
-- `summaryPath`: Path to the generated summary
-- `indexPath`: Path to the generated index
-
-**Used by**: `/hf-load-prd` command, `@prd-ingestor` agent.
-
-**Traceability**: The index created by this tool links every section back to the original PRD, so specifications created later can reference their source.
+**Purpose.** Read a PRD document, index its sections, and extract a summary that later steps can cite.
+**Arguments.** `targetDir`, `prdPath`, `allowExternalPrd?`.
+**Result.** `sourcePath`, `sourceRelativePath`, `sections` (id, title, level, line range), `summaryPath`, `indexPath`, `raw`.
+**Refuses.** A path outside the project (or outside the registered repositories) when external ingestion is not allowed. A missing or unreadable file. A document with no identifiable sections.
+**Evidence.** `.hyperflow/prd/source.md`, `.hyperflow/prd/index.json`, `.hyperflow/prd/extracted-summary.md`.
 
 ### `hf_atomize_prd`
 
-**Purpose**: Break an ingested PRD into atomic artifacts: specifications, questions, and decisions.
-
-**What it reads**: The parsed PRD sections from `hf_ingest_prd`.
-
-**What it creates**: Individual markdown files in `.hyperflow/specs/`, `.hyperflow/questions/`, and `.hyperflow/decisions/`.
-
-**Key arguments**:
-
-- `targetDir`: Target directory containing the ingested PRD
-- `sourcePath`: Absolute path to the original PRD file
-- `sourceRelativePath`: Relative path from project root to PRD
-- `raw`: Raw PRD content
-- `sections`: Parsed PRD sections (array of objects with `id`, `title`, `level`, `content`, `source`)
-
-**What it returns**:
-
-- `success`: Boolean
-- `specsCreated`: Number of specifications created
-- `questionsCreated`: Number of questions created
-- `decisionsCreated`: Number of decisions created
-- `specIds`, `questionIds`, `decisionIds`: Arrays of generated IDs
-- `validation`: Validation results for the atomization
-
-**Used by**: `/hf-load-prd` command, `@spec-architect` agent.
-
-**Atomization strategy**: The tool analyzes each PRD section and decides whether it represents a spec (something to build), a question (something ambiguous), or a decision (something already resolved). Each artifact gets a unique ID and frontmatter linking it back to the source PRD section.
-
----
-
-## Specification Tools
-
-Specifications are the atomic building blocks of HyperFlow planning. These tools create, validate, and resolve the artifacts that live in `.hyperflow/specs/`, `.hyperflow/questions/`, and `.hyperflow/decisions/`.
+**Purpose.** Break the ingested PRD into atomic specs, open questions, and decisions in one pass.
+**Arguments.** `targetDir`, `sourcePath`, `sourceRelativePath`, `sections`, `raw` — accepts an ingest result unchanged.
+**Result.** `specs`, `questions`, `decisions` (each `{ id, path, title, source }`), `index`, `validation`.
+**Refuses.** Sections that were never ingested. A spec it cannot write with required content. It refuses rather than silently dropping a section, because a dropped requirement is invisible later.
+**Evidence.** Each written `SPEC-*`, `Q-*`, and `DEC-*` path, plus the validation result over the set.
 
 ### `hf_write_atomic_spec`
 
-**Purpose**: Create a single atomic specification file with proper frontmatter and traceability.
-
-**What it creates**: A `SPEC-XXXX.md` file in `.hyperflow/specs/`.
-
-**Key arguments**:
-
-- `targetDir`: Target directory for artifacts
-- `title`: Specification title (required)
-- `type`: One of `feature`, `bugfix`, `refactor`, `constraint`, `non_goal`, `quality` (optional)
-- `source`: Source reference like `prd.md#section-id` (optional)
-- `acceptanceCriteria`: Array of acceptance criteria strings (optional)
-- `edgeCases`: Array of edge case descriptions (optional)
-- `relatedQuestions`: IDs of related questions (optional)
-- `relatedDecisions`: IDs of related decisions (optional)
-- `body`: Full specification body content (optional)
-
-**What it returns**:
-
-- `success`: Boolean
-- `id`: Generated spec ID (e.g., `SPEC-0001`)
-- `path`: File path to the created spec
-- `title`: The spec title
-
-**Used by**: `/hf-spec` command, `@spec-architect` agent.
-
-**Frontmatter**: Each spec file includes YAML frontmatter with `id`, `title`, `type`, `source`, `createdAt`, `status`, and related artifact IDs.
+**Purpose.** Write exactly one spec artifact with its frontmatter and body.
+**Arguments.** `targetDir`, `title`, `type?`, `source?`, `acceptanceCriteria?`, `edgeCases?`, `relatedQuestions?`, `relatedDecisions?`, `body?`.
+**Result.** `id`, `path`, `title`, `source`.
+**Refuses.** A title that identifies an existing spec, when the call would overwrite it. A related question or decision that does not exist. A spec body with no content beyond frontmatter.
+**Evidence.** One `specs/SPEC-*.md` file, with the prior version backed up if the id already existed.
 
 ### `hf_write_atomic_question`
 
-**Purpose**: Create an atomic question file to track ambiguities that block planning or implementation.
-
-**What it creates**: A `Q-XXXX.md` file in `.hyperflow/questions/`.
-
-**Key arguments**:
-
-- `targetDir`: Target directory for artifacts
-- `title`: Question title (required)
-- `reason`: Why this question matters (optional)
-- `blocks`: IDs of artifacts this question blocks (optional)
-- `body`: Full question description (optional)
-
-**What it returns**:
-
-- `success`: Boolean
-- `id`: Generated question ID (e.g., `Q-0001`)
-- `path`: File path to the created question
-- `title`: The question title
-
-**Used by**: `/hf-clarify` command, `@spec-architect` agent.
-
-**Blocking semantics**: Questions can explicitly block specifications. The workflow kernel prevents phase transitions (like moving from `SPEC_DRAFTED` to `PLAN_DRAFTED`) while blocked questions exist.
+**Purpose.** Write exactly one question artifact.
+**Arguments.** `targetDir`, `title`, `reason?`, `blocks?`, `body?`.
+**Result.** `id`, `path`, `title`, `source`.
+**Refuses.** A `blocks` entry naming an artifact that does not exist. An empty title.
+**Evidence.** One `questions/Q-*.md` with `status: unresolved`.
 
 ### `hf_write_atomic_decision`
 
-**Purpose**: Create an atomic decision file to record explicit product or technology choices.
-
-**What it creates**: A `DEC-XXXX.md` file in `.hyperflow/decisions/`.
-
-**Key arguments**:
-
-- `targetDir`: Target directory for artifacts
-- `title`: Decision title (required)
-- `context`: What led to this decision (optional)
-- `decision`: What was decided (optional)
-- `consequences`: Array of consequence descriptions (optional)
-- `relatedSpecs`: IDs of related specifications (optional)
-- `resolvedQuestions`: IDs of questions this decision resolves (optional)
-- `body`: Full decision description (optional)
-
-**What it returns**:
-
-- `success`: Boolean
-- `id`: Generated decision ID (e.g., `DEC-0001`)
-- `path`: File path to the created decision
-- `title`: The decision title
-
-**Used by**: `/hf-clarify` command, `@spec-architect` agent.
+**Purpose.** Write exactly one decision artifact and its links.
+**Arguments.** `targetDir`, `title`, `context?`, `decision?`, `consequences?`, `relatedSpecs?`, `resolvedQuestions?`, `body?`.
+**Result.** `id`, `path`, `title`, `source`.
+**Refuses.** A referenced spec or question that does not exist. A decision that contradicts an accepted one without naming it as superseded.
+**Evidence.** One `decisions/DEC-*.md`; when it supersedes an earlier decision, both records name the link.
 
 ### `hf_resolve_question`
 
-**Purpose**: Convert an open question into an accepted decision.
-
-**What it reads**: The question file (`Q-XXXX.md`) and any linked specifications.
-
-**What it creates**: A new decision file and updates linked specifications to reference the resolution.
-
-**Key arguments**:
-
-- `targetDir`: Target directory containing artifacts
-- `questionId`: Question ID to resolve (e.g., `Q-0001`)
-- `decision`: The decision text that resolves the question
-- `context`: Additional context (optional)
-- `consequences`: Consequences of the decision (optional)
-
-**What it returns**:
-
-- `success`: Boolean
-- `questionId`: The resolved question ID
-- `decisionId`: The new decision ID
-- `decisionPath`: Path to the new decision file
-- `linkedSpecs`: IDs of specifications that were updated
-
-**Used by**: `/hf-clarify` command.
-
-**Workflow impact**: Resolving a question may unblock specifications and allow the workflow to advance to planning.
+**Purpose.** Record an answer to a question, link the decision it produced, and update what the question blocked.
+**Arguments.** `targetDir`, `questionId`, `answer`, `rationale?`.
+**Result.** `ok`, `questionId`, `decisionId`, `affectedSpecs`.
+**Refuses.** An empty answer — resolving without an answer is the failure mode this tool exists to prevent. An unknown question id. A question already resolved by a different decision.
+**Evidence.** The updated `Q-*.md` (`status`, `answer`, `resolved_by`), the linked `DEC-*.md`, and the ids of the specs whose status changed.
 
 ### `hf_validate_specs`
 
-**Purpose**: Check all specifications in `.hyperflow/specs/` for completeness and correctness.
+**Purpose.** Check that the specification set is complete enough to plan against.
+**Arguments.** `targetDir`.
+**Result.** `ok`, `specCount`, `errors`, `warnings`.
+**Refuses.** Argument and path violations only. An invalid set is a reported validation result with `ok: false` and named errors, not a refusal — the caller needs the list.
+**Evidence.** Each error names the spec or question it concerns. Nothing is written.
 
-**What it reads**: All `SPEC-*.md` files in `.hyperflow/specs/`.
-
-**What it returns**:
-
-- `success` / `valid`: Boolean indicating whether all specs pass validation
-- `errors`: Array of error descriptions
-- `warnings`: Array of warning descriptions
-- `specCount`: Number of specifications checked
-
-**Validation checks**: Required fields, testability (acceptance criteria present), proper formatting, valid frontmatter, and traceability links.
-
-**Used by**: `/hf-spec` command, `@spec-architect` agent.
+Checks: every spec has a title, a type, a status, and acceptance criteria or a recorded reason it has none; open questions are separated from resolved ones; decisions are linked where they apply.
 
 ---
 
-## Planning Tools
-
-Once specifications are confirmed, planning tools map them to implementation tasks.
+## Planning tools
 
 ### `hf_write_plan`
 
-**Purpose**: Generate a technical plan from confirmed specifications.
-
-**What it reads**: All confirmed specs, decisions, and the current state.
-
-**What it creates**: A `PLAN-XXXX.md` file in `.hyperflow/plans/`.
-
-**Key arguments**:
-
-- `targetDir`: Target directory containing artifacts
-- `title`: Plan title (optional)
-- `feedback`: Feedback from a previous plan iteration, used for replanning (optional)
-- `relatedDecisionIds`: IDs of decisions that inform this plan (optional)
-
-**What it returns**:
-
-- `success`: Boolean (based on validation)
-- `planId`: Generated plan ID (e.g., `PLAN-0001`)
-- `path`: File path to the created plan
-- `validation`: Validation results
-
-**Used by**: `/hf-plan` command, `@planning-master` agent.
-
-**Plan content**: The plan maps each specification to implementation tasks, identifies dependencies, estimates complexity, and defines the order of work.
+**Purpose.** Write a plan version — architecture, contracts, and, on a re-plan, the comparison against the version it replaces.
+**Arguments.** `targetDir`, `title?`, `feedback?`, `relatedDecisionIds?`.
+**Result.** `id`, `path`, `validation`, and `comparison` on a re-plan.
+**Refuses.** A plan that does not map to the spec set. A re-plan that cannot produce its comparison — the failure is reported, the active plan is unchanged, and the new version is not presented as usable. Feedback that contradicts an accepted decision without a supersede record.
+**Evidence.** `plans/PLAN-*.md`, `architecture/ARCH-*.md`, `contracts/*`, and on a re-plan, the comparison artifact. The predecessor is recorded by id and left untouched.
 
 ### `hf_validate_plan`
 
-**Purpose**: Validate a plan for coverage, consistency, and feasibility.
-
-**What it reads**: The plan file and all linked specifications.
-
-**What it returns**:
-
-- `success` / `valid`: Boolean
-- `coverage`: Coverage metrics (specs mapped to tasks)
-- `errors`: Array of error descriptions
-- `warnings`: Array of warning descriptions
-- `unmappedSpecs`: IDs of specifications not covered by any task
-
-**Validation checks**: Every spec must be mapped to at least one task. No orphaned tasks should exist. Dependencies must form a valid DAG.
-
-**Used by**: `/hf-plan` command, `@planning-master` agent.
+**Purpose.** Check a plan against the specs and the recorded decisions.
+**Arguments.** `targetDir`, `planId`.
+**Result.** `ok`, `planId`, `coverage`, `errors`, `warnings`, `unmappedSpecs`.
+**Refuses.** An unknown plan id. Otherwise it reports `ok: false` with named problems: a spec the plan does not cover, a missing risk or dependency list, an unresolved stack question, a test strategy that cannot be executed.
+**Evidence.** The errors and the spec-coverage number. Nothing is written.
 
 ### `hf_activate_plan`
 
-**Purpose**: Make a plan version the current working plan.
-
-**What it reads**: The plan file and current state.
-
-**What it writes**: Updates state to `PLAN_CONFIRMED` and sets `activePlanId`.
-
-**Key arguments**:
-
-- `targetDir`: Target directory containing artifacts
-- `planId`: Plan ID to activate
-
-**What it returns**:
-
-- `success` / `activated`: Boolean
-- `planId`: The activated plan ID
-- `previousPlanId`: The previously active plan, if any
-- `activePlanPath`: Path to the activated plan file
-- `validation`: Validation results
-
-**Used by**: `/hf-plan` and `/hf-replan` commands.
-
-**Immutability**: Once activated, the plan file itself is not modified. Replanning creates a new `PLAN-XXXX.md` file and activates it instead.
+**Purpose.** Make a confirmed plan the active one, recording the approval that authorised it.
+**Arguments.** `targetDir`, `planId`.
+**Result.** `ok`, `planId`, `previousPlanId`, `activePlanPath`, `validation`.
+**Refuses.** A plan that does not validate. A plan with no recorded approval or explicit confirmation — the previously active plan stays in force. A `planId` that is not the version the user confirmed.
+**Evidence.** `.hyperflow/active-plan.md`, the approval record in `state.json`, and the audit event naming the superseded plan.
 
 ---
 
-## Task Tools
-
-Task tools bridge planning and implementation by creating an executable dependency graph.
+## Task tools
 
 ### `hf_write_tasks`
 
-**Purpose**: Generate a task dependency graph from the active plan.
+**Purpose.** Generate the task graph from the active plan: one atomic task per unit of work, with dependencies, expected tests, and expected files.
+**Arguments.** `targetDir`.
+**Result.** `ok`, `path`, `dagPath`, `planId`, `tasks`, `validation`.
+**Refuses.** A task that depends on an unknown task, and a dependency cycle — the offending ids are named and the previous graph is preserved. A plan that is not active. A task with no done condition or no expected test type.
+**Evidence.** `.hyperflow/tasks.json`, `.hyperflow/task-dag.mmd`, and the validation result.
 
-**What it reads**: The active plan and all linked specifications.
-
-**What it creates**: A `tasks.json` file with parallelization hints and dependency chains.
-
-**Key arguments**:
-
-- `targetDir`: Target directory containing artifacts
-- `planId`: Plan ID to generate tasks from (uses active plan if not specified)
-
-**What it returns**:
-
-- `success`: Boolean
-- `taskCount`: Total number of tasks
-- `tasks`: Array of task summaries (`id`, `title`, `status`)
-- `readyCount`: Number of tasks with no unmet dependencies
-- `blockedCount`: Number of tasks blocked by dependencies
-
-**Task statuses**: `ready` (can start), `blocked` (dependencies pending), `in_progress`, `completed`, `failed`.
-
-**Used by**: `/hf-tasks` command, `@task-slicer` agent.
+Missing dependency data is a refusal, not an assumption: a graph whose tasks carry no dependencies cannot be scheduled safely, because "no dependency recorded" is not the same as "independent".
 
 ### `hf_next_task`
 
-**Purpose**: Select the highest-priority ready task for implementation.
-
-**What it reads**: `tasks.json` and the current state.
-
-**What it returns**:
-
-- `success`: Boolean
-- `taskId`: The selected task ID
-- `title`: Task title
-- `priority`: Task priority
-- `specIds`: Related specification IDs
-- `notes`: Context and acceptance criteria for the task
-
-If no ready tasks exist, it returns `success: false` with a message explaining why (all complete or all blocked).
-
-**Used by**: `/hf-next`, `/hf-implement`, `/hf-loop` commands, `@build-engineer` agent.
-
-**Selection algorithm**: Tasks are sorted by priority and dependency depth. The first ready task with the highest priority is returned.
+**Purpose.** Select the next eligible task and explain the selection.
+**Arguments.** `targetDir`.
+**Result.** `ok`, `task` (or `null`), `ready`, `blocked`, `reason`.
+**Refuses.** No task graph. It reports an empty selection with the blockers of the remaining tasks rather than selecting a task whose dependencies are incomplete.
+**Evidence.** The reason string names the dependency, priority, risk, and testability facts behind the choice. Nothing is written; the lifecycle tools own task state.
 
 ---
 
-## Testing Tools
+## The task lifecycle
 
-Testing is one of the largest tool categories because HyperFlow enforces quality at multiple levels. These tools handle everything from framework selection to fuzz testing.
+> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
+
+Implementation is three tools, not one. The model performs the edits between calls; the tools own the red-phase record, the attempt count, and the evidence.
+
+This trio replaces a single implementation tool. A host tool call cannot supply JavaScript callbacks, so one tool cannot both hold the repair loop and hand control back to the model for each edit; three tools can, and each one's contract is checkable on its own.
+
+### `hf_begin_task`
+
+**Purpose.** Start a task only when there is failing behaviour to implement.
+**Arguments.** `targetDir`, `taskId?`.
+**Result.** `task`, `context` (the compact context pack), `testCommand`, `red` (the failing run), `attempts` (0 of 3).
+**Refuses.** The targeted test already passes — there is no failing behaviour to prove, so implementation must not start. The task's dependencies are incomplete. The plan is not approved. The stack is unknown. A declared dependency installation has no approval.
+**Evidence.** The red run's log path, `currentTaskId` and `in_progress` status in `tasks.json`, and an audit event. No application code is written.
+
+### `hf_record_attempt`
+
+**Purpose.** Record one repair attempt and enforce the budget.
+**Arguments.** `targetDir`, `taskId?`, `summary?`, `changedFiles?`.
+**Result.** `attempt` (1–3), `remaining`, `result` (the test run), `failure` (compressed summary), `budgetExhausted`.
+**Refuses.** An attempt recorded before `hf_begin_task` — there is no red phase to repair against. A fourth attempt: the task is marked `blocked` with the compressed failure summary, and further attempts are refused until it is unblocked.
+**Evidence.** The run log under `.hyperflow/verification/`, the attempt counter, the `blocked` status when the budget runs out, and a `task.repair` telemetry event.
+
+### `hf_complete_task`
+
+**Purpose.** Mark a task done, with proof that it was red before it was green.
+**Arguments.** `targetDir`, `taskId?`, `changedFiles?`, `summary?`.
+**Result.** `task`, `green` (the passing run), `related` (the related suite), `evidencePath`.
+**Refuses.** No recorded failing attempt for the current task — completion without red-phase evidence is exactly the claim this tool refuses to make. A related suite that fails. A green run whose command is not the targeted test, which would mean the evidence proves something else.
+**Evidence.** The green and related run logs, the evidence record, `tasks.json` status, and the handoff update the command performs.
+
+### Red-before-green, and the budget
+
+| Rule | Behaviour |
+|---|---|
+| Begin refuses green | A target test that already passes means nothing is being implemented; the call is refused and no code changes. |
+| Edits happen between calls | The model writes the test and the implementation; the tools run tests and record what happened. |
+| Completion needs red | `hf_complete_task` refuses unless a failing attempt is recorded for this task. |
+| Three attempts, then blocked | Attempts are bounded at three per task. A fourth is refused; the task is marked `blocked` with a compressed failure summary. |
+| No phase writes | The tools record task state and evidence. The command asks the kernel for the phase transition. |
+
+---
+
+## Testing tools
 
 ### `hf_select_tests`
 
-**Purpose**: Detect the appropriate test framework and libraries for the project stack.
-
-**What it reads**: The project directory to determine stack.
-
-**What it returns**:
-
-- `success` / `ok`: Boolean
-- `framework`: Selected test framework name
-- `command`: Test command to run
-- `configPath`: Path to test configuration file
-- `dependencies`: Required test dependencies
-- `coverageCommand`: Command for coverage analysis
-- `typecheckCommand`: Command for type checking
-- `lintCommand`: Command for linting
-
-**Used by**: `/hf-testmap` command, `@test-strategist` agent.
-
-**Auto-detection**: The tool inspects `package.json`, existing config files, and source file patterns to determine whether to use Vitest, Jest, Mocha, pytest, Go test, Cargo test, or another framework.
+**Purpose.** Choose the tooling the project should use, preferring what is already there, and write the executable commands and gate configuration.
+**Arguments.** `targetDir`.
+**Result.** `ok`, `path`, `qualityGatesPath`, `testMap` (`language`, `framework`, `packageManager`, `unit`, `integration`, `bdd`, `property`, `fuzz`, `coverage`, `lint`, `typecheck`, `browser`, `commands`, `missingDependencies`), `recommendations`.
+**Refuses.** An unknown stack — the stack must be detected or supplied first. A selected runner that cannot be invoked is written with an explicit "requires setup" marker instead of being reported as ready.
+**Evidence.** `.hyperflow/test-map.json` and `.hyperflow/quality-gates.json`. Missing dependencies are listed, never installed.
 
 ### `hf_generate_test_command`
 
-**Purpose**: Build a test command tailored to a specific task or the entire project.
-
-**What it reads**: Project stack and optionally a task definition.
-
-**Key arguments**:
-
-- `targetDir`: Project directory
-- `taskId`: Optional task ID for task-specific command generation
-
-**What it returns**:
-
-- `success` / `ok`: Boolean
-- `command`: The generated test command
-- `reason`: Explanation of why this command was chosen
-
-**Used by**: `/hf-implement` command, `@build-engineer` agent.
+**Purpose.** Emit the command that runs this task's targeted tests.
+**Arguments.** `targetDir`, `taskId?` or `task?`.
+**Result.** `ok`, `command`, `reason`.
+**Refuses.** No test map. No resolvable task. A test kind the project has not configured — `command` is `null` and `reason` names the missing prerequisite rather than emitting a command that would fail confusingly.
+**Evidence.** The command string and the test-map entry it came from.
 
 ### `hf_run_tests`
 
-**Purpose**: Execute the test suite and capture results.
-
-**What it runs**: The project's tests, either auto-detected or specified by `command`.
-
-**Key arguments**:
-
-- `targetDir`: Project directory
-- `command`: Optional test command override
-- `taskId`: Optional task ID to associate results with
-
-**What it returns**:
-
-- `success` / `passed`: Boolean
-- `exitCode`: Process exit code
-- `summary`: Human-readable summary
-- `failures`: Array of failure details
-- `duration`: Test execution time in milliseconds
-
-**Used by**: `/hf-verify`, `/hf-implement` commands, `@build-engineer` agent.
-
-**Verification logging**: Results are recorded in `.hyperflow/verification/` for traceability.
+**Purpose.** Run a test command and record the run.
+**Arguments.** `targetDir`, `command`, `timeoutMs?`, `logName?`.
+**Result.** `command`, `exitCode`, `signal`, `durationMs`, `startedAt`, `finishedAt`, `stdout`, `stderr`, `logPath`.
+**Refuses.** A command that is empty or not permitted by the phase's shell rules. A timeout is a failed run with a log, not a refusal.
+**Evidence.** The log file under `.hyperflow/verification/`, linked from the result. A run that cannot even start reports `setup-required` with the reason.
 
 ### `hf_run_lint`
 
-**Purpose**: Run the project's linter.
-
-**What it runs**: Auto-detected lint command (e.g., `eslint`, `flake8`, `gofmt`).
-
-**What it returns**:
-
-- `success` / `passed`: Boolean
-- `exitCode`: Process exit code
-- `output`: Raw linter output
-- `summary`: Condensed summary
-
-**Used by**: `/hf-verify` command, `@review-sentinel` agent.
+**Purpose.** Run the configured lint command and record the verdict.
+**Arguments.** `targetDir`, `command?`.
+**Result.** `status` (`passed`, `failed`, `setup-required`), `gate`, `result`, `path`.
+**Refuses.** No configured lint command and none supplied — reported as `setup-required`, which is not a pass.
+**Evidence.** `verification/lint.log` and the gate record carrying the elapsed time.
 
 ### `hf_run_typecheck`
 
-**Purpose**: Run TypeScript type checking.
-
-**What it runs**: Auto-detected typecheck command (e.g., `tsc --noEmit`).
-
-**What it returns**:
-
-- `success` / `passed`: Boolean
-- `exitCode`: Process exit code
-- `output`: Raw typechecker output
-- `summary`: Condensed summary
-
-**Used by**: `/hf-verify` command, `@build-engineer` agent.
+**Purpose.** Run the configured typecheck command and record the verdict.
+**Arguments.** `targetDir`, `command?`.
+**Result.** `status`, `gate`, `result`, `path`.
+**Refuses.** No configured typecheck command and none supplied — `setup-required`.
+**Evidence.** `verification/typecheck.log` and the gate record.
 
 ### `hf_run_coverage`
 
-**Purpose**: Run test coverage analysis.
-
-**What it runs**: Auto-detected coverage command.
-
-**What it returns**:
-
-- `success` / `passed`: Boolean
-- `exitCode`: Process exit code
-- `output`: Raw coverage output
-- `summary`: Condensed summary
-
-**Used by**: `/hf-verify` command, `@test-strategist` agent.
-
-### `hf_run_bdd`
-
-**Purpose**: Execute BDD feature files.
-
-**What it runs**: BDD scenarios from `.feature` files.
-
-**Key arguments**:
-
-- `targetDir`: Project directory
-- `featurePath`: Optional specific feature file to run
-
-**What it returns**:
-
-- `success` / `passed`: Boolean
-- `scenarios`: Array of scenario results
-- `failures`: Array of failed scenarios
-- `summary`: Human-readable summary
-
-**Used by**: `/hf-verify` command, `@test-strategist` agent.
-
-### `hf_run_fuzz`
-
-**Purpose**: Run fuzz testing including property-based tests and smoke tests.
-
-**What it runs**: Fuzz tests with configurable mode and duration.
-
-**Key arguments**:
-
-- `targetDir`: Project directory
-- `mode`: `"smoke"`, `"property"`, or `"targeted"` (optional)
-- `duration`: Duration in seconds (default: 60)
-
-**What it returns**:
-
-- `success` / `passed`: Boolean
-- `runs`: Number of fuzz runs executed
-- `failures`: Array of fuzz failures
-- `duration`: Actual execution time
-- `summary`: Human-readable summary
-
-**Used by**: `/hf-fuzz` command, `@test-strategist` agent.
-
-### `hf_run_ablation`
-
-**Purpose**: Run ablation testing to measure test suite sensitivity.
-
-**What it does**: Mutates code in small ways and checks whether the test suite catches the mutation. If tests pass on mutated code, the tests are too weak.
-
-**Key arguments**:
-
-- `targetDir`: Project directory
-- `testCommand`: Optional test command override
-- `maxMutations`: Maximum mutations to try (default: 10)
-
-**What it returns**:
-
-- `success` / `completed`: Boolean
-- `mutations`: Total mutations attempted
-- `caught`: Mutations caught by tests
-- `missed`: Mutations not caught by tests
-- `sensitivity`: Sensitivity score (caught / mutations)
-- `summary`: Human-readable summary
-
-**Used by**: `/hf-ablate` command, `@ablation-analyst` agent.
+**Purpose.** Run coverage, parse the percentage from the output, and judge it against the configured threshold.
+**Arguments.** `targetDir`, `command?`.
+**Result.** `status`, `gate` (with `required`, `threshold`, and the measured percentage), `result`, `path`.
+**Refuses.** No configured coverage command — `setup-required`. Coverage that completed but yielded no parseable percentage does not pass: the reason is recorded and the raw output is kept.
+**Evidence.** `.hyperflow/verification/coverage.json` with the measured value and the threshold. The gate is non-required by default, so a below-threshold value blocks shipping only when the project marks it required.
 
 ### `hf_parse_failures`
 
-**Purpose**: Compress raw failure logs into a concise, actionable summary.
+**Purpose.** Compress a noisy failure log into the five facts a repair needs.
+**Arguments.** `result` (a test-run result) or `text` (raw log), `command?`.
+**Result.** `ok`, `summary`, `failures`, `command`, `files`, `assertions`, `likelyRootCause`, `suggestedNextAction`, `setupRequired`, `truncated`.
+**Refuses.** Nothing beyond unreadable input. It does not invent a root cause: when the log does not support one, `likelyRootCause` is `null` and `truncated` says whether the input was truncated.
+**Evidence.** None written; the summary is the evidence.
 
-**What it reads**: Raw log text (from any test, lint, typecheck, or verification tool).
+### `hf_run_bdd`
 
-**Key arguments**:
-
-- `log`: Raw failure log text
-- `maxSummaryLines`: Maximum lines in compressed output (default: 20)
-
-**What it returns**:
-
-- `failingCommand`: The command that failed, if detectable
-- `failingFiles`: Array of file paths mentioned in errors
-- `failingAssertions`: Array of assertion failure lines
-- `likelyCause`: Inferred cause category (missing module, syntax error, type error, timeout, assertion mismatch, lint failure, coverage failure, or unclear)
-- `suggestedFix`: Actionable suggestion based on the likely cause
-- `compressedLog`: Filtered relevant lines from the original log
-
-**Used by**: All testing and verification tools, `@build-engineer`, `@review-sentinel` agents.
-
-**Heuristics**: The tool uses regex patterns to extract file paths, identify assertion lines, and infer the likely cause from common error signatures. It supports output from npm, pnpm, yarn, bun, Vitest, Jest, pytest, Go test, Cargo test, tsc, and ESLint.
+**Purpose.** Run the configured BDD suite and record the scenario count and verdict.
+**Arguments.** `targetDir`, `command?`.
+**Result.** `status` (`passed`, `failed`, `setup-required`, `skipped`), `command`, `scenarios`, `result`, `path`, `details`.
+**Refuses.** No configured BDD suite — `setup-required`, listed separately from failures and never counted as a pass.
+**Evidence.** `verification/bdd.log` and the `bddPasses` gate record.
 
 ---
 
-## Quality Tools
+## Fuzz tools
 
-Quality tools assess the health of the project beyond simple pass/fail test results.
+### `hf_run_fuzz`
+
+**Purpose.** Feed generated inputs to the project's own fuzz target and record what happened.
+**Arguments.** `targetDir`, `mode?` (`smoke`, `targeted`, `deep`), `command?`, `seed?`, `runs?`, `timeoutMs?`, `approveDeep?`.
+**Result.** `ok`, `status`, `path`, `run` (`mode`, `seed`, `runs`, `failures`, reproducibility evidence with the case file and log path).
+**Refuses.** `deep` mode without the approval it requires. No fuzz target configured — `setup-required` with the missing prerequisite named.
+**Evidence.** `.hyperflow/verification/fuzz.log`, the generated case file, and a run record whose seed reproduces the run. Defaults are 100 runs for smoke, 1,000 for targeted, 10,000 for deep, with a 60-second timeout.
+
+---
+
+## Ablation tools
+
+### `hf_run_ablation`
+
+**Purpose.** Disable a behaviour, run the targeted tests, and record whether they noticed.
+**Arguments.** `targetDir`, `target`, `targetFile`, `find`, `replace`, `command?`, `timeoutMs?`.
+**Result.** `ok`, `status`, `path`, `run` (`mode`, `target`, `ablation`, `testsFailedAsExpected`, `meaningfulCoverage`, `restored`).
+**Refuses.** A target file outside the project. An empty `find` string. A mutation that leaves the code uncompilable — reported as an invalid ablation rather than a surviving mutant.
+**Evidence.** The ablation record under `.hyperflow/ablation/`, the patch backup, and proof the source was restored. The mutation mode (`ast` for TypeScript/JavaScript, `text` otherwise) is recorded, so a fallback is visible rather than implied.
+
+---
+
+## Quality tools
 
 ### `hf_score_quality`
 
-**Purpose**: Compute an overall quality score from multiple quality gates.
-
-**What it reads**: Test results, coverage reports, lint results, typecheck results, spec coverage, and behavior stability metrics.
-
-**Key arguments**:
-
-- `targetDir`: Project directory
-- `weights`: Optional weight object for `testCoverage`, `typeSafety`, `lintQuality`, `specCoverage`, `behaviorStability`
-
-**What it returns**:
-
-- `success`: Boolean
-- `overallScore`: Numeric score (typically 0-100)
-- `grade`: Letter grade (A, B, C, D, F)
-- `breakdown`: Per-metric scores
-- `recommendations`: Suggested improvements
-
-**Used by**: `/hf-verify` command, `@review-sentinel` agent.
+**Purpose.** Produce a quality score from recorded evidence — the report, the task graph, fuzz and ablation records, and drift findings.
+**Arguments.** `targetDir`.
+**Result.** `ok`, `path`, `score` (`overall`, `specCompliance`, `testQuality`, `coverage`, `security`, `maintainability`, `fuzzResilience`, `ablationSensitivity`, `behaviorDrift`).
+**Refuses.** Argument and path violations only. Missing inputs lower the score and are named in the category evidence; they do not produce a fabricated number.
+**Evidence.** `.hyperflow/quality-score.json` with one evidence reference per category.
 
 ### `hf_detect_spec_drift`
 
-**Purpose**: Find gaps between specifications and implementation.
-
-**What it reads**: All specs in `.hyperflow/specs/` and the project source files.
-
-**What it returns**:
-
-- `success`: Boolean
-- `driftDetected`: Boolean
-- `driftItems`: Array of specific drift instances
-- `unmappedFiles`: Source files with no corresponding spec
-- `orphanedSpecs`: Specifications with no corresponding implementation
-
-**Used by**: `/hf-verify` command, `@review-sentinel` agent.
+**Purpose.** Find work that exists without a specification behind it, or a specification no work satisfies.
+**Arguments.** `targetDir`.
+**Result.** `ok`, `path`, `report` (the drifting items, each with its file or id and the reason).
+**Refuses.** Argument and path violations only. A project with no specs reports drift for every implementation file rather than returning clean.
+**Evidence.** `.hyperflow/drift/spec-drift.json`; the `specDrift` gate fails when the count exceeds its maximum of zero.
 
 ### `hf_detect_behavior_drift`
 
-**Purpose**: Identify unexpected behavior changes by comparing current test results with a stored baseline.
-
-**What it reads**: Current test results and the baseline stored in `.hyperflow/verification/`.
-
-**Key arguments**:
-
-- `targetDir`: Project directory
-- `baselinePath`: Optional path to baseline results
-
-**What it returns**:
-
-- `success`: Boolean
-- `driftDetected`: Boolean
-- `driftItems`: Array of behavior changes
-- `newBehaviors`: Tests that now pass but previously failed
-- `missingBehaviors`: Tests that now fail but previously passed
-
-**Used by**: `/hf-verify` command, `@ablation-analyst` agent.
-
-### `hf_verify_project`
-
-**Purpose**: Run comprehensive project verification.
-
-**What it does**: Orchestrates tests, coverage, lint, typecheck, and quality gates into a single verification pass.
-
-**Key arguments**:
-
-- `targetDir`: Project directory
-- `gates`: Optional array of specific gates to run (runs all if omitted)
-
-**What it returns**:
-
-- `success` / `passed`: Boolean
-- `gateResults`: Per-gate results
-- `summary`: Human-readable summary
-
-**Used by**: `/hf-verify` command.
+**Purpose.** Find behaviour that changed during a refactor, which is the one thing a refactor may not do.
+**Arguments.** `targetDir`, `changedFiles?`.
+**Result.** `ok`, `path`, `report`.
+**Refuses.** A changed-file set outside the project. Otherwise it reports what it found, including "no baseline to compare against" as an explicit result rather than a pass.
+**Evidence.** `.hyperflow/drift/behavior-drift.json`; the `behaviorDriftForRefactor` gate fails on any finding.
 
 ---
 
-## Security Tools
-
-### `hf_security_audit`
-
-**Purpose**: Scan the project for security issues.
-
-**What it scans**: Secrets, dangerous patterns, known vulnerabilities, and suspicious code constructs.
-
-**Key arguments**:
-
-- `targetDir`: Project directory
-- `paths`: Optional array of specific paths to scan
-
-**What it returns**:
-
-- `success` / `passed`: Boolean
-- `findings`: Array of security findings with severity
-- `summary`: Human-readable summary
-
-**Used by**: `/hf-verify` command, `@security-auditor` agent.
-
-**Checks include**: Hardcoded secrets, unsafe eval usage, SQL injection patterns, insecure dependencies, and more.
-
----
-
-## Implementation Tools
-
-These tools guide the actual coding phase, enforcing TDD discipline and generating behavior-driven test scenarios.
-
-### `hf_implement_task`
-
-**Purpose**: Execute implementation for a single task following the TDD red-green-refactor cycle.
-
-**What it does**: Runs tests, applies minimal changes to make them pass, and repeats up to a repair cap.
-
-**Key arguments**:
-
-- `targetDir`: Project directory
-- `taskId`: Task ID to implement (e.g., `TASK-0001`)
-- `strategy`: `"tdd"`, `"minimal"`, or `"scaffold"` (default: `"tdd"`)
-- `maxRepairAttempts`: Maximum repair loops before blocking (default: 3)
-
-**What it returns**:
-
-- `success` / `completed`: Boolean
-- `blocked`: Whether the task was blocked after max repairs
-- `repairAttempts`: Number of repair loops executed
-- `testResults`: Final test results
-- `filesModified`: Array of modified file paths
-- `notes`: Implementation notes
-
-**Used by**: `/hf-implement`, `/hf-loop` commands, `@build-engineer` agent.
-
-**TDD enforcement**: The tool requires failing tests before implementation. If tests already pass, it may generate new tests first. The repair cap prevents infinite loops when a task cannot be completed.
-
-### `hf_write_bdd`
-
-**Purpose**: Generate BDD scenario files from specifications.
-
-**What it reads**: The specification file identified by `specId`.
-
-**What it creates**: A `.feature` file with Given/When/Then scenarios.
-
-**Key arguments**:
-
-- `targetDir`: Project directory
-- `specId`: Specification ID to generate scenarios for
-- `framework`: `"cucumber"`, `"behave"`, `"gauge"`, or `"custom"` (default: auto-detect)
-
-**What it returns**:
-
-- `success`: Boolean
-- `featurePath`: Path to the created feature file
-- `scenarios`: Array of scenario names
-- `framework`: Target BDD framework
-
-**Used by**: `/hf-testmap` command, `@test-strategist` agent.
-
----
-
-## Release Tools
-
-Release tools handle the final phase of the workflow: generating CI configuration, release notes, and handoff documents.
+## Release and context tools
 
 ### `hf_generate_ci`
 
-**Purpose**: Create CI/CD workflow files.
-
-**What it creates**: CI configuration for the selected provider.
-
-**Key arguments**:
-
-- `targetDir`: Project directory
-- `provider`: `"github"`, `"gitlab"`, `"circleci"`, or `"travis"`
-- `workflow`: `"test"`, `"build"`, `"deploy"`, or `"full"` (default: `"full"`)
-
-**What it returns**:
-
-- `success`: Boolean
-- `provider`: Selected CI provider
-- `configPath`: Path to the generated config file
-- `content`: The generated configuration content
-
-**Used by**: `/hf-ship` command.
+**Purpose.** Generate CI configuration from the detected stack and the project's configured gates.
+**Arguments.** `targetDir`.
+**Result.** `ok`, `path`, `manifestPath`, `generation` (provider, steps, and the gate each step enforces).
+**Refuses.** An unknown stack — it does not guess a provider. A provider the implementation does not support.
+**Evidence.** The generated configuration at the detected provider's location, plus the generation manifest under `.hyperflow/ci/` that records what was derived from what.
 
 ### `hf_generate_release_notes`
 
-**Purpose**: Generate release notes from completed work.
-
-**What it reads**: Completed tasks, git history, and PR information.
-
-**Key arguments**:
-
-- `targetDir`: Project directory
-- `version`: Version number for the release
-- `since`: Git ref or date to include changes since (default: last tag)
-
-**What it returns**:
-
-- `success`: Boolean
-- `version`: The release version
-- `releasePath`: Path to the generated release notes
-- `content`: The release notes content
-
-**Used by**: `/hf-ship` command.
-
-### `hf_handoff`
-
-**Purpose**: Generate a handoff document for team transitions or session continuation.
-
-**What it reads**: Current state, completed tasks, open items, and verification evidence.
-
-**What it creates**: A `handoff.md` file in `.hyperflow/`.
-
-**Key arguments**:
-
-- `targetDir`: Project directory
-- `includeVerification`: Whether to include verification evidence (default: `true`)
-- `format`: `"markdown"` or `"json"` (default: `"markdown"`)
-
-**What it returns**:
-
-- `success`: Boolean
-- `handoffPath`: Path to the generated handoff file
-- `content`: The handoff document content
-- `summary`: Brief summary
-
-**Used by**: `/hf-handoff` command.
+**Purpose.** Write the release artifact set: notes, rollback plan, migration checklist, and observability checklist.
+**Arguments.** `targetDir`, `version?`.
+**Result.** `ok`, `path`, `rollbackPath`, `observabilityPath`, `notes`.
+**Refuses.** A version that does not match the package manifest. It does not decide ship readiness — the command reads the gate report and the kernel first.
+**Evidence.** `.hyperflow/release.md`, `.hyperflow/rollback.md`, and the checklists, all at stable paths the ship command cites.
 
 ### `hf_compact_context`
 
-**Purpose**: Build a compact context bundle for session handoff or continuation.
+**Purpose.** Assemble the smallest context pack that lets a task be worked: the task, its specs and decisions, the relevant plan sections, and the current failures.
+**Arguments.** `targetDir`, `taskId?`, `phase?`.
+**Result.** `ok`, `target`, `phase`, `includes`, `excludes`, `artifacts` (`{ path, content }`).
+**Refuses.** A `taskId` that is not in the graph.
+**Evidence.** The `includes` and `excludes` lists are the evidence: they say what was left out and why, which is what makes a context pack auditable rather than merely small.
 
-**What it reads**: Current state, recent tasks, and key decisions.
+### `hf_handoff`
 
-**Key arguments**:
+**Purpose.** Write the continuation summary a later session can start from.
+**Arguments.** `targetDir`, `status` (`completed`, `blocked`, `in_progress`), `summary`, `taskId?`, `evidencePath?`, `failureSummary?`, `changedFiles?`, `tests?`, `nextAction?`.
+**Result.** `ok`, `path`, `summary`.
+**Refuses.** A `status` outside the three permitted values. A `blocked` handoff with no failure summary — a blocker without its reason is not a handoff.
+**Evidence.** `.hyperflow/handoff.md`, carrying the phase, the task, what changed, the evidence paths, and the next legal action.
 
-- `targetDir`: Project directory
-- `includeHistory`: Whether to include full task history (default: `false`)
-- `maxSize`: Maximum context size in tokens or characters (default: 4000)
+### `hf_doctor`
 
-**What it returns**:
+> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
-- `success`: Boolean
-- `context`: The compact context string
-- `size`: Actual size of the context
-- `phase`: Current workflow phase
-- `activeTasks`: Currently active tasks
-- `recentDecisions`: Recent decisions
+**Purpose.** Check the installation, the configuration, the state, and the artifacts, and report measured counts — not floors, not guesses.
+**Arguments.** `targetDir`.
+**Result.** `checks` (`code`, `severity` (`pass`/`warn`/`fail`), `message`, `fix`), `assetCounts` (measured), `openCodeConfig`, `stackStatus`, `git`, `configuredCommands`, `missingDependencies`, `partialInstall`, `corruptState`.
+**Refuses.** Argument and path violations only. A failing check is a finding with a fix, not a refusal: doctor's whole job is to report.
+**Evidence.** Nothing is written. Each finding names the file or command it inspected, so the report can be checked.
 
-**Used by**: `/hf-handoff` command, `@context-steward` agent.
-
-**Context budgeting**: The tool truncates or summarizes content to stay within `maxSize`, prioritizing the most recent and highest-priority information.
-
----
-
-## Tool Error Handling and Return Types
-
-Every HyperFlow tool follows a consistent return type convention that makes it easy for the LLM to interpret results without parsing free-form text.
-
-### The `success` Field
-
-Nearly every tool returns a `success` boolean as the primary indicator. When `success` is `true`, the operation completed as expected. When `false`, something went wrong or the operation did not achieve its goal.
-
-Tools that wrap external processes (like `hf_run_tests`) often alias `success` to a domain-specific field:
-
-- `hf_run_tests` returns `passed` alongside `success`
-- `hf_run_lint` returns `passed` alongside `success`
-- `hf_validate_plan` returns `valid` alongside `success`
-
-This redundancy helps the LLM understand the semantic meaning of the result.
-
-### Process Exit Codes
-
-Tools that spawn subprocesses include an `exitCode` field. A zero exit code typically means success, while non-zero indicates failure. However, the `success` field is the authoritative signal because some tools may treat certain non-zero exit codes as acceptable (for example, a linter that reports warnings but no errors).
-
-### Error Messages
-
-When a tool encounters an error it cannot recover from, it returns a structured error object rather than throwing an unhandled exception. For example, `hf_write_state` returns:
-
-```json
-{
-  "ok": false,
-  "phase": null,
-  "updatedAt": null,
-  "error": "HyperFlow state is not initialized. Run /hf-init first."
-}
-```
-
-This allows the LLM to read the error, explain it to the user, and suggest the correct next step.
-
-### Validation Results
-
-Tools that validate artifacts (like `hf_validate_specs` and `hf_validate_plan`) return `errors` and `warnings` arrays. Errors block progression. Warnings do not block but should be addressed.
-
-### Empty Results
-
-When a tool has nothing to return, it still returns a structured object. For example, `hf_next_task` returns:
-
-```json
-{
-  "success": false,
-  "message": "No ready tasks found. All tasks may be complete or blocked."
-}
-```
-
-This is preferable to returning `null` because it gives the LLM a clear message to present to the user.
-
-### Schema Validation Failures
-
-If the arguments passed to a tool fail schema validation, the `tool()` wrapper from `@opencode-ai/plugin` catches the error before `execute` runs. The LLM receives a validation error and can retry with corrected arguments.
+Checks include: the host configuration exists and registers the plugin; agents are installed; `.hyperflow/` and its artifact directories exist; state and test map validate; the stack is detected or marked unknown; git is detected; a configured test or lint command actually runs.
 
 ---
 
-## How Tool Delegation to the NPM Package Works
+## v1.0 operations on the surface
 
-A common source of confusion is the relationship between the tool files in `.opencode/tools/` and the `opencode-hyperflow` npm package. Understanding this delegation model is key to understanding how HyperFlow is structured.
+> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
-### The Two-Layer Architecture
+The v1.0 capabilities do not add user-facing commands, and they do not invent a second tool surface. They extend the entries above. Where the plan fixes a behaviour but does not name the registry entry that carries it, this page states the contract and says so rather than inventing a name.
 
-HyperFlow uses a two-layer architecture for tools:
+### Browser end-to-end runner
 
-**Layer 1: The Tool Wrapper** (in `.opencode/tools/`)
+The test map gains a browser end-to-end slot: framework, command, and missing dependencies, recorded by `hf_select_tests` and emitted by `hf_generate_test_command`. When the slot is configured, the run path executes the configured command and records the result, duration, and evidence exactly like any other test kind — in a multi-repository project, in the repository that owns the suite.
 
-This is the file that OpenCode sees and executes. It:
+A missing browser framework is recorded as a missing dependency, never installed. An unconfigured slot reports `setup-required`.
 
-1. Imports `tool` from `@opencode-ai/plugin`
-2. Declares the tool's description and argument schema
-3. Implements the `execute` function
-4. Imports the actual business logic from the npm package
+### Browser gate
 
-**Layer 2: The Implementation** (in `opencode-hyperflow/dist/...`)
+An optional gate record beside the 16 quality gates, of which 14 are required by default. Unconfigured, it reports `setup-required` and does not fail the project or block release. Configured and failing, it is a failure with its evidence — never downgraded to `setup-required`, skipped, or non-blocking.
 
-This is the compiled TypeScript from the `opencode-hyperflow` npm package. It contains:
+Browser automation itself is offered only when the host exposes it and the project has a browser stack. HyperFlow bundles no driver and installs no browser: the model drives the browser, HyperFlow gates the evidence.
 
-- File I/O logic
-- Process spawning
-- Stack detection algorithms
-- Test result parsing
-- State validation
-- Artifact repository operations
+### Scheduler entry point
 
-### Why Two Layers?
+The parallel mode runs a dependency- and conflict-aware schedule over the task graph: a task starts only when every dependency is complete, and two tasks that touch the same file never run concurrently regardless of dependencies. Each concurrent task runs in its own isolated copy from a recorded base revision; results merge back in a deterministic order; a merge conflict leaves the affected task `blocked` and reported.
 
-The separation exists for several important reasons:
+Every selected task appears exactly once in the run record under `.hyperflow/scheduler/`, which is also what makes an interrupted run resumable. Concurrency is bounded and configurable; an out-of-range value is refused or clamped with an explicit report.
 
-**1. Plugin Model Compatibility**
+The plan specifies this behaviour but does not name the registry entry that carries it. `/hf-loop` is the command that drives it.
 
-OpenCode's plugin system expects tool files to export an object created by the `tool()` wrapper. The wrapper handles schema validation, context injection, and result serialization. The npm package cannot export `tool()` objects directly because it does not depend on `@opencode-ai/plugin`.
+### Plan comparison
 
-**2. Independent Versioning**
+Every re-plan produces a comparison against the plan it replaces, in the same operation that writes the new version — `hf_write_plan` returns it as `comparison`. A re-plan that cannot produce the comparison fails and leaves the active plan unchanged.
 
-The tool wrappers in `.opencode/tools/` are installed into your project and can be customized. The implementation in `node_modules/opencode-hyperflow/` is versioned and updated via npm. You can update the package without losing local tool customizations.
+The comparison enumerates changed assumptions; added, removed, and changed risks in separate sections; the specification-coverage delta; the impact on the task graph by task id; and the migration steps, stating which completed work stays valid and what must be redone or abandoned. A dimension with no change is reported as unchanged, not omitted. It is computed from the recorded plan structures, so narrative-only differences produce no deltas.
 
-**3. Deterministic Side Effects**
+`hf_activate_plan` still requires explicit confirmation: until it is given, the previous plan stays active and the new version is retained but inactive. A decision that contradicts an accepted one is superseded through an explicit link rather than left effective alongside it.
 
-All deterministic side effects (file writes, process execution, exact computations) happen in the npm package. The tool wrapper is a thin adapter that translates between the OpenCode plugin interface and the package's function signatures.
+### Telemetry report
 
-**4. Standalone Usage**
+Events are appended during ordinary operation to `.hyperflow/telemetry/events.jsonl`. A summary is aggregated to `.hyperflow/telemetry/summary.json`, covering the PRD's four questions — speed, quality, token efficiency, and adoption. A static, dependency-free report is produced from that summary and opens with no network and no external asset.
 
-Because the actual logic lives in the npm package, you can use HyperFlow functions outside of OpenCode:
+A metric the events cannot determine is listed as unavailable and is not estimated. An observation that cannot be attributed to a phase, task, or command is excluded and counted with its reason. A store written under an unsupported format version is reported as incompatible, and no summary is produced from it. `/hf-status` presents the same summary in text.
 
-```typescript
-import { hf_ingest_prd, hf_atomize_prd } from 'opencode-hyperflow';
+No data leaves the project: no network request, no upload, no hosted service. The plan specifies this behaviour but does not name the registry entry that produces the report; the release-and-context family is where it belongs.
 
-const result = await hf_ingest_prd({
-  targetDir: '.',
-  prdPath: 'docs/prd.md'
-});
-```
+### Update-task operation
 
-### Example Delegation Chain
+`hf_update_task` gains the implementation it lacks today: a single task's status changed against the graph, with the six permitted statuses, a refusal on unknown ids, and no ability to write a workflow phase. Task status is owned by the lifecycle tools and this operation — not by the model editing `tasks.json` by hand.
 
-Here is the complete delegation chain for `hf_run_tests`:
+### Coverage threshold
 
-1. User types `/hf-verify`
-2. LLM decides to call `hf_run_tests` with `{ targetDir: "." }`
-3. OpenCode executes `.opencode/tools/hf_run_tests.ts`
-4. The `execute` function calls `hf_run_tests` from `opencode-hyperflow/dist/tools/testing.js`
-5. The npm package function spawns the test process, captures output, and parses results
-6. Results flow back up the chain to the LLM
+`hf_run_coverage` parses the percentage from the coverage command's output and records it with the gate's configured threshold. The gate fails when the measured value is below the threshold, and the report carries both numbers. If the command completes but no percentage can be parsed, the gate does not pass, the reason is recorded, and the raw output is kept.
 
-### Direct Repository Access
-
-Some tools bypass the npm package functions and use `ArtifactRepository` directly. For example, `hf_read_state` and `hf_write_state` instantiate `ArtifactRepository` from `opencode-hyperflow/dist/core/artifacts/index.js` and call `readState()` or `writeState()` directly. This is appropriate when the operation is a simple repository read/write that does not need complex business logic.
-
-### Self-Contained Tools
-
-A few tools are entirely self-contained and do not delegate to the npm package at all. `hf_parse_failures` is the prime example. It implements all its logic (log parsing, heuristic inference, suggestion generation) directly in the tool file because it is a pure function with no side effects and no need for project-specific context beyond the log text.
+`coverageMinimum` is non-required by default: it is reported, and it blocks shipping only when the project marks it required. A passing exit code is never treated as coverage evidence.
 
 ---
 
-## Tool File Patterns
+## Which tool produces evidence for which gate
 
-After reading all 37 tool files, several patterns emerge that are worth documenting for contributors.
+Sixteen gates, each decided from a record or a measurement. "Judged from" is the authoritative input; a gate that cannot run reports `setup-required`, which is distinct from `failed` and never counted as a pass.
 
-### Pattern 1: Simple Delegation
+| Gate | Judged from | Produced by |
+|---|---|---|
+| `stackKnown` | State's stack status | `hf_detect_stack`, or `hf_prompt_for_stack` when detection fails |
+| `specsAtomic` | Spec, question, and decision content | `hf_validate_specs`, on artifacts written by `hf_atomize_prd` and the atomic writers |
+| `openQuestionsResolved` | Question records | `hf_resolve_question` |
+| `planApproved` | The recorded approval and the active plan | `hf_activate_plan` |
+| `tasksAtomic` | Task records | `hf_write_tasks` (validation), or `hf_update_task` afterwards |
+| `testsExist` | The test map and the task's expected tests | `hf_select_tests`, `hf_generate_test_command` |
+| `unitTestsPass` | The recorded unit run | `hf_run_tests` |
+| `typecheckPasses` | The recorded typecheck run | `hf_run_typecheck` |
+| `lintPasses` | The recorded lint run | `hf_run_lint` |
+| `coverageMinimum` | Parsed percentage against the threshold | `hf_run_coverage` |
+| `bddPasses` | The recorded BDD run | `hf_run_bdd` |
+| `fuzzSmokePasses` | The recorded smoke run | `hf_run_fuzz` |
+| `ablationSensitive` | The ablation record | `hf_run_ablation` |
+| `securityReviewPasses` | `.hyperflow/verification/security-review.md` | No registry tool: `/hf-review` writes it from the secure-code-review skill |
+| `specDrift` | The drift report, against a maximum of zero | `hf_detect_spec_drift` |
+| `behaviorDriftForRefactor` | The behaviour-drift report, against a maximum of zero | `hf_detect_behavior_drift` |
 
-Most tools follow the simple delegation pattern: import a function from the npm package, call it with the tool arguments, and return the result fields.
-
-```typescript
-import { tool } from "@opencode-ai/plugin";
-import { hf_some_function } from "opencode-hyperflow/dist/tools/some-module.js";
-
-export default tool({
-  description: "...",
-  args: { ... },
-  async execute(args, context) {
-    const result = await hf_some_function({ ...args });
-    return { success: true, ...result };
-  },
-});
-```
-
-### Pattern 2: Direct Repository Access
-
-State and artifact tools often use `ArtifactRepository` directly.
-
-```typescript
-import { tool } from "@opencode-ai/plugin";
-import { ArtifactRepository } from "opencode-hyperflow/dist/core/artifacts/index.js";
-
-export default tool({
-  description: "...",
-  args: { ... },
-  async execute(args) {
-    const repository = new ArtifactRepository(args.targetDir);
-    const state = await repository.readState();
-    return { ... };
-  },
-});
-```
-
-### Pattern 3: Multi-Tool Files
-
-Some files export multiple tools when the implementations are closely related.
-
-```typescript
-import { tool } from "@opencode-ai/plugin";
-import { funcA, funcB } from "opencode-hyperflow/dist/tools/module.js";
-
-export const toolA = tool({ ... });
-export const toolB = tool({ ... });
-export default toolA;
-```
-
-Examples: `hf_run_lint.ts` exports `hf_run_lint_tool`, `hf_run_typecheck_tool`, and `hf_run_coverage_tool`. `hf_detect_spec_drift.ts` exports both `hf_detect_spec_drift_tool` and `hf_detect_behavior_drift_tool`. `hf_write_bdd.ts` exports `hf_write_bdd_tool` and `hf_run_bdd_tool`.
-
-### Pattern 4: Self-Contained Logic
-
-Pure computation tools implement all logic in the tool file.
-
-```typescript
-import { tool } from "@opencode-ai/plugin";
-
-export default tool({
-  description: "...",
-  args: { ... },
-  async execute(args) {
-    // All logic here
-    return { ... };
-  },
-});
-```
-
-Example: `hf_parse_failures` contains helper functions for regex extraction, cause inference, and fix suggestion entirely within the tool file.
-
-### Pattern 5: Context-Aware Defaults
-
-Tools that accept `targetDir` often use `context.worktree` as a fallback when `targetDir` is not explicitly provided.
-
-```typescript
-async execute(args, context) {
-  const result = await hf_some_function({
-    targetDir: args.targetDir || context.worktree,
-    ...
-  });
-  return { ... };
-}
-```
-
-Example: `hf_ingest_prd` uses `args.targetDir || context.worktree` for the target directory.
+The optional browser gate is separate from these sixteen: its evidence comes from the browser end-to-end run, and its `setup-required` status never blocks release.
 
 ---
 
-## Adding Custom Tools
+## Current shipped state
 
-HyperFlow's tool system is extensible. If you need a tool that is not in the standard set, you can add one to `.opencode/tools/` in your project.
+The released package exposes 37 V1-shaped tool wrapper files for a 36-tool PRD inventory. They are copied into the asset tree rather than compiled, so none of them was ever type-checked, and the divergence that resulted is the gap this page describes.
 
-### Steps
+| Area | Released today | Target (v1.0) |
+|---|---|---|
+| Delivery model | 37 per-file wrappers under `src/assets/opencode/tools/`, one file per tool, importing the package by name at runtime | One registry table of 42 entries — the PRD's 36 plus six declared additions — registered in one host call under one namespace |
+| Argument contracts | 20 wrappers call the real function with the wrong argument shape or read result fields that do not exist. `hf_run_lint` passes a string where an options object is required and then reads an `exitCode` and `summary` the result does not carry; `hf_run_typecheck` and `hf_run_coverage` have the same defect | Arguments declared once in zod, converted for the host, and rejected before the handler runs |
+| Wrapper practice | Copied, not compiled: no wrapper was ever type-checked, so a shape mismatch is a runtime surprise | A contract test invokes every entry against a fixture root; a mismatch fails the build |
+| Affected wrappers | The same argument/result defect affects the test, test-selection, question-resolution, ablation, fuzz, quality, drift, CI, release-notes, context, handoff, security, verification, implementation, and BDD wrappers, in addition to lint, typecheck, and coverage | No wrappers exist to diverge |
+| Task implementation | `hf_implement_task` needs `ensureFailingTest` and `applyImplementation` JavaScript callbacks, which a host tool call cannot supply — so `/hf-implement` cannot run | Three lifecycle tools: begin (refuses a passing target test), record an attempt (three-attempt bound), complete (requires red-phase evidence) |
+| Missing tools | Three PRD tools have no implementation at all: `hf_update_task`, `hf_doctor`, `hf_detect_project_conventions` | All three implemented; `hf_doctor` reports measured counts instead of a floor |
+| Phase authority | `hf_write_state` accepts a `phase` argument and writes it; commands also write `state.phase` directly | No tool can set the phase; a payload containing one is refused, and only the kernel writes it |
+| Refusals | Failures surface as thrown errors or as wrapper-shaped success flags that do not match the implementation | Structured refusals naming the phase, the unmet precondition, and the next legal action; nothing written |
+| Evidence | Results carry ad-hoc fields; several wrappers read fields the implementation never returns, so evidence is lost | Stable envelope with an `evidence` array, linked from the verification report |
+| Coverage | The wrapper reads an exit code the result does not carry, so a measured percentage never reaches the gate | Parsed percentage compared against the configured threshold; unparseable output does not pass |
+| Plan comparison | No comparison artifact on re-plan | Every re-plan writes a structured comparison; the predecessor is preserved |
+| Telemetry | No capture, aggregation, or report | Append-only local events, `summary.json`, and a static report; nothing leaves the project |
+| Parallel execution | A scheduler module groups by file overlap and never consults dependencies | Dependency- and conflict-aware parallel runs in isolated copies, with a resumable run record |
+| Browser end-to-end | No browser slot in the test map and no browser gate | Optional test-map slot, runner, and gate; `setup-required` when unconfigured |
 
-1. Create a new file in `.opencode/tools/` named `hf_my_custom_tool.ts`.
-2. Import `tool` from `@opencode-ai/plugin`.
-3. Define your description, args schema, and execute function.
-4. Export the tool as default.
-5. Restart OpenCode to pick up the new tool.
+## See also
 
-### Example
-
-```typescript
-import { tool } from "@opencode-ai/plugin";
-
-export default tool({
-  description: "Count the number of TODO comments in the codebase.",
-  args: {
-    targetDir: tool.schema.string().describe("Project directory to scan"),
-  },
-  async execute(args) {
-    // Your implementation here
-    const count = 42; // placeholder
-    return {
-      success: true,
-      todoCount: count,
-    };
-  },
-});
-```
-
-### Best Practices
-
-- Keep tool logic deterministic. The LLM should get the same result for the same inputs.
-- Return structured data, not free-form text.
-- Include a `success` boolean in every return value.
-- Use the `tool.schema` API for argument validation.
-- Delegate complex logic to the npm package or external libraries rather than inlining everything.
-- Document what the tool reads and writes so the LLM understands its side effects.
-
----
-
-## Summary
-
-HyperFlow's 37 tools form the executable backbone of the workflow. They are the bridge between LLM reasoning and deterministic action. Every file write, every test run, every state transition happens through a tool.
-
-The key insight is this: the LLM orchestrates, but the tools execute. The LLM decides *what* to do and *when* to do it, but it relies on tools for the *how*. This separation makes HyperFlow predictable, traceable, and safe. The LLM cannot accidentally overwrite the wrong file or misreport test results because it does not perform those actions directly. It calls a tool, and the tool performs the action with exact, validated logic.
-
-If you are building on HyperFlow or contributing to it, understanding the tool layer is essential. Tools are where the rubber meets the road.
+- [Command Reference](commands.md) — the 21 `/hf-*` commands that call these tools, their preconditions, and the artifacts each produces.
+- [Architecture](../ARCHITECTURE.md) — the tool registry, the host seam, and why the kernel is the only phase writer.
+- [State and artifact schemas](schemas.md) — the field-level contracts for state, tasks, gates, test map, telemetry, and scheduler records referenced here.
+- [Agents](agents.md) — the 16 installed agents, and the difference between an agent's judgement and a tool's execution.
+- [Skills](skills.md) — the packaged techniques the model applies between tool calls, including test writing and failure compression.
+- [Safety and permission model](safety.md) — the phase-scoped rules that decide which command a tool call may run, and the approvals a refusal points at.

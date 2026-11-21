@@ -1,6 +1,8 @@
 ---
 name: prd-atomization
 description: Guidelines for breaking down PRDs into atomic specifications
+version: 1.0.0
+status: released
 ---
 
 ## PRD Atomization Rules

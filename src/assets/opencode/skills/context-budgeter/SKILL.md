@@ -1,6 +1,8 @@
 ---
 name: context-budgeter
 description: Selects the minimum useful context for a task or handoff
+version: 1.0.0
+status: released
 ---
 
 ## Purpose

@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import { ArtifactRepository, atomicWriteFile } from "../../core/artifacts/index.js";
 import { createInitialState } from "../../core/schemas/index.js";
+import { requestPhaseTransition } from "../../core/workflow/command-transition.js";
 import { projectName, rootOf } from "./shared.js";
 
 export async function runResetCommand(options: { target: string; mode: "soft" | "task" | "full"; approve?: boolean; json?: boolean }) {
@@ -23,8 +24,15 @@ export async function runResetCommand(options: { target: string; mode: "soft" | 
   }
   if (options.approve !== true) return { ok: false, command: "hf-reset" as const, mode: options.mode, message: "Full reset requires approval." };
   const backupPath = await backupFile(join(root, ".hyperflow", "state.json"), root);
-  await repository.writeState({ ...createInitialState(projectName(root)), project: { ...createInitialState(projectName(root)).project, root } });
-  return { ok: true, command: "hf-reset" as const, mode: options.mode, backupPath };
+  const transition = await requestPhaseTransition(
+    root,
+    { command: "hf-reset", targetPhase: "INITIALIZED", operations: ["read", "edit-hyperflow"] },
+    () => {
+      const fresh = createInitialState(projectName(root));
+      return { state: { ...fresh, project: { ...fresh.project, root } } };
+    }
+  );
+  return { ok: transition.ok, command: "hf-reset" as const, mode: options.mode, backupPath, blockers: transition.blockers, kernel: { phaseAfter: transition.phaseAfter, state: transition.state } };
 }
 
 async function backupFile(path: string, root: string): Promise<string> {

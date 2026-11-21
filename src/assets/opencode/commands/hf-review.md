@@ -1,6 +1,8 @@
 ---
 description: Structured review of implementation
 agent: review-sentinel
+version: 1.0.0
+status: released
 ---
 
 Perform structured code review of completed implementation.

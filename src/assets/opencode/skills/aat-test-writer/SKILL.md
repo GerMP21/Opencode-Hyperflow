@@ -1,6 +1,8 @@
 ---
 name: aat-test-writer
 description: Enforces Arrange/Act/Assert test structure with one primary operation per test
+version: 1.0.0
+status: released
 ---
 
 ## Purpose

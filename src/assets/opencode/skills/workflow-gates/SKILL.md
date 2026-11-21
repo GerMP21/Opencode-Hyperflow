@@ -1,6 +1,8 @@
 ---
 name: workflow-gates
 description: Quality gate requirements and enforcement guidelines
+version: 1.0.0
+status: released
 ---
 
 ## Quality Gates Reference

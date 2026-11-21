@@ -1,6 +1,8 @@
 ---
 description: Select and implement the next ready task
 agent: hyper-conductor
+version: 1.0.0
+status: released
 ---
 
 Select the next ready task and prepare for implementation.

@@ -9,6 +9,8 @@ permission:
   read: allow
   glob: allow
   grep: allow
+version: 1.0.0
+status: released
 ---
 
 You are the Task Slicer, specialized in breaking down technical plans into executable tasks with proper dependencies.

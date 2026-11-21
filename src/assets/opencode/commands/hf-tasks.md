@@ -1,6 +1,8 @@
 ---
 description: Slice the active plan into an atomic task dependency graph
 agent: task-slicer
+version: 1.0.0
+status: released
 ---
 
 Generate `.hyperflow/tasks.json` from the active implementation plan.

@@ -1,6 +1,8 @@
 ---
 description: Create atomic specs from freeform requirements when no PRD exists
 agent: spec-architect
+version: 1.0.0
+status: released
 ---
 
 Turn the user's freeform requirement (`$ARGUMENTS`) into atomic HyperFlow specifications.

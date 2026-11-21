@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { ArtifactRepository } from "../../src/core/artifacts/index.js";
 import { createInitialState, type QuestionFrontmatter, type SpecFrontmatter } from "../../src/core/schemas/index.js";
-import { hf_activate_plan, hf_validate_plan, hf_write_plan } from "../../src/tools/planning.js";
+import { hf_activate_plan, hf_plan_history, hf_validate_plan, hf_write_plan } from "../../src/tools/planning.js";
 
 const roots: string[] = [];
 const now = "2026-01-01T00:00:00.000Z";
@@ -27,6 +27,31 @@ describe("planning tools", () => {
     expect(validation).toMatchObject({ ok: true, coverage: 1, unmappedSpecs: [] });
     expect(activation).toMatchObject({ ok: true, planId: "PLAN-0001", previousPlanId: null });
     await expect(readFile(join(root, ".hyperflow", "active-plan.md"), "utf8")).resolves.toContain("PLAN-0001");
+    // Activation bookkeeping belongs to the tool; the workflow phase is left
+    // to the kernel-issuing command layer.
+    await expect(new ArtifactRepository(root).readState()).resolves.toMatchObject({ phase: "SPEC_CONFIRMED", activePlanId: "PLAN-0001" });
+  });
+
+  it("walks supersedes links to report the plan history newest first", async () => {
+    const root = await projectWithSpec("tools-history");
+    const repository = new ArtifactRepository(root);
+    await repository.writePlan({
+      frontmatter: { id: "PLAN-0001", title: "First", status: "superseded", version: 1, related_specs: ["SPEC-0001"], related_decisions: [], blocked_by: [], supersedes: null, createdAt: now, updatedAt: now },
+      body: "# First\n"
+    });
+    await repository.writePlan({
+      frontmatter: { id: "PLAN-0002", title: "Second", status: "active", version: 2, related_specs: ["SPEC-0001"], related_decisions: [], blocked_by: [], supersedes: "PLAN-0001", createdAt: "2026-01-02T00:00:00.000Z", updatedAt: "2026-01-02T00:00:00.000Z" },
+      body: "# Second\n"
+    });
+    const state = await repository.readState();
+    if (state === null) throw new Error("missing state");
+    await repository.writeState({ ...state, activePlanId: "PLAN-0002" });
+
+    const history = await hf_plan_history({ targetDir: root });
+
+    expect(history.map((entry) => entry.id)).toEqual(["PLAN-0002", "PLAN-0001"]);
+    expect(history[0]).toMatchObject({ id: "PLAN-0002", version: 2, supersedes: "PLAN-0001", status: "active" });
+    expect(history[1]).toMatchObject({ id: "PLAN-0001", version: 1, supersedes: null, status: "superseded" });
   });
 
   it("rejects validation when a spec has no task coverage", async () => {

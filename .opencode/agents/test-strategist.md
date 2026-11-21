@@ -9,6 +9,8 @@ permission:
   read: allow
   glob: allow
   bash: allow
+version: 1.0.0
+status: released
 ---
 
 You are the Test Strategist, specialized in designing comprehensive test strategies and selecting appropriate testing tools.

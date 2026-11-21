@@ -1,6 +1,8 @@
 ---
 description: Create a revised plan version from feedback or changed constraints
 agent: planning-master
+version: 1.0.0
+status: released
 ---
 
 Revise the current plan using user feedback (`$ARGUMENTS`) or newly discovered constraints.

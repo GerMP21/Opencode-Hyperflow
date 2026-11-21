@@ -148,7 +148,7 @@ async function readPlanArtifacts(root: string): Promise<Array<ArtifactWithPath<P
   const directory = join(root, ".hyperflow", "plans");
   const entries = await readdir(directory).catch((error: unknown) => isFileNotFoundError(error) ? [] : Promise.reject(error));
   const plans: Array<ArtifactWithPath<PlanFrontmatter>> = [];
-  for (const entry of entries.filter((name) => name.endsWith(".md")).sort()) {
+  for (const entry of entries.filter((name) => name.endsWith(".md") && !name.endsWith("-comparison.md")).sort()) {
     const id = entry.slice(0, -3);
     const plan = await repository.readPlan(id);
     if (plan !== null) plans.push({ ...plan, path: join(directory, entry) });

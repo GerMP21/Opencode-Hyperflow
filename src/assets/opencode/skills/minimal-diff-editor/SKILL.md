@@ -1,6 +1,8 @@
 ---
 name: minimal-diff-editor
 description: Prevents broad AI rewrites by requiring local patches, preserved APIs, and modified-file explanations
+version: 1.0.0
+status: released
 ---
 
 ## Purpose

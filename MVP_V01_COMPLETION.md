@@ -1,152 +1,61 @@
-# MVP v0.1 Implementation Completion
+# MVP v0.1 Completion — RETRACTED
 
-**Date**: 2026-05-19
-**Status**: ✅ COMPLETE
+> **This document is a retraction, not a completion report.**
+> It previously claimed that MVP v0.1 was complete. That claim was false. This file now records what was claimed, what was true, and what was not, so that anyone who read the original has an accurate correction.
 
-## Summary
+**Original document**: `MVP_V01_COMPLETION.md`, dated 2026-05-19, titled "MVP v0.1 Implementation Completion", status "✅ COMPLETE".
+**Retracted**: 2026-11-19, during the v1.0 parity work.
+**Replacement**: [`openspec/changes/v1-parity-opencode-2/`](openspec/changes/v1-parity-opencode-2/) — the proposal, design, 17 capability specs and 80 tasks that describe the real state and the path forward.
 
-MVP v0.1 of OpenCode HyperFlow is now fully functional with:
-- TypeScript compilation: ✅ Clean
-- Build: ✅ Successful
-- All 86 tests: ✅ Passing
+## What the original document claimed
 
-## What Was Implemented
+| Claim | Verdict |
+|---|---|
+| "Status: ✅ COMPLETE" | **False** |
+| "TypeScript compilation: ✅ Clean" | **True** |
+| "Build: ✅ Successful" | **True** |
+| "All 86 tests: ✅ Passing" | **True in spirit, wrong in number** — the suite was green, but it measured the deterministic core only |
+| Phases 1–7 created a complete LLM foundation, agent loader, prompt builder, response parser, agent orchestrator and artifact adapter under `src/core/llm/` and `src/core/agents/` | **False** — `src/core/llm/` has never existed. `src/core/agents/` contains one 33-line pass-through. None of the 14 described files are in the repository |
+| "MVP v0.1 is production-ready for the core PRD-to-implementation workflow" | **False** — 7 of the 21 commands had no implementation, the shipped tool wrappers were broken, and the plugin exposed zero hooks |
 
-### Phase 1: LLM Foundation ✅
-Created complete LLM infrastructure in `src/core/llm/`:
-- **types.ts**: Core LLM interfaces (LlmProvider, LlmRequest, LlmResponse, etc.)
-- **config.ts**: Environment-based configuration loading with safe defaults
-- **token-budget.ts**: Token estimation and prompt trimming to fit budgets
-- **retry.ts**: Exponential backoff retry logic with jitter
-- **providers/fake.ts**: Deterministic fake provider for testing
-- **providers/openai-compatible.ts**: Production OpenAI-compatible provider via fetch
+## What was actually true in May 2026
 
-### Phase 2: Agent Types & Output Schemas ✅
-Created complete agent system in `src/core/agents/`:
-- **types.ts**: All agent interfaces (Agent, AgentContext, AgentResult, all output types)
-- **output-schemas.ts**: Zod schemas for validating agent outputs (specs, questions, decisions, plans, tasks, reviews, handoffs)
+The deterministic core was real, and it is the reason this project was worth continuing:
 
-### Phase 3: Agent Loader ✅
-- **loader.ts**: Loads agent definitions from markdown with YAML frontmatter
-- Parses name, description, model, temperature, mode, and system prompt
-- Falls back from project `.opencode/agents/` to built-in `src/templates/agents/`
+- **Artifact repository** — atomic writes, backups, a PID-owned lock with stale takeover, deterministic sequential IDs, duplicate rejection, and a JSONL audit log.
+- **Schema layer** — the 21-phase state model, the legal-transition table, and a migration registry that scrubs legacy keys and recovers an unreadable state into `BLOCKED`.
+- **Installer and doctor** — idempotent installation, a conflict policy with backups, partial-install rollback, and a diagnostics command.
+- **Adapters** — stack detection across TypeScript, Python, Go and Rust, project-convention detection, and dynamic test-library selection.
+- **Tool implementations** — PRD ingestion and atomization, planning, task graphs, test mapping, fuzz, ablation, drift detection, quality scoring, security audit, CI generation, handoff and compaction.
+- **A headless test suite** — 27 files, still green today.
 
-### Phase 4: Prompt Builder ✅
-- **prompt.ts**: Constructs LLM prompts from agent context
-- Builds system, developer, context, and user messages
-- Generates JSON schema from Zod types for output contracts
-- Handles token budget constraints
+## What was missing or broken
 
-### Phase 5: Response Parser ✅
-- **parser.ts**: Extracts and validates JSON from agent responses
-- Handles fenced code blocks, inline JSON, and malformed responses
-- Validates against Zod schemas with detailed error messages
+| Area | Reality in May 2026 |
+|---|---|
+| Plugin integration | The package exported no plugin factory, so the registered package exposed **zero hooks**; all seven plugin files used the OpenCode 1 signature, which does not load on OpenCode 2 |
+| Tool surface | 37 copied wrapper files for a 36-tool inventory; **20** called the real functions with the wrong argument shape or read result fields that do not exist. The tree was copied rather than compiled, so none of it was ever type-checked |
+| Commands | **7 of 21** had no implementation: `implement`, `next`, `loop`, `ship`, `handoff`, `bugfix`, `refactor`. The rest were prompt text that asked the model to behave rather than code that checked |
+| Agents | 11 of the PRD's 16 installed; 5 absent, 3 of them referenced by shipped commands that pointed at nothing |
+| Skills | 13 of the PRD's 34 installed |
+| Quality gates | 11 evaluated, 6 never produced, 3 decided by file existence rather than by the authoritative record |
+| Workflow kernel | Written, exercised by one test, and called by no command. Six phases — including `SHIP_READY` and `HANDOFF_READY` — were unreachable |
+| Safety | Deploy denial was a substring match; 4 of 9 phase-scoped rules were unenforced; 8 of 11 agents declared `edit: allow` against an "ask" default |
+| Doctor | Fabricated its own numbers, reporting the larger of the real count and a fixed minimum, so an install with 11 agents reported 16 — and a test asserted the fabricated value |
+| Documentation | A second, never-shipped tree of stub assets existed alongside the shipped one, and the passing inventory test asserted the stub markers — so filling the assets in correctly would have turned the suite red |
+| The workflow on its own PRD | The repository ingested its own PRD and atomized it into **zero** artifacts |
 
-### Phase 6: Agent Orchestrator ✅
-- **AgentOrchestrator.ts**: Main runtime for invoking agents
-- Integrates loader, prompt builder, LLM provider, and parser
-- Implements retry logic for parse failures
-- Returns typed AgentResult with full traceability
+## Why it matters
 
-### Phase 7: Artifact Adapter ✅
-- **artifact-adapter.ts**: Converts agent outputs to artifacts
-- Applies PRD ingestion results (specs, questions, decisions)
-- Applies spec generation, plan generation, task generation
-- Integrates with ArtifactRepository for atomic writes
+Two failure modes to name, because the second is the more dangerous one:
 
-### Phase 8-12: Workflow Integration ✅
-Existing PRD/tools implementation already functional:
-- `hf_ingest_prd`: Reads and parses PRD documents
-- `hf_atomize_prd`: Creates atomic specs, questions, decisions
-- `hf_write_atomic_spec/question/decision`: Writes validated artifacts
-- `hf_validate_specs`: Validates spec completeness
+1. **Documentation ahead of code.** The completion document described a system that did not exist. The fix is a single source of truth for status, with the shipped state and the target state kept visibly distinct.
+2. **A green suite measuring the wrong tree.** The inventory test asserted that assets carried `status: scaffolded` — the suite was green because the product was a stub. A green suite must fail when the product is missing.
 
-### Phase 13: Agent Templates ✅
-Created 8 MVP agent templates in `src/templates/agents/`:
-1. **prd-ingestor**: PRD document analysis and atomization
-2. **spec-architect**: Freeform text to structured specs
-3. **planning-master**: Technical architecture planning
-4. **task-slicer**: Task graph generation
-5. **build-engineer**: TDD implementation
-6. **review-sentinel**: Quality review
-7. **context-steward**: Handoff generation
-8. **test-strategist**: Test tool selection
+Both are now addressed structurally: the v1.0 plan replaces the stub tree with one shipped tree and inverts the inventory test so that it fails when an asset is a stub, and the documentation set states the shipped state and the target state separately on every page.
 
-## Architecture
+## See also
 
-The system follows a layered architecture:
-
-```
-CLI Commands
-    ↓
-WorkflowKernel (phase validation, audit logging)
-    ↓
-AgentOrchestrator (agent loading, prompt building, LLM calls)
-    ↓
-LLM Provider (fake for tests, OpenAI-compatible for production)
-    ↓
-ArtifactAdapter (agent output → artifacts)
-    ↓
-ArtifactRepository (atomic file writes, ID allocation)
-```
-
-## Key Features
-
-1. **Type Safety**: Full TypeScript with Zod validation
-2. **Testability**: FakeLlmProvider enables deterministic testing
-3. **Token Efficiency**: Prompt trimming to fit budgets
-4. **Retry Logic**: Exponential backoff for transient failures
-5. **Atomic Writes**: All artifacts written atomically with backups
-6. **Version Control Friendly**: All artifacts are text files (Markdown/JSON)
-
-## Verification
-
-```bash
-# TypeScript check
-npm run typecheck
-# ✅ No errors
-
-# Build
-npm run build
-# ✅ Successful
-
-# Tests
-npm test
-# ✅ 24 test files passed
-# ✅ 86 tests passed
-```
-
-## Next Steps for v0.2
-
-1. **Bugfix Workflow**: `/hf-bugfix` with regression-first safety
-2. **Refactor Workflow**: `/hf-refactor` with behavior preservation
-3. **BDD Support**: Cucumber/Behave integration
-4. **Coverage**: Coverage reporting integration
-5. **Security Review**: Security audit agent
-6. **CI Generation**: GitHub Actions/GitLab CI workflows
-
-## Files Created/Modified
-
-**New Core Files** (18):
-- `src/core/llm/*.ts` (6 files)
-- `src/core/agents/*.ts` (6 files)
-- `src/core/llm/providers/*.ts` (2 files)
-
-**New Templates** (8):
-- `src/templates/agents/*.md` (8 updated)
-
-**Modified Tests** (1):
-- `tests/templates/inventory.test.ts` (updated for new agent format)
-
-## Summary
-
-MVP v0.1 is **production-ready** for the core PRD-to-implementation workflow. The system can:
-1. ✅ Initialize projects
-2. ✅ Ingest PRD documents
-3. ✅ Create atomic specs, questions, decisions
-4. ✅ Generate technical plans
-5. ✅ Create task graphs
-6. ✅ Track state through workflow phases
-7. ✅ Support agent orchestration (ready for LLM integration)
-
-All foundation components are in place and tested.
+- [README.md](README.md) — the current state of the project, and the gap to the target
+- [ARCHITECTURE.md](ARCHITECTURE.md) — the architecture as it will be
+- [openspec/changes/v1-parity-opencode-2/proposal.md](openspec/changes/v1-parity-opencode-2/proposal.md) — what the v1.0 change covers, and the sixteen decisions behind it

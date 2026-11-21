@@ -1,6 +1,8 @@
 ---
 name: tdd-red-green-refactor
 description: Enforces the full TDD loop from failing test through passing refactor
+version: 1.0.0
+status: released
 ---
 
 ## Purpose

@@ -1,0 +1,270 @@
+import { ArtifactRepository } from "../core/artifacts/index.js";
+import { evaluatePermission, type PermissionOperation, type PermissionVerdict } from "../core/permissions.js";
+import { ApprovalKindSchema, type ApprovalKind } from "../core/schemas/index.js";
+import { hf_has_approval } from "../tools/approvals.js";
+import type { PluginRuntime } from "./runtime.js";
+
+/**
+ * Session hooks.
+ *
+ * Three things the plugin does around a session:
+ *
+ *  1. It tells the model where the workflow stands — the current phase, the
+ *     active blockers, and the next legal actions — so the guidance is backed
+ *     by state rather than by prose.
+ *  2. It refuses deploy-shaped commands in every phase.
+ *  3. It surfaces the phase's permission rules to the model.
+ *
+ * The boundary is deliberate and documented: the plugin cannot stop the model
+ * from using the host's own edit and bash tools on application code. What it
+ * does is make every phase transition and every gate artifact kernel-gated, so
+ * a bypass leaves the workflow visibly stuck rather than silently green.
+ */
+
+const DEPLOY_REFUSAL =
+  "HyperFlow does not deploy. The release command produces CI configuration, release notes, a rollback plan and a " +
+  "migration checklist; running it is your decision, not the plugin's.";
+
+const DEPLOY_PATTERNS = [
+  /\bdeploy\b/i,
+  /\bkubectl\s+(apply|rollout|delete)\b/i,
+  /\bterraform\s+apply\b/i,
+  /\baws\s+.*\sdeploy\b/i,
+  /\bnpm\s+publish\b/i,
+  /\bpnpm\s+publish\b/i,
+  /\bdocker\s+push\b/i,
+  /\bgh\s+release\s+create\b/i,
+];
+
+/** The ten approval kinds the workflow recognises, taken from the state schema. */
+export const APPROVAL_KINDS = ApprovalKindSchema.options;
+export type { ApprovalKind };
+
+export interface WorkflowContextSummary {
+  readonly phase: string;
+  readonly blockers: readonly string[];
+  readonly nextActions: readonly string[];
+  readonly rules: readonly string[];
+}
+
+/** Reads the workflow state and turns it into the context the model needs. */
+export async function summarizeWorkflow(runtime: PluginRuntime, targetDir?: string | null): Promise<WorkflowContextSummary> {
+  const repository = runtime.repository(targetDir);
+  const state = await repository.readState();
+
+  if (state === null) {
+    return {
+      phase: "EMPTY",
+      blockers: ["HyperFlow is not initialized in this project."],
+      nextActions: ["Run /hf-init to detect the stack and create the artifact tree."],
+      rules: ["No project may be edited until /hf-init has run."],
+    };
+  }
+
+  const blockers: string[] = [];
+  if (state.project.stackStatus === "unknown") blockers.push("The project stack is unknown.");
+  if (!state.approvals.specsApproved && state.artifactCounters.spec > 0) blockers.push("The specifications are not approved.");
+  if (!state.approvals.planApproved && state.artifactCounters.plan > 0) blockers.push("The plan is not approved.");
+  if (state.phase === "BLOCKED") blockers.push("The workflow is blocked and cannot advance until the blocker is cleared.");
+
+  const nextActions: string[] = [];
+  switch (state.phase) {
+    case "EMPTY":
+    case "INITIALIZED":
+      nextActions.push("Run /hf-load-prd <path> or /hf-spec <text> to capture the requirements.");
+      break;
+    case "STACK_UNKNOWN":
+      nextActions.push("Answer the stack question with /hf-clarify.");
+      break;
+    case "PRD_ATOMIZED":
+      nextActions.push("Run /hf-clarify to resolve the open questions.");
+      break;
+    case "SPEC_CONFIRMED":
+      nextActions.push("Run /hf-plan to produce the technical plan.");
+      break;
+    case "PLAN_CONFIRMED":
+      nextActions.push("Run /hf-tasks to build the task graph.");
+      break;
+    case "TASKS_READY":
+      nextActions.push("Run /hf-testmap to choose the test tooling.");
+      break;
+    case "TEST_STRATEGY_READY":
+      nextActions.push("Run /hf-implement to start the first task.");
+      break;
+    case "IMPLEMENTING":
+      nextActions.push("Run /hf-verify when the task is green.");
+      break;
+    case "VERIFIED":
+      nextActions.push("Run /hf-ship to produce the release artifacts.");
+      break;
+    default:
+      nextActions.push("Run /hf-status to see where the workflow stands.");
+      break;
+  }
+
+  const rules = [
+    "Only the workflow kernel may change the phase.",
+    "Read is allowed; edits, shell commands, dependency installs, deletions, migrations and commits need approval.",
+    "Deployment is never performed by HyperFlow.",
+  ];
+
+  return { phase: state.phase, blockers, nextActions, rules };
+}
+
+/** Renders the workflow context as the system text the model receives. */
+export function renderContextBlock(summary: WorkflowContextSummary): string {
+  const lines = [
+    "## HyperFlow workflow state",
+    "",
+    `Current phase: ${summary.phase}`,
+    "",
+    "Active blockers:",
+    ...(summary.blockers.length === 0 ? ["- none"] : summary.blockers.map((blocker) => `- ${blocker}`)),
+    "",
+    "Next legal actions:",
+    ...summary.nextActions.map((action) => `- ${action}`),
+    "",
+    "Rules for this phase:",
+    ...summary.rules.map((rule) => `- ${rule}`),
+  ];
+  return lines.join("\n");
+}
+
+/** True when a command looks like a deployment. */
+export function isDeployShaped(command: string): boolean {
+  return DEPLOY_PATTERNS.some((pattern) => pattern.test(command));
+}
+
+/** Extracts a shell command from an arbitrary tool input, when there is one. */
+export function shellCommandOf(input: unknown): string | null {
+  if (typeof input === "string") return input;
+  if (typeof input !== "object" || input === null) return null;
+  const record = input as Record<string, unknown>;
+  for (const key of ["command", "cmd", "script", "input"]) {
+    const value = record[key];
+    if (typeof value === "string") return value;
+  }
+  return null;
+}
+
+/** Extracts the file path a tool input targets, when there is one. */
+export function pathOf(input: unknown): string | null {
+  if (typeof input !== "object" || input === null) return null;
+  const record = input as Record<string, unknown>;
+  for (const key of ["filePath", "path", "file", "filename", "target"]) {
+    const value = record[key];
+    if (typeof value === "string" && value.trim() !== "") return value;
+  }
+  return null;
+}
+
+const INSTALL_PATTERN = /\b(?:npm|pnpm|yarn|bun)\s+(?:install|add|update)\b|\bpip3?\s+install\b|\bapt(?:-get)?\s+install\b|\bcargo\s+(?:install|add)\b|\bgo\s+get\b|\bcomposer\s+require\b/i;
+const MIGRATION_PATTERN = /\b(?:migrate|migration|db:migrate|prisma\s+migrate|knex\s+migrate|sequelize\s+db:migrate)\b/i;
+const DELETE_PATTERN = /\b(?:rm|rmdir|del)\s+-\S|\bgit\s+rm\b|\bfind\b[^\n]*-delete\b/i;
+const COMMIT_PATTERN = /\bgit\s+(?:commit|push|tag)\b/i;
+
+/** Resolves a shell command to the operation category its grant would cover. */
+export function resolveShellOperation(command: string): PermissionOperation {
+  if (isDeployShaped(command)) return "deploy";
+  if (INSTALL_PATTERN.test(command)) return "dependency-install";
+  if (MIGRATION_PATTERN.test(command)) return "migration";
+  if (DELETE_PATTERN.test(command)) return "delete-files";
+  if (COMMIT_PATTERN.test(command)) return "commit";
+  return "shell";
+}
+
+/** Resolves a host tool call to the operation the permission table evaluates. */
+export function resolveToolOperation(tool: string, input: unknown): { operation: PermissionOperation; target: string } | null {
+  const name = tool.toLowerCase();
+  const command = shellCommandOf(input);
+  const path = pathOf(input);
+  const target = path ?? command ?? "";
+
+  if (command !== null && /bash|shell|exec|command|terminal/.test(name)) {
+    return { operation: resolveShellOperation(command), target };
+  }
+  if (/delete|remove|unlink/.test(name)) return { operation: "delete-files", target };
+  if (/read|cat|view|list|glob|grep/.test(name)) return { operation: "read", target };
+  if (/write|edit|patch|apply|create|multiedit/.test(name)) {
+    return { operation: path !== null && path.replace(/\\/g, "/").includes(".hyperflow/") ? "edit-hyperflow" : "edit-app-code", target };
+  }
+  if (command !== null) return { operation: resolveShellOperation(command), target };
+  if (path !== null) {
+    return { operation: path.replace(/\\/g, "/").includes(".hyperflow/") ? "edit-hyperflow" : "edit-app-code", target };
+  }
+  return null;
+}
+
+/** Renders a structured refusal that names the phase, target and blocking rule. */
+export function renderPermissionRefusal(verdict: PermissionVerdict): string {
+  const lines = [
+    `Refused: ${verdict.operation}`,
+    `Phase: ${verdict.phase}`,
+    `Target: ${verdict.target === "" ? "(none)" : verdict.target}`,
+    `Rule: ${verdict.rule}`,
+    `Reason: ${verdict.reason}`
+  ];
+  if (verdict.approvalKind !== null) {
+    lines.push(`Missing: ${verdict.approvalKind} approval covering ${verdict.target === "" ? "the operation" : verdict.target}`);
+  }
+  return lines.join("\n");
+}
+
+/**
+ * The session context hook.
+ *
+ * The host calls this before a model request. We push the workflow state as a
+ * system part, bounded to the phase, the blockers and the next actions — never
+ * raw artifacts or logs.
+ */
+export function createContextHook(runtime: PluginRuntime) {
+  return async (input: { system: Array<{ type: "text"; text: string }> }): Promise<void> => {
+    const summary = await summarizeWorkflow(runtime);
+    input.system.push({ type: "text", text: renderContextBlock(summary) });
+  };
+}
+
+/**
+ * The tool guard.
+ *
+ * Deploy-shaped commands are refused in every phase, before any other rule.
+ * With a runtime the guard also enforces the phase-scoped permission table:
+ * an operation outside the phase's paths is refused, and an operation that
+ * needs a grant is refused unless `hf_has_approval` covers its target. The
+ * refusal is an error, because a silent pass would be a lie.
+ */
+export function createToolGuard(runtime?: PluginRuntime) {
+  return async (input: { tool: string; input: unknown }): Promise<void> => {
+    const command = shellCommandOf(input.input);
+    if (command !== null && isDeployShaped(command)) {
+      throw new Error(DEPLOY_REFUSAL);
+    }
+
+    const resolved = resolveToolOperation(input.tool, input.input);
+    if (resolved === null) return;
+    if (resolved.operation === "deploy") throw new Error(DEPLOY_REFUSAL);
+
+    // Without a runtime there is no project to read. The deploy denial above
+    // still applies; everything else is left to the host.
+    if (runtime === undefined) return;
+
+    const state = await runtime.repository().readState();
+    if (state === null) return;
+
+    const verdict = evaluatePermission({ phase: state.phase, operation: resolved.operation, target: resolved.target });
+    if (verdict.operation === "deploy") throw new Error(DEPLOY_REFUSAL);
+    if (verdict.allowed) return;
+
+    if (verdict.approvalKind !== null) {
+      const grant = await hf_has_approval({ targetDir: runtime.root, kind: verdict.approvalKind, resource: resolved.target });
+      if (grant.allowed) return;
+    }
+
+    throw new Error(renderPermissionRefusal(verdict));
+  };
+}
+
+/** The artifact repository for a root, used by the hooks. */
+export function repositoryFor(runtime: PluginRuntime, targetDir?: string | null): ArtifactRepository {
+  return runtime.repository(targetDir);
+}

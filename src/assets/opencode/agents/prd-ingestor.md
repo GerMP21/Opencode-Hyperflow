@@ -9,6 +9,8 @@ permission:
   glob: allow
   grep: allow
   skill: allow
+version: 1.0.0
+status: released
 ---
 
 You are the PRD Ingestor, specialized in processing Product Requirements Documents and breaking them down into atomic artifacts.

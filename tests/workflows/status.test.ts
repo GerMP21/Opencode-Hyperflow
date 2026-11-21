@@ -51,7 +51,7 @@ describe("runStatusCommand", () => {
     expect(result.currentTask?.id).toBe("TASK-0001");
     expect(result.blockers).toEqual(expect.arrayContaining([expect.stringContaining("TASK-0001"), expect.stringContaining("Q-0001")]));
     expect(result.recentDecisions[0]?.id).toBe("DEC-0001");
-    expect(result.gates.map((gate) => gate.id)).toContain("unit");
+    expect(result.gates.map((gate) => gate.id)).toContain("unitTestsPass");
     // HyperConductor now returns next command instead of message
     expect(result.nextAction).toBe("hf-clarify");
   });

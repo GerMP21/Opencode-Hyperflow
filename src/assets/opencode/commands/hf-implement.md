@@ -1,6 +1,8 @@
 ---
 description: Implement one task with strict TDD and verification evidence
 agent: build-engineer
+version: 1.0.0
+status: released
 ---
 
 Implement the task requested by `$1`, or the next ready task if `$1` is omitted.
@@ -9,11 +11,11 @@ Steps:
 1. Use `hf_read_state` to confirm the workflow has tasks and a test strategy.
 2. Use `hf_next_task` to select or validate the requested task. Stop if the task is blocked or dependencies are incomplete.
 3. Use `hf_generate_test_command` to identify the smallest relevant test command for the task.
-4. Follow TDD strictly: write or update a failing test first, run it, then implement the minimal code needed, then refactor.
-5. Use `hf_run_tests` for the focused test command. If logs are long, use `hf_parse_failures` to summarize failures before repairing.
-6. Use `hf_implement_task` to record implementation status and enforce the repair cap.
-7. Run related lint/typecheck/test commands when applicable and report evidence.
-8. Use `hf_write_state` with `phase: IMPLEMENTING` during work and `phase: IMPLEMENTED` when the selected task passes.
+4. Write or update the failing test that expresses the task, then call `hf_begin_task`. It runs the targeted test and refuses to start if it already passes — implementation starts from red. Stop and report if it refuses.
+5. Implement the minimal change, then call `hf_record_attempt` with the files you changed. If logs are long, use `hf_parse_failures` to summarize failures before repairing. After three failed attempts the task is blocked; stop and report instead of trying again.
+6. When an attempt is green, refactor if needed, then call `hf_complete_task` (pass the related suite as `relatedCommand` when there is one). It records the evidence and moves the workflow forward through the kernel.
+7. Run related lint/typecheck commands when applicable and report evidence.
+8. Never set the workflow phase yourself: the lifecycle tools request every transition from the kernel, and `hf_write_state` refuses a phase.
 
 Expected output:
 - Task ID, title, and files changed.

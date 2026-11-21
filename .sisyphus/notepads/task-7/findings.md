@@ -1,3 +1,5 @@
+> **Historical note.** Written during the May 2026 work session and superseded by
+> [`openspec/changes/v1-parity-opencode-2/`](../openspec/changes/v1-parity-opencode-2/proposal.md).
 ## 2026-05-17 Task 7 findings
 
 - Stack detection is implemented as a read-only adapter. Artifact writes happen only through explicit init/prompt flows using `ArtifactRepository`.

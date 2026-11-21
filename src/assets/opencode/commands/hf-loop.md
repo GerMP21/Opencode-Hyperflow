@@ -1,6 +1,8 @@
 ---
 description: Implement ready tasks continuously until complete, blocked, or interrupted
 agent: hyper-conductor
+version: 1.0.0
+status: released
 ---
 
 Run the HyperFlow implementation loop across ready tasks with strict stopping conditions.

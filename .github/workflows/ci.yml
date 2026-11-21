@@ -28,6 +28,12 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Documentation check
+        run: npm run docs:check
+
+      - name: Phase write check
+        run: npm run check:phases
+
       - name: Test
         run: npm test
 

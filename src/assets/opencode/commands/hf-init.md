@@ -1,6 +1,8 @@
 ---
 description: Initialize HyperFlow in the current project directory
 agent: hyper-conductor
+version: 1.0.0
+status: released
 ---
 
 Initialize HyperFlow workflow management in the current directory.

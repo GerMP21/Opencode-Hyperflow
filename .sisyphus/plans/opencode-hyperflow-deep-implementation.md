@@ -1,3 +1,6 @@
+> **Historical record — superseded.** This plan describes work as it was planned and recorded in May 2026.
+> It is superseded by the v1.0 change plan in [`openspec/changes/v1-parity-opencode-2/`](../openspec/changes/v1-parity-opencode-2/proposal.md),
+> which reflects the project's real state. The checkboxes below record what was claimed at the time, not what shipped.
 # OpenCode HyperFlow Deep Implementation Plan
 
 ## TL;DR

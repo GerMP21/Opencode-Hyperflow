@@ -1,16 +1,25 @@
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
-
 import { describe, expect, it } from "vitest";
 
-describe("hf_validate_specs wrapper", () => {
-  it("maps the implementation result shape using ok and specCount", async () => {
-    const content = await readFile(join(process.cwd(), "src/assets/opencode/tools/hf_validate_specs.ts"), "utf8");
+import { buildToolRegistry } from "../../src/plugin/tool-registry.js";
 
-    expect(content).toContain("success: result.ok");
-    expect(content).toContain("valid: result.ok");
-    expect(content).toContain("specCount: result.specCount");
-    expect(content).not.toContain("result.valid");
-    expect(content).not.toContain("result.specs.length");
+describe("hf_validate_specs", () => {
+  it("exposes the implementation result shape using ok and specCount", async () => {
+    const registry = buildToolRegistry();
+    const tool = registry.find((candidate) => candidate.name === "hf_validate_specs");
+
+    expect(tool, "hf_validate_specs is registered").toBeDefined();
+    expect(tool?.args.safeParse({}).success, "the arguments are optional").toBe(true);
+
+    // The tool returns the implementation result unchanged, so the caller sees
+    // `ok` and `specCount` — not a re-shaped object with invented fields.
+    const result = (await tool?.run({} as never, { root: process.cwd(), signal: new AbortController().signal })) as {
+      ok: boolean;
+      specCount: number;
+    };
+
+    expect(result).toHaveProperty("ok");
+    expect(result).toHaveProperty("specCount");
+    expect(result).not.toHaveProperty("valid");
+    expect(result).not.toHaveProperty("specs");
   });
 });

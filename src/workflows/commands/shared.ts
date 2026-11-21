@@ -2,7 +2,7 @@ import { mkdir, readdir, readFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 
 import { ArtifactRepository, atomicWriteFile, atomicWriteJson } from "../../core/artifacts/index.js";
-import { CURRENT_SCHEMA_VERSION, QualityGatesSchema, type DecisionFrontmatter, type PlanFrontmatter, type QuestionFrontmatter, type SpecFrontmatter } from "../../core/schemas/index.js";
+import { CURRENT_SCHEMA_VERSION, QualityGatesSchema, defaultGateSettings, gateIds, gateNames, type DecisionFrontmatter, type PlanFrontmatter, type QuestionFrontmatter, type SpecFrontmatter } from "../../core/schemas/index.js";
 
 export function rootOf(target: string): string {
   return resolve(target);
@@ -18,11 +18,20 @@ export async function writeDefaultQualityGates(root: string): Promise<string> {
   const path = join(root, ".hyperflow", "quality-gates.json");
   const gates = QualityGatesSchema.parse({
     version: CURRENT_SCHEMA_VERSION,
-    gates: [
-      { id: "typecheck", name: "Type check", status: "pending", command: null, required: false, lastRunAt: null, details: null },
-      { id: "lint", name: "Lint", status: "pending", command: null, required: false, lastRunAt: null, details: null },
-      { id: "unit", name: "Unit tests", status: "pending", command: null, required: true, lastRunAt: null, details: null }
-    ]
+    gates: gateIds.map((id) => {
+      const settings = defaultGateSettings[id];
+      return {
+        id,
+        name: gateNames[id],
+        status: "pending",
+        command: null,
+        required: settings.required,
+        lastRunAt: null,
+        details: null,
+        threshold: settings.threshold,
+        maximum: settings.maximum
+      };
+    })
   });
   await atomicWriteJson(path, gates);
   return path;
@@ -36,7 +45,7 @@ export async function writeBasicHandoff(root: string, phase = "INITIALIZED", nex
 
 export async function listMarkdownIds(root: string, directory: "specs" | "questions" | "decisions" | "plans"): Promise<string[]> {
   const entries = await readdir(join(root, ".hyperflow", directory)).catch((error: unknown) => isFileNotFoundError(error) ? [] : Promise.reject(error));
-  return entries.filter((entry) => entry.endsWith(".md")).map((entry) => entry.slice(0, -3)).sort();
+  return entries.filter((entry) => entry.endsWith(".md") && !entry.endsWith("-comparison.md")).map((entry) => entry.slice(0, -3)).sort();
 }
 
 export async function readSpecs(root: string): Promise<Array<{ frontmatter: SpecFrontmatter; body: string; path: string }>> {
@@ -71,7 +80,7 @@ async function readArtifacts<TFrontmatter>(root: string, directory: "specs" | "q
   const dir = join(root, ".hyperflow", directory);
   const entries = await readdir(dir).catch((error: unknown) => isFileNotFoundError(error) ? [] : Promise.reject(error));
   const artifacts: Array<{ frontmatter: TFrontmatter; body: string; path: string }> = [];
-  for (const entry of entries.filter((name) => name.endsWith(".md")).sort()) {
+  for (const entry of entries.filter((name) => name.endsWith(".md") && !name.endsWith("-comparison.md")).sort()) {
     const path = join(dir, entry);
     const parsed = parseMarkdown(await readFile(path, "utf8"));
     artifacts.push({ frontmatter: parsed.frontmatter as TFrontmatter, body: parsed.body, path });

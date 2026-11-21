@@ -1,6 +1,8 @@
 ---
 description: Run ablation testing to identify weak tests
 agent: ablation-analyst
+version: 1.0.0
+status: released
 ---
 
 Run ablation testing to measure test suite sensitivity and identify weak tests.

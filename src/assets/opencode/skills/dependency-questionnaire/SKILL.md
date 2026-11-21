@@ -1,6 +1,8 @@
 ---
 name: dependency-questionnaire
 description: Asks dependency questions based on approved specs and detected stack
+version: 1.0.0
+status: released
 ---
 
 ## Purpose

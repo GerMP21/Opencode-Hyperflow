@@ -42,10 +42,10 @@ export async function hf_score_quality(options: ScoreQualityOptions): Promise<{ 
   const gates = report?.gates ?? [];
   const categories = [
     category("spec-compliance", "Spec compliance", specDrift.ok && (tasks?.tasks.every((task) => task.specIds.length > 0) ?? false), [specDrift.path, ".hyperflow/tasks.json"], specDrift.ok ? "Every scanned implementation/test/contract file is mapped to a spec-linked task." : "Spec drift report found unmapped files or tasks."),
-    gateCategory("test-quality", "Test quality", gates.filter((gate) => ["unit", "integration", "bdd", "property"].includes(gate.id)), ".hyperflow/quality-report.json"),
-    gateCategory("coverage", "Coverage", gates.filter((gate) => gate.id === "coverage"), ".hyperflow/quality-report.json"),
-    gateCategory("security", "Security", gates.filter((gate) => /security|audit/i.test(gate.id)), ".hyperflow/security/latest.json"),
-    gateCategory("maintainability", "Maintainability", gates.filter((gate) => ["lint", "typecheck"].includes(gate.id)), ".hyperflow/quality-report.json"),
+    gateCategory("test-quality", "Test quality", gates.filter((gate) => ["testsExist", "unitTestsPass", "bddPasses"].includes(gate.id)), ".hyperflow/quality-report.json"),
+    gateCategory("coverage", "Coverage", gates.filter((gate) => gate.id === "coverageMinimum"), ".hyperflow/quality-report.json"),
+    gateCategory("security", "Security", gates.filter((gate) => /security|audit/i.test(gate.id)), ".hyperflow/verification/securityReviewPasses.json"),
+    gateCategory("maintainability", "Maintainability", gates.filter((gate) => ["lintPasses", "typecheckPasses"].includes(gate.id)), ".hyperflow/quality-report.json"),
     category("fuzz-resilience", "Fuzz resilience", objectStatus(fuzz) === "passed", [".hyperflow/fuzz/latest.json"], fuzz === null ? "No fuzz evidence recorded." : `Fuzz status: ${objectStatus(fuzz)}.`),
     category("ablation-sensitivity", "Ablation sensitivity", objectStatus(ablation) === "sensitive", [".hyperflow/ablation/latest.json"], ablation === null ? "No ablation evidence recorded." : `Ablation status: ${objectStatus(ablation)}.`),
     category("behavior-drift", "Behavior drift", behaviorDrift.ok, [behaviorDrift.path], behaviorDrift.ok ? "No unapproved behavior drift detected." : "Unapproved behavior drift detected.")

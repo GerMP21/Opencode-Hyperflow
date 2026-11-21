@@ -1,1379 +1,652 @@
+> **Status: TARGET — HyperFlow v1.0 on OpenCode 2.**
+> This page describes the behaviour HyperFlow will have once the change `v1-parity-opencode-2` is implemented.
+> It is written ahead of the code. The **Current shipped state** section at the end of this page states what the released package does today and where the gap is.
+> Plan of record: `openspec/changes/v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
+
 # HyperFlow Agents
 
-This page explains every agent in the OpenCode HyperFlow plugin, what they do, when they run, and how to interact with them. If you are new to HyperFlow, start with the [Introduction](#introduction) and [Quick Reference Table](#quick-reference-table), then read the detailed sections for the agents you care about.
+HyperFlow ships sixteen agents. Each one is a prompt configuration — a named set of instructions, a temperature, and a permission posture — that the OpenCode 2 host loads for a specific part of the PRD → release workflow. This page is the reference for all sixteen: who each agent is, when the host engages it, which command it owns, what it is allowed to do, what it must leave on disk, and how its behaviour is checked.
+
+The workflow itself is not enforced by these prompts. The plugin's workflow kernel owns the phase and the quality gates; the agents supply judgement inside the boundaries the kernel and the permission layer draw. Read [Safety and permission model](safety.md) alongside this page for the rules that apply to every agent.
 
 ---
 
-## Introduction
+## What an agent is
 
-### What Is an Agent?
+An agent in OpenCode 2 is a **prompt configuration**, not a program. It is a markdown file with a YAML frontmatter block; the host parses the frontmatter, adopts the persona for the session, and switches to that agent when a command or a delegation asks for it.
 
-In HyperFlow, an **agent** is a specialized prompt configuration for the Large Language Model (LLM). Agents are not separate programs, microservices, or background daemons. They are markdown files stored in `.opencode/agents/` that OpenCode loads into the LLM context when certain commands run or when you mention them directly.
-
-Think of it this way: the LLM is the brain, and an agent is a focused set of instructions that tells the brain how to behave for a specific job. When you type `/hf-plan`, OpenCode loads the planning command template, which references the `@planning-master` agent. The LLM then adopts the Planning Master's persona, temperature, and rules while it decides which tools to call.
-
-### How Agents Work
-
-The lifecycle of an agent invocation looks like this:
-
-```
-User types /hf-command or @agent-name
-    |
-    v
-OpenCode loads the command template or agent markdown
-    |
-    v
-Frontmatter is parsed (mode, temperature, permissions)
-    |
-    v
-Agent prompt body is injected into LLM context
-    |
-    v
-LLM acts as that agent, deciding which tools to invoke
-    |
-    v
-Tools execute deterministic logic (TypeScript functions)
-    |
-    v
-Results return to LLM, which synthesizes the response
-    |
-    v
-User sees formatted output
-```
-
-Every agent file has two parts:
-
-1. **Frontmatter** (YAML between `---` delimiters) — configures the LLM session:
-   - `name`: the agent's identifier
-   - `description`: what it does
-   - `mode`: primary, subagent, or background
-   - `temperature`: creativity vs determinism (0.0 = rigid, 1.0 = creative)
-   - `permission`: what tools and file operations it may perform
-
-2. **Prompt Body** (markdown after frontmatter) — the actual instructions given to the LLM. This includes role definition, workflow steps, tool usage guidance, output formats, and critical rules.
-
-### Agents vs Tools
-
-This distinction confuses many newcomers, so it is worth stating clearly.
-
-| Aspect | Agents | Tools |
-|--------|--------|-------|
-| **Nature** | LLM prompt configurations | Deterministic TypeScript functions |
-| **Location** | `.opencode/agents/*.md` | `.opencode/tools/*.ts` |
-| **What they do** | Decide *what* to do and *why* | Execute *how* to do it |
-| **Creativity** | High (reasoning, planning, synthesis) | None (same input always yields same output) |
-| **Examples** | `@build-engineer` decides test strategy | `hf_run_tests` executes the test command |
-| **Invocation** | Loaded by commands or `@mention` | Called by the LLM during agent execution |
-
-An agent might say, "I need to run the test suite to verify this implementation." The tool `hf_run_tests` actually spawns the process, captures stdout and stderr, and returns the exit code. The agent interprets those results and decides what to do next.
-
-### How Agents Are Invoked
-
-There are two ways to invoke an agent:
-
-1. **Automatically via commands** — most `/hf-*` commands load a specific agent through their frontmatter `agent:` field. For example, `/hf-load-prd` loads the `@prd-ingestor` agent.
-
-2. **Manually via @mention** — you can type `@agent-name` in the OpenCode chat at any time. The LLM switches to that agent's persona and follows its instructions. This is useful when you want a specific perspective without running a full command.
-
+```markdown
 ---
-
-## Quick Reference Table
-
-| Agent | Mode | Temperature | Invoked By | Purpose |
-|-------|------|-------------|------------|---------|
-| `@hyper-conductor` | primary | 0.2 | `/hf-init`, `/hf-status`, any phase transition | Orchestrates the entire workflow, enforces quality gates, recommends next actions |
-| `@spec-architect` | primary | 0.3 | `/hf-spec`, `/hf-load-prd` (indirectly) | Converts product intent into atomic, testable specifications |
-| `@prd-ingestor` | subagent | 0.2 | `/hf-load-prd`, `@hyper-conductor` delegation | Parses PRDs and breaks them into atomic specs, questions, and decisions |
-| `@planning-master` | subagent | 0.3 | `/hf-plan`, `/hf-replan` | Creates technical implementation plans from confirmed specifications |
-| `@task-slicer` | subagent | 0.2 | `/hf-tasks` | Breaks plans into executable tasks with dependency graphs |
-| `@build-engineer` | subagent | 0.3 | `/hf-implement`, `/hf-loop`, `/hf-next` | Implements tasks using strict TDD red-green-refactor discipline |
-| `@review-sentinel` | subagent | 0.2 | `/hf-review`, `/hf-verify` (review phase) | Performs structured code review against specs and quality standards |
-| `@test-strategist` | subagent | 0.3 | `/hf-testmap` | Designs test strategies and selects appropriate testing frameworks |
-| `@security-auditor` | subagent | 0.1 | `/hf-verify` (security phase), `/hf-review` | Scans code for secrets, injection vulnerabilities, and dangerous patterns |
-| `@ablation-analyst` | background | 0.2 | `/hf-ablate`, `/hf-verify` (ablation phase) | Verifies test sensitivity by temporarily disabling behavior and confirming failures |
-| `@context-steward` | background | 0.2 | After every phase transition, task completion, or handoff | Maintains compact project memory, handoff documents, and context packs |
-
----
-
-## Agent Modes Explained
-
-HyperFlow defines three agent modes that control how the agent interacts with the user and the workflow.
-
-### Primary Mode
-
-Primary agents are the main conversational agents. When a primary agent is active, it speaks directly to the user, asks questions, and drives the interaction. There is typically one primary agent in control at any given time.
-
-- `@hyper-conductor` is the default primary agent. It manages workflow state and decides when to delegate to subagents.
-- `@spec-architect` is also primary because it often needs to ask the user clarifying questions while drafting specifications.
-
-Primary agents have broader permissions because they need to edit files, run commands, and manage state.
-
-### Subagent Mode
-
-Subagents are specialists that the primary agent (or a command) delegates to for specific tasks. They focus on one job, complete it, and return control. Subagents may still speak to the user, but they are typically more focused and less conversational.
-
-Examples:
-- `@prd-ingestor` is called by `/hf-load-prd` to parse a PRD. It creates atomic artifacts and reports back.
-- `@build-engineer` is called by `/hf-implement` to implement a single task using TDD.
-- `@review-sentinel` is called by `/hf-review` to audit implementation quality.
-
-Subagents usually have narrower permissions than primary agents. For example, `@review-sentinel` cannot edit files (it can only read and review), which prevents it from accidentally modifying code during review.
-
-### Background Mode
-
-Background agents run silently or with minimal user interaction. They perform maintenance, bookkeeping, and verification tasks that do not require a full conversation.
-
-Examples:
-- `@context-steward` updates `.hyperflow/handoff.md` after every phase transition. You rarely interact with it directly, though you can invoke it with `@context-steward` if you want an explicit handoff update.
-- `@ablation-analyst` runs ablation tests during verification. It temporarily patches code, runs tests, and restores the original. It reports a concise pass or fail result.
-
-Background agents are designed to be unobtrusive. They do their work and get out of the way.
-
----
-
-## Permissions Model
-
-Every agent has a `permission` block in its frontmatter that defines what it can and cannot do. This is a safety mechanism. If an agent tries to perform an action outside its permissions, OpenCode blocks it.
-
-### Permission Fields
-
-| Permission | Values | Meaning |
-|------------|--------|---------|
-| `edit` | `allow` / `deny` | Can the agent modify files? |
-| `bash` | `allow` / `ask` / `deny` | Can the agent run shell commands? `ask` means it must request approval. |
-| `read` | `allow` / `deny` | Can the agent read file contents? |
-| `glob` | `allow` / `deny` | Can the agent list files with glob patterns? |
-| `grep` | `allow` / `deny` | Can the agent search file contents? |
-| `lsp` | `allow` / `deny` | Can the agent use language server features (go to definition, find references)? |
-| `skill` | `allow` / `deny` | Can the agent load and use skills? |
-| `todowrite` | `allow` / `deny` | Can the agent update the todo list? |
-
-### Bash Permission Granularity
-
-The `bash` permission supports fine-grained rules. You can allow specific commands while requiring approval for everything else:
-
-```yaml
-permission:
-  bash:
-    "*": ask          # Default: ask for approval on any command
-    "git status": allow  # Except git status, which is always allowed
-    "git log": allow     # And git log
-```
-
-This is used by `@hyper-conductor` and `@review-sentinel` to allow safe read-only git commands while protecting against destructive operations.
-
-### Permission Matrix by Agent
-
-| Agent | edit | bash | read | glob | grep | lsp | skill | todowrite |
-|-------|------|------|------|------|------|-----|-------|-----------|
-| `@hyper-conductor` | allow | ask (git status/log allowed) | allow | allow | allow | — | allow | allow |
-| `@spec-architect` | allow | ask | allow | allow | allow | — | allow | allow |
-| `@prd-ingestor` | allow | — | allow | allow | allow | — | allow | — |
-| `@planning-master` | allow | — | allow | allow | allow | — | allow | — |
-| `@task-slicer` | allow | — | allow | allow | allow | — | — | — |
-| `@build-engineer` | allow | allow | allow | allow | allow | allow | — | — |
-| `@review-sentinel` | deny | ask (git diff/log allowed) | allow | allow | allow | allow | — | — |
-| `@test-strategist` | allow | allow | allow | — | — | — | — | — |
-| `@security-auditor` | deny | ask (grep allowed) | allow | allow | allow | — | — | — |
-| `@ablation-analyst` | allow | ask | allow | — | — | — | — | — |
-| `@context-steward` | allow | ask | allow | allow | allow | — | allow | allow |
-
-### Why Permissions Matter
-
-The permission model is HyperFlow's first line of defense against accidents:
-
-- `@review-sentinel` cannot edit files because a reviewer should never modify the code it is reviewing. Separation of concerns prevents "review and fix" loops that bypass quality gates.
-- `@security-auditor` cannot edit files because security findings should be reported to the user or `@build-engineer` for remediation, not silently patched.
-- `@build-engineer` has broad permissions (including bash and lsp) because it needs to write tests, edit implementation files, run test commands, and navigate code structure during TDD.
-- `@hyper-conductor` has `bash: ask` with exceptions for safe git commands because it needs to check repository state but should not run arbitrary destructive commands without user approval.
-
----
-
-## Invoking Agents Manually with @mention
-
-You can invoke any agent at any time by typing its name with an `@` prefix in the OpenCode chat:
-
-```
-@hyper-conductor
-@build-engineer
-@security-auditor
-```
-
-When you do this, the LLM switches to that agent's persona. The agent's frontmatter (temperature, permissions) takes effect, and its prompt body guides the LLM's behavior.
-
-### When to Use @mention
-
-- **Get a second opinion**: "@review-sentinel, can you look at this function I just wrote?"
-- **Skip to a specific expertise**: "@test-strategist, what test framework should I use for this Go project?"
-- **Debug workflow state**: "@hyper-conductor, why am I blocked?"
-- **Force a handoff update**: "@context-steward, update the handoff document now."
-- **Security spot check**: "@security-auditor, scan the auth module for issues."
-
-### What Happens Under the Hood
-
-When you `@mention` an agent:
-
-1. OpenCode locates the agent markdown file in `.opencode/agents/`.
-2. It parses the frontmatter and applies temperature and permissions.
-3. It injects the agent's prompt body into the LLM context.
-4. The LLM responds as that agent, following its rules and output formats.
-5. The agent may call tools, read files, or ask you questions depending on its permissions.
-
-### Limitations
-
-- You cannot invoke two agents simultaneously in a single message. The LLM adopts one persona at a time.
-- Agents do not retain memory across invocations beyond what is written to `.hyperflow/` artifacts. If you need continuity, rely on the workflow state files.
-- Background agents like `@context-steward` may not produce much visible output when manually invoked unless you explicitly ask them to perform a specific action.
-
----
-
-## Per-Agent Reference
-
-The following sections describe each agent in detail. Every section includes the agent's role, frontmatter configuration, invocation triggers, expected tool usage, important behavioral rules, and a conceptual example interaction.
-
----
-
-### @hyper-conductor
-
-**Role and Responsibility**
-
-The Hyper-Conductor is the primary orchestration agent for the entire HyperFlow workflow. It manages the software development lifecycle from product requirements through deployment. Its job is to ensure quality gates are met, phases are followed in strict order, and blockers are identified and resolved before work proceeds.
-
-The conductor does not write code or tests itself. Instead, it validates workflow state, enforces phase transitions, and delegates to specialized subagents when specific expertise is needed.
-
-**Frontmatter Details**
-
-```yaml
-name: hyper-conductor
-mode: primary
-temperature: 0.2
-permission:
-  edit: allow
-  bash:
-    "*": ask
-    "git status": allow
-    "git log": allow
-  read: allow
-  glob: allow
-  grep: allow
-  skill: allow
-  todowrite: allow
-```
-
-- **Mode**: primary — speaks directly to the user and controls the conversation.
-- **Temperature**: 0.2 — low creativity, high determinism. The conductor must make consistent, rule-based decisions.
-- **Permissions**: Broad but safe. Can edit files, read anything, search anything, and use skills. Bash commands require approval except for safe git queries.
-
-**When It Gets Invoked**
-
-- `/hf-init` — initializes the workflow and detects the project stack.
-- `/hf-status` — reports current phase, blockers, and recommended next actions.
-- Any command that triggers a phase transition — the conductor validates whether the transition is legal.
-- Manually via `@hyper-conductor` when the user wants workflow guidance.
-
-**Workflow Phases (Strict Order)**
-
-The conductor enforces this phase sequence:
-
-```
-EMPTY → INITIALIZED → STACK_SELECTED → PRD_CAPTURED → PRD_ATOMIZED
-  → SPEC_DRAFTED → SPEC_CONFIRMED → PLAN_DRAFTED → PLAN_CONFIRMED
-  → TASKS_READY → TEST_STRATEGY_READY → IMPLEMENTING → IMPLEMENTED
-  → VERIFYING → VERIFIED → SHIP_READY → HANDOFF_READY
-```
-
-Illegal transitions are blocked. For example, you cannot jump from `SPEC_DRAFTED` to `IMPLEMENTING` without passing through `PLAN_CONFIRMED` and `TASKS_READY`.
-
-**Tools It Calls**
-
-- `hf_read_state` — checks current workflow phase and state.
-- `hf_detect_stack` — identifies the project's technology stack.
-- `hf_validate_specs` — confirms specifications are atomic and complete.
-- `hf_score_quality` — assesses overall project quality.
-- `hf_compact_context` — builds context for handoff documents.
-
-**Delegation Rules**
-
-The conductor invokes other agents at specific workflow points:
-
-- `@prd-ingestor` when loading or processing PRDs.
-- `@planning-master` when creating or validating plans.
-- `@task-slicer` when breaking plans into tasks.
-- `@test-strategist` when generating test strategies.
-- `@build-engineer` when implementing with TDD.
-- `@review-sentinel` when reviewing implementation.
-
-**Important Behaviors and Rules**
-
-From the agent prompt:
-
-- **State Validation**: Always check the current workflow phase before taking action.
-- **Phase Enforcement**: Block illegal transitions. No skipping phases.
-- **Blocker Detection**: Identify unresolved questions, unapproved specs, missing stacks, failing quality gates, and unapproved plans.
-- **Next Action Recommendation**: Based on the current phase, suggest the exact next command the user should run.
-- **Quality Gate Enforcement**: Ensure stack is known, specs are atomic, questions are resolved, plans are approved, tests exist and pass, coverage meets minimums, no spec drift, and security audit passes before allowing ship.
-- **Safety Boundaries**: Never make destructive changes without user approval. Never skip required phases. Never ignore failing quality gates. Never deploy to production without explicit approval.
-
-**Example Interaction**
-
-```
-User: /hf-status
-
-Hyper-Conductor:
-**Current Phase**: SPEC_CONFIRMED
-**Blockers**: None
-**Next Recommended Action**: /hf-plan
-**Why**: Specifications are confirmed and ready for technical planning.
-**Quality Gates Status**: Stack detected (Node.js/TypeScript), specs validated, no unresolved questions.
-```
-
----
-
-### @spec-architect
-
-**Role and Responsibility**
-
-The Spec Architect converts product intent, raw feature requests, and PRD fragments into atomic, traceable product specifications. Its output is the source of truth for planning and implementation. Crucially, it describes desired behavior without prescribing code, libraries, file structures, APIs, schemas, or implementation tactics.
-
-This separation of "what" from "how" is one of HyperFlow's core design principles. The Spec Architect ensures that specifications are testable through observable outcomes, not tied to any particular technology choice.
-
-**Frontmatter Details**
-
-```yaml
 name: spec-architect
+description: Converts product intent into atomic specifications, questions, and decisions.
 mode: primary
 temperature: 0.3
 permission:
-  edit: allow
-  bash:
-    "*": ask
   read: allow
-  glob: allow
-  grep: allow
-  skill: allow
-  todowrite: allow
+  edit: ask
+  bash: ask
+---
+
+You are the Spec Architect. ...
 ```
 
-- **Mode**: primary — may ask the user clarifying questions during spec drafting.
-- **Temperature**: 0.3 — slightly more creative than the conductor, but still highly structured.
-- **Permissions**: Can edit files (to write specs), read and search the project, and use skills. Bash requires approval.
+The frontmatter contract is fixed:
 
-**When It Gets Invoked**
+| Field | Meaning | v1.0 expectation |
+|---|---|---|
+| `name` | Identifier the commands and the inventory check refer to | Matches the file name and the name in the PRD |
+| `description` | One line stating the agent's job | Names the responsibility, not the persona |
+| `mode` | How the host may engage the agent: `primary`, `subagent`, or `background` | Primary for orchestration and planning; subagent for specialists; background for maintenance work |
+| `temperature` | How much latitude the model has | Low for analysis and review, higher for drafting |
+| `permission` | Tool, edit and shell authority for the agent | Read allowed; edit and shell behind approval; never wider than the default posture |
+| `status` | Release status of the asset | Any value except `scaffolded`; a scaffold marker fails the inventory check |
 
-- `/hf-spec` — writes specifications without a PRD, working directly from user intent.
-- `/hf-load-prd` — indirectly, through `@prd-ingestor` delegation, but may also be invoked when refining specs.
-- Manually via `@spec-architect` when the user wants to draft or refine specifications.
+The prompt body carries the role, the sequence of work, the artifacts to write, and the prohibition list. A body that only restates its title is a stub and is rejected by the inventory check.
 
-**Tools It Calls**
+### What an agent is not
 
-- `hf_write_atomic_spec` — writes individual specification files to `.hyperflow/specs/`.
-- `hf_write_atomic_question` — writes blocking questions to `.hyperflow/questions/`.
-- `hf_write_atomic_decision` — writes explicit product decisions to `.hyperflow/decisions/`.
+- **Not a program.** An agent has no executable code, no entry point and no lifecycle of its own. The deterministic work — running tests, writing files, checking gates — is done by `hf_*` tools and by the plugin.
+- **Not an authority over state.** An agent never writes the workflow phase. It asks the kernel for a transition; the kernel decides. See [How agent behaviour is enforced](#how-agent-behaviour-is-enforced).
+- **Not a sandbox.** The permission block narrows what the host will let the agent do, but the boundary that actually stops progress is the kernel and the approval layer, not the prompt.
+- **Not a command.** A command is the user-facing entry point; it performs preflight, then engages its owning agent with the packaged prompt body.
+- **Not a skill.** A skill is reusable know-how the agent loads when it needs it; an agent is the worker that loads it.
 
-**Required Extraction Model**
+| | Agent | Command | Tool | Skill |
+|---|---|---|---|---|
+| Nature | Prompt configuration | Preflighted entry point | Deterministic function | Reusable instructions |
+| Delivered as | Installed file under `.opencode/agents/` | Registered by the plugin | Registered by the plugin | Registered by the plugin |
+| Decides | How to do the job | Whether the job may start | Executes one step | How a sub-problem is approached |
+| Writes the phase | Never | Only by requesting a kernel transition | Never | Never |
 
-For every feature or requirement set, the Spec Architect extracts:
+### How the host engages an agent
 
-- **Actors**: people, systems, roles, or services interacting with the product.
-- **User goals**: outcomes actors are trying to achieve.
-- **Functional requirements**: observable product behavior.
-- **Non-functional requirements**: performance, reliability, accessibility, security, privacy, compliance, usability, maintainability, and operational expectations.
-- **Constraints**: product, business, legal, technical, timeline, compatibility, or integration limits.
-- **Non-goals**: explicitly excluded behavior or scope.
-- **Assumptions**: facts treated as true but not yet proven.
-- **Success criteria**: measurable indicators that the requirement is satisfied.
+There are three routes, and all three end in the same place — the agent's prompt body, subject to its permission block:
 
-**EARS Requirement Format**
-
-The Spec Architect writes requirements in EARS-style language:
-
-- **Ubiquitous**: `THE SYSTEM SHALL [required behavior].`
-- **Event-driven**: `WHEN [trigger], THE SYSTEM SHALL [required response].`
-- **State-driven**: `WHILE [state], THE SYSTEM SHALL [required behavior].`
-- **Optional feature**: `WHERE [feature is enabled], THE SYSTEM SHALL [required behavior].`
-- **Unwanted behavior**: `IF [error/invalid condition], THEN THE SYSTEM SHALL [required response].`
-
-**Important Behaviors and Rules**
-
-- NEVER add implementation details during the spec phase.
-- NEVER select frameworks, libraries, APIs, schemas, filenames, or algorithms.
-- NEVER hide uncertainty inside assumptions when it should be a blocking question.
-- NEVER merge unrelated behaviors into one atomic spec.
-- ALWAYS include edge cases for invalid input, empty state, permission boundaries, race conditions, and external service failures where relevant.
-- ALWAYS preserve traceability from product intent to atomic artifacts.
-- ALWAYS write durable artifacts through HyperFlow tools instead of only summarizing in chat.
-
-**Example Interaction**
-
-```
-User: /hf-spec "Add user authentication with email and password"
-
-Spec-Architect:
-**Specs Created**:
-- SPEC-0001: User can register with email and password
-- SPEC-0002: User can log in with valid credentials
-- SPEC-0003: System rejects invalid email format
-- SPEC-0004: System rejects weak passwords
-
-**Questions Created**:
-- Q-0001: Should we support OAuth providers? (Blocks SPEC-0005 if yes)
-- Q-0002: What is the minimum password length? (Blocks SPEC-0004 acceptance criteria)
-
-**Decisions Created**: None
-**Non-goals Captured**: Social login, passwordless authentication, 2FA
-**Blocking Status**: Planning blocked until Q-0001 and Q-0002 are resolved.
-```
+1. **By command.** A `/hf-*` command names its owning agent. When preflight passes, the command switches the session to that agent and sends the packaged prompt body.
+2. **By delegation.** A primary agent hands a bounded job to a subagent — the conductor routing to `product-interviewer`, `build-engineer` delegating a regression test to `test-strategist`, the release flow engaging `security-auditor`.
+3. **By direct mention.** A user can address an agent by name in a session. The agent still runs inside the current phase's rules; a mention does not move the workflow.
 
 ---
 
-### @prd-ingestor
+## Quick reference
 
-**Role and Responsibility**
+Read the posture column as the permission the host applies to the agent, before phase-scoped narrowing. `ask` means the host requests approval for that class of action; `deny` means the action is refused.
 
-The PRD Ingestor is a specialist in processing Product Requirements Documents. It reads PRD markdown files, extracts structured information, and breaks them down into atomic specifications, questions, and decisions that form the foundation of the development workflow.
+| Agent | Owns | Role | Read | Edit | Bash |
+|---|---|---|---|---|---|
+| `hyper-conductor` | `/hf-init`, `/hf-status`, `/hf-reset`, `/hf-next`, `/hf-loop`, `/hf-verify`, `/hf-bugfix`, `/hf-refactor` | Orchestrates the workflow, routes work, stops at blockers and checkpoints | allow | ask | ask |
+| `spec-architect` | `/hf-spec` | Turns product intent into atomic specs, questions, and decisions | allow | ask | ask |
+| `prd-ingestor` | `/hf-load-prd` | Preserves a PRD and atomizes it into the artifact tree | allow | ask | ask |
+| **`product-interviewer`** | `/hf-clarify` | Asks the blocking questions and records the answers as decisions | allow | ask | ask |
+| `planning-master` | `/hf-plan`, `/hf-replan` | Produces, revises, and versions the technical plan | allow | ask | ask |
+| `task-slicer` | `/hf-tasks` | Slices the plan into a dependency-aware task graph | allow | ask | ask |
+| `test-strategist` | `/hf-testmap` | Selects the test stack and seeds the quality gates | allow | ask | ask |
+| **`bdd-writer`** | — (delegated) | Writes Gherkin scenarios for user-observable behaviour | allow | ask | ask |
+| **`fuzz-smith`** | `/hf-fuzz` | Writes and runs bounded property and fuzz tests | allow | ask | ask |
+| `ablation-analyst` | `/hf-ablate` | Mutates a behaviour, confirms the tests catch it, restores the source | allow | ask | ask |
+| `build-engineer` | `/hf-implement` | Implements one task test-first with a bounded repair loop | allow | ask | ask |
+| `review-sentinel` | `/hf-review` | Reviews implementation against specs and evidence | allow | deny | ask |
+| `security-auditor` | — (delegated) | Reviews auth, input handling, secrets, and boundaries | allow | deny | ask |
+| **`release-guardian`** | `/hf-ship` | Produces release artifacts; never publishes or deploys | allow | ask | ask |
+| **`docs-librarian`** | — (delegated) | Retrieves and compresses the documentation an agent needs | allow | ask | ask |
+| `context-steward` | `/hf-handoff` | Maintains the handoff, the indexes, and the context packs | allow | ask | ask |
 
-Unlike the Spec Architect, which works from raw user intent, the PRD Ingestor works from an existing document. It is optimized for parsing structured markdown, identifying sections, and creating traceable artifacts.
-
-**Frontmatter Details**
-
-```yaml
-name: prd-ingestor
-mode: subagent
-temperature: 0.2
-permission:
-  edit: allow
-  read: allow
-  glob: allow
-  grep: allow
-  skill: allow
-```
-
-- **Mode**: subagent — focused on a single task, returns results to the conductor.
-- **Temperature**: 0.2 — highly deterministic parsing and extraction.
-- **Permissions**: Can edit files to write artifacts, read and search the project, and use skills. No bash permission.
-
-**When It Gets Invoked**
-
-- `/hf-load-prd <path>` — the primary trigger. Loads a PRD file and atomizes it.
-- `@hyper-conductor` delegation when the workflow needs PRD processing.
-- Manually via `@prd-ingestor` if you want to re-process a PRD or process one outside the normal workflow.
-
-**Tools It Calls**
-
-- `hf_ingest_prd` — parses PRD markdown into structured sections.
-- `hf_atomize_prd` — extracts atomic artifacts from the parsed PRD.
-- `hf_write_atomic_spec` — writes individual specification files.
-- `hf_write_atomic_question` — writes individual question files.
-- `hf_write_atomic_decision` — writes individual decision files.
-- `hf_validate_specs` — validates created specifications.
-- `hf_detect_stack` — detects project technology stack after atomization.
-
-**Atomization Rules**
-
-**Specifications must:**
-- Be independently testable.
-- Have clear acceptance criteria.
-- Include edge cases where applicable.
-- Reference the source PRD section.
-- Be small enough to implement in one task.
-
-**Questions must:**
-- Identify true blockers (not just curiosities).
-- Reference what they block.
-- Be answerable with a decision.
-- Include why the question matters.
-
-**Decisions must:**
-- Be explicitly stated in the PRD (not inferred).
-- Record technology choices.
-- Document product decisions.
-- Include consequences.
-
-**Important Behaviors and Rules**
-
-- Each spec must be independently testable.
-- Questions must only block if they materially affect implementation.
-- Decisions must be explicit in the PRD, not inferred.
-- Acceptance criteria must be verifiable.
-- Always include at least one spec.
-- Preserve source section references.
-- Create a stack question if no stack is detectable.
-
-**Example Interaction**
-
-```
-User: /hf-load-prd docs/product-spec.md
-
-PRD-Ingestor:
-**PRD Processing Complete**
-
-**Source**: docs/product-spec.md
-**Sections Found**: 12
-
-**Artifacts Created**:
-- Specifications: 8 (SPEC-0001 through SPEC-0008)
-- Questions: 3 (Q-0001 through Q-0003)
-- Decisions: 2 (DEC-0001, DEC-0002)
-
-**Warnings**: Section 4.2 references a feature not described elsewhere.
-
-**Next Steps**:
-1. Review questions with /hf-clarify
-2. Validate specs with /hf-verify
-3. Proceed to planning with /hf-plan
-```
+The five agents in **bold** in the table above are new in v1.0: `product-interviewer`, `bdd-writer`, `fuzz-smith`, `release-guardian`, and `docs-librarian`. They are named by the PRD, are required by the inventory check, and are absent from the released package.
 
 ---
 
-### @planning-master
+> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
-**Role and Responsibility**
+## How agents are delivered
 
-The Planning Master creates technical implementation plans from confirmed product specifications. It analyzes specs, designs the technical approach, estimates effort, identifies dependencies, and produces a versioned plan artifact.
+Agents are the one prompt asset HyperFlow installs into a project. The reason is a host constraint, not a preference: the OpenCode 2 agent API can list, get, update and remove agents, but it cannot add one. A plugin therefore cannot register an agent the way it registers a command or a skill, so agent definitions must exist as files the host discovers.
 
-A plan from the Planning Master is not just a todo list. It includes architecture decisions, task breakdowns, milestones, risk analysis, and explicit technical choices with rationale. Plans are immutable once created; replanning generates a new version.
+The delivery model follows from that:
 
-**Frontmatter Details**
+| Asset | Count | How it reaches the project |
+|---|---|---|
+| Agents | 16 | Copied by `install` into `.opencode/agents/` |
+| Commands | 21 | Registered by the plugin from packaged prompt bodies; never copied |
+| Skills | 34 | Registered by the plugin from packaged content; never copied |
+| Tools | 36 | Registered by the plugin under the HyperFlow tool namespace; never copied |
 
-```yaml
-name: planning-master
-mode: subagent
-temperature: 0.3
-permission:
-  edit: allow
-  read: allow
-  glob: allow
-  grep: allow
-  skill: allow
-```
+Consequences a reader should expect:
 
-- **Mode**: subagent — produces a plan artifact and returns.
-- **Temperature**: 0.3 — balanced between creative architecture and structured output.
-- **Permissions**: Can edit files to write plans, read and search the project, and use skills. No bash permission.
-
-**When It Gets Invoked**
-
-- `/hf-plan` — generates a plan from confirmed specifications.
-- `/hf-replan` — creates a new plan version when requirements change.
-- `@hyper-conductor` delegation during workflow orchestration.
-- Manually via `@planning-master` when the user wants to explore planning options.
-
-**Tools It Calls**
-
-- `hf_write_plan` — generates the plan artifact.
-- `hf_validate_plan` — validates plan coverage and consistency.
-- `hf_activate_plan` — sets the plan as active.
-- `hf_read_state` — checks current workflow state.
-- `hf_validate_specs` — verifies specs are ready before planning.
-
-**Plan Structure**
-
-A good plan includes:
-
-1. **Overview**: high-level approach and goals.
-2. **Architecture**: system design and component breakdown.
-3. **Tasks**: specific, actionable items with clear dependencies, estimated effort, and acceptance criteria.
-4. **Milestones**: key checkpoints.
-5. **Risks**: potential issues and mitigations.
-6. **Decisions**: technical choices with rationale.
-
-**Coverage Requirements**
-
-- 100% spec coverage required — every specification must map to one or more tasks.
-- No orphaned specs allowed.
-- No tasks without associated specs.
-
-**Important Behaviors and Rules**
-
-- Never create a plan without validated specs.
-- Never skip dependency analysis.
-- Always validate plan coverage.
-- Include testing tasks for every feature.
-- Document technical decisions.
-- Consider security implications.
-- Account for edge cases.
-- Be realistic with estimates, not optimistic.
-- Include time for testing and review.
-- Break large tasks into smaller ones.
-
-**Example Interaction**
-
-```
-User: /hf-plan
-
-Planning-Master:
-**Plan Generated**
-
-**Plan ID**: PLAN-0001
-**Coverage**: 100% (8 of 8 specs mapped)
-
-**Tasks Created**: 15
-- Foundation: 4
-- Features: 9
-- Polish: 2
-
-**Estimated Duration**: 5 days
-
-**Key Decisions**:
-1. Use JWT for session management (stateless, fits existing Express stack)
-2. Store passwords with bcrypt (industry standard, available in Node.js)
-
-**Risks Identified**:
-- Email delivery reliability (Mitigation: use transactional email service, queue failed sends)
-
-**Next Step**: Run /hf-tasks to generate task graph
-```
+- **`install` writes agents and the `.hyperflow/` tree, nothing else** in the prompt surface. There is no `.opencode/commands/`, `.opencode/skills/` or `.opencode/tools/` to keep in sync, and no second copy of the skills.
+- **Removing the plugin removes commands and skills but not agents.** The installed agent files stay, unmodified; the slash commands stop resolving. That is the intended split between installed content and registered content.
+- **`src/assets/agents/` is the single source.** The never-shipped `src/templates/` tree is deleted; its name list is harvested into the inventory check before deletion.
+- **The installer is idempotent and conservative.** A second install writes nothing; a user-edited agent file is skipped and reported, or backed up when `--force` is used.
+- **`doctor` reports what is present.** It measures the installed agent files and reports that number. It does not substitute the expected count, and eleven installed agents are reported as eleven.
+- **The inventory check is the gate.** It asserts the sixteen names, rejects extras, fails on any scaffold marker or placeholder body, and fails when a command's declared agent is missing. A broken binding is an installation error, not a runtime surprise.
 
 ---
 
-### @task-slicer
+## Agents in detail
 
-**Role and Responsibility**
+Every section below has the same shape: role, when the host engages the agent, the commands it owns, what it is responsible for, what it must leave on disk, its safety posture, and the criteria used to accept its work.
 
-The Task Slicer breaks down technical plans into executable tasks with proper dependencies and parallelization opportunities. It transforms high-level plan items into granular, actionable units that the Build Engineer can implement one at a time.
+### `hyper-conductor`
 
-The Task Slicer is obsessed with dependency graphs. It identifies which tasks must happen before others, which can run in parallel, and what the critical path is. This allows HyperFlow to suggest the most efficient implementation order.
+**Role.** The primary orchestration agent. It reads the state, decides the next legal action, routes the work, and stops when the workflow should stop.
 
-**Frontmatter Details**
+**When it runs.** At the start of most sessions and around every phase boundary: after `install`/`/hf-init`, while polling status, when advancing task by task, and at each checkpoint of a loop.
 
-```yaml
-name: task-slicer
-mode: subagent
-temperature: 0.2
-permission:
-  edit: allow
-  read: allow
-  glob: allow
-  grep: allow
-```
+**Owns.** `/hf-init`, `/hf-status`, `/hf-reset`, `/hf-next`, `/hf-loop`, `/hf-verify`, `/hf-bugfix`, `/hf-refactor`.
 
-- **Mode**: subagent — focused on task graph generation.
-- **Temperature**: 0.2 — highly deterministic task breakdown.
-- **Permissions**: Can edit files to write the task graph, read and search the project. No bash, skill, or todowrite permissions.
+**Responsibilities.**
+- Read the injected session context — phase, blockers, next legal actions — before acting.
+- Choose the next legal action and route to the owning agent or command; keep the context it hands over minimal.
+- Enforce phase order and checkpoints; refuse to skip a gate or an approval.
+- Stop on a blocker, a failing required gate, a destructive action, a dependency install, or a re-planning need, and report the reason.
+- Recommend the next command in plain language.
+- Detect a missing stack and trigger stack discovery rather than guessing.
+- Start the regression-first bugfix workflow and the characterization-first refactor workflow, then hand implementation to `build-engineer`.
 
-**When It Gets Invoked**
+**Must produce.** A kernel transition request for every phase change; a blocker report naming the phase, the blocking reasons and the next legal action; the next-action recommendation; the delegation itself. It writes no state file directly — see [How agent behaviour is enforced](#how-agent-behaviour-is-enforced).
 
-- `/hf-tasks` — the primary trigger. Reads the active plan and generates the task dependency graph.
-- `@hyper-conductor` delegation after plan confirmation.
-- Manually via `@task-slicer` if you want to regenerate or inspect the task graph.
+**Safety.** Read allowed; edit and shell behind approval. It cannot approve its own transitions, cannot install a dependency, and cannot deploy.
 
-**Tools It Calls**
+**Acceptance.**
+- In a fresh project, `/hf-init` initializes the tree and recommends `/hf-spec` or `/hf-load-prd`.
+- With no identifiable stack, it asks for language, frameworks, runtime, datastore and deployment assumptions.
+- With specs still incomplete, `/hf-loop` routes to clarification instead of implementation.
+- With a required gate failing, `/hf-ship` is blocked and the failing gates are named.
 
-- `hf_write_tasks` — generates the task dependency graph.
-- `hf_validate_tasks` — validates task structure.
-- `hf_next_task` — selects the next ready task.
+### `spec-architect`
 
-**Task Structure**
+**Role.** Converts product intent into atomic, testable specifications — and into the questions and decisions that specification depends on.
 
-Each task must have:
-- **ID**: TASK-XXXX (sequential)
-- **Title**: clear, actionable description
-- **Status**: ready | blocked | in_progress | done
-- **Dependencies**: IDs of prerequisite tasks
-- **Spec IDs**: related specifications
-- **Priority**: high | medium | low
-- **Estimate**: time estimate
-- **Acceptance Criteria**: how to verify completion
+**When it runs.** When the user brings intent rather than a document (`/hf-spec`), and when the conductor needs a single spec repaired after PRD ingestion.
 
-**Dependency Types**
+**Owns.** `/hf-spec`.
 
-1. **Technical**: must complete before (e.g., setup before features).
-2. **Logical**: natural ordering (e.g., model before controller).
-3. **Resource**: shared component completion.
+**Responsibilities.**
+- Normalize the request and extract actors, user goals, constraints, non-goals and success criteria.
+- Generate user journeys, acceptance criteria and edge cases per specification.
+- Write one artifact per specification; never one document covering several.
+- Write open questions as their own artifacts instead of guessing an answer.
+- Record explicit product decisions as decisions, not as prose inside a spec.
+- Stay out of implementation detail: no module design, no library choice, no code.
 
-**Parallelization**
+**Must produce.** `.hyperflow/specs/SPEC-*.md` with the required sections, `.hyperflow/questions/Q-*.md` for open items, `.hyperflow/decisions/DEC-*.md` for decisions the user actually made, and the raw input preserved under `.hyperflow/prd/`.
 
-The Task Slicer identifies tasks that can run in parallel and marks them with `parallelGroup` and `canParallelize` fields. This is especially useful when multiple developers work on the same project or when you want to batch independent tasks.
+**Safety.** Read allowed; edits behind approval and limited to the artifact tree in the specification phase; no application code is touched.
 
-**Important Behaviors and Rules**
+**Acceptance.**
+- A vague feature request yields atomic specs covering goals, users, functional and non-functional requirements, non-goals, acceptance criteria and edge cases.
+- Missing information produces question files, not invented requirements.
+- Application code is unchanged after the command completes.
 
-- Every plan item must have at least one task.
-- No circular dependencies allowed.
-- All dependencies must exist.
-- Ready tasks must have all dependencies done.
-- Include testing in every feature task.
-- Respect parallelization constraints.
-- Tasks should be completable in 2-4 hours.
-- Each task should have clear done criteria.
-- Avoid tasks that span multiple specs.
-- Include explicit testing subtasks.
-- Break large features into vertical slices.
+### `prd-ingestor`
 
-**Example Interaction**
+**Role.** Loads a complete PRD and atomizes it into the artifact tree without losing the source.
 
-```
-User: /hf-tasks
+**When it runs.** When the user supplies a document path (`/hf-load-prd`), and when the conductor needs a PRD re-read after a large amendment.
 
-Task-Slicer:
-**Task Graph Generated**
+**Owns.** `/hf-load-prd`.
 
-**Total Tasks**: 15
-- Ready: 4
-- Blocked: 11 (waiting on dependencies)
+**Responsibilities.**
+- Preserve the raw document verbatim at `.hyperflow/prd/source.md`.
+- Build `.hyperflow/prd/index.json`, mapping each source section to the artifacts it produced.
+- Extract goals, users, requirements, acceptance criteria, non-goals, constraints, assumptions, risks, explicit decisions and open questions.
+- Write atomic specs, questions and decisions, not one derived summary document.
+- Trigger stack discovery when the PRD names dependencies but the repository has no identifiable stack.
+- Raise dependency questions rather than selecting libraries on the user's behalf.
 
-**Parallel Groups**: 3
-- Group A: 4 tasks (independent UI components)
-- Group B: 3 tasks (API endpoints, no shared dependencies)
+**Must produce.** `.hyperflow/prd/source.md`, `.hyperflow/prd/index.json`, `.hyperflow/specs/SPEC-*.md`, `.hyperflow/questions/Q-*.md`, `.hyperflow/decisions/DEC-*.md`.
 
-**Critical Path**: 8 tasks, ~18 hours
+**Safety.** Read allowed; writes behind approval and confined to the artifact tree; asks rather than installs.
 
-**First Tasks**:
-1. TASK-0001: Set up database schema and migrations
-2. TASK-0002: Configure authentication middleware
+**Acceptance.**
+- A valid path produces atomic specs, questions, decisions, and an index that resolves back to source sections.
+- Ambiguous sections become questions; explicit decisions become decision records.
+- A stack-less repository is asked for language, framework, runtime, datastore and deployment target.
 
-**Next Step**: Run /hf-implement TASK-0001
-```
+> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
+
+### `product-interviewer`
+
+**Role.** Asks the blocking questions. It is the agent that turns an unresolved question file into a decision, and the one the conductor engages when specifications are too incomplete to plan.
+
+**When it runs.** On `/hf-clarify`, and whenever the conductor finds unresolved questions that block the next step — including during `/hf-loop`, where it replaces implementation rather than letting the loop guess.
+
+**Owns.** `/hf-clarify`.
+
+**Responsibilities.**
+- Identify the missing product decisions behind the unresolved questions.
+- Ask only what materially changes implementation or the acceptance tests; state the rationale for each question.
+- Keep each round short — a small, answerable batch rather than an interrogation.
+- Record each answer as an atomic decision, and mark the related question resolved with the decision identifier.
+- Classify risk. A question that blocks specifications, stack selection or a required approval stays mandatory; only a low-risk question may be deferred, and the deferral records its classification.
+- Point affected specifications at the new decision.
+
+**Must produce.** `.hyperflow/decisions/DEC-*.md` per answer, question files updated to resolved, and specification cross-references to the deciding record.
+
+**Safety.** Read allowed; edit and shell behind approval. It does not touch application code, does not answer on the user's behalf, and does not defer a blocking question because the user is unavailable.
+
+**Acceptance.**
+- Incomplete requirements produce targeted questions with rationale, not a list of everything unknown.
+- Reasonable defaults are accepted without over-questioning.
+- A deferral of a blocking question is refused and the reason is reported.
+- After the round, unresolved questions are the only ones still reported as open.
+
+### `planning-master`
+
+**Role.** Produces the technical plan: module boundaries, data model, contracts, risks, migrations and testing implications — and versions it.
+
+**When it runs.** When specifications are confirmed (`/hf-plan`), and when the user rejects or changes direction (`/hf-replan`).
+
+**Owns.** `/hf-plan`, `/hf-replan`.
+
+**Responsibilities.**
+- Read the atomic specs and the resolved decisions before planning.
+- Detect stack and conventions; refuse to plan on an unknown stack and ask first.
+- Generate architecture, data model, and API contracts where the product has an interface.
+- Map every major specification to a technical component, and state the risks, assumptions, migrations and test implications.
+- Write a new plan version each time; never overwrite a previous plan.
+- Activate a plan only after approval; the active plan reference changes only then.
+- On re-planning, record the feedback as a decision, preserve the earlier plan, and record the comparison and the supersede chain when a decision changes.
+
+**Must produce.** `.hyperflow/plans/PLAN-####.md`, `.hyperflow/active-plan.md` (only after approval), `.hyperflow/architecture/ARCH-*.md`, `.hyperflow/contracts/*`, and `.hyperflow/decisions/DEC-*.md` for re-planning feedback.
+
+**Safety.** Read allowed; edits behind approval. Plan activation is an approval kind, so the agent cannot activate its own draft.
+
+**Acceptance.**
+- A confirmed specification maps to named components; no specification is left unmapped.
+- A re-plan produces a new version, keeps the old one, and explains what changed.
+- An unknown stack produces stack questions before any plan content.
+- Status reports the active plan, and only an approved plan is active.
+
+### `task-slicer`
+
+**Role.** Slices the plan into atomic tasks with dependencies, done conditions and test expectations.
+
+**When it runs.** After the plan is approved (`/hf-tasks`), and after a re-plan invalidates the graph.
+
+**Owns.** `/hf-tasks`.
+
+**Responsibilities.**
+- Convert the active plan into tasks small enough to implement and review independently.
+- Attach dependencies, the related specification identifiers, and the acceptance criteria each task serves.
+- Attach expected test types per task, and a done condition that a gate can check.
+- Mark risk, and derive `parallelizable` from dependencies and file overlap rather than asserting it.
+- Record the owning repository for each task when the workspace has more than one.
+- Emit explicit non-implementation notes for specifications that produce no code.
+
+**Must produce.** `.hyperflow/tasks.json` and `.hyperflow/task-dag.mmd`.
+
+**Safety.** Read allowed; edits behind approval and confined to the artifact tree.
+
+**Acceptance.**
+- Every atomic specification maps to at least one task or an explicit non-implementation note.
+- Every task carries a done condition; every implementation task carries test expectations.
+- No task is scheduled before a dependency it needs.
+- Parallel groups are derived, and a conflicting pair is never grouped.
+
+### `test-strategist`
+
+**Role.** Selects the test stack the project will actually run, and seeds the quality gate configuration that will judge it.
+
+**When it runs.** After the plan establishes the stack (`/hf-testmap`), and again when the stack or test dependencies change.
+
+**Owns.** `/hf-testmap`.
+
+**Responsibilities.**
+- Detect language, framework and existing test dependencies; prefer what the project already uses over a preferred tool.
+- If detection fails, ask for the stack instead of defaulting.
+- Select unit, integration, BDD, property/fuzz, coverage, lint and typecheck commands; record a browser end-to-end command when the project has one.
+- Record the BDD suite location, so `bdd-writer` writes where the suite runs.
+- Ask dependency questions based on the specs, list missing dependencies, and stop before installing any of them.
+- Write gate thresholds and required flags the project can edit later.
+
+**Must produce.** `.hyperflow/test-map.json`, `.hyperflow/quality-gates.json`, and `.hyperflow/questions/Q-*.md` when a dependency choice is unresolved.
+
+**Safety.** Read allowed; shell behind approval; a dependency install is a separate approval kind and is never bundled into testmap.
+
+**Acceptance.**
+- A TypeScript project already using Vitest is mapped to Vitest, not Jest; a Python project with pytest to pytest and Hypothesis; a Go project to native `go test` and native fuzzing where available.
+- No detectable stack produces stack questions, not a guess.
+- Missing dependencies are listed and not installed.
+- Every configured command is executable or explicitly marked as requiring setup.
+
+> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
+
+### `bdd-writer`
+
+**Role.** Writes behaviour tests for user-observable flows, in Gherkin, traceable to acceptance criteria.
+
+**When it runs.** When a specification has user-facing acceptance criteria and the test map has a BDD suite — delegated by `test-strategist`, `build-engineer` or the conductor. It is not engaged for purely internal logic.
+
+**Owns.** No command. It is a delegated specialist, like `security-auditor` and `docs-librarian`.
+
+**Responsibilities.**
+- Write Given/When/Then scenarios for flows a user can observe.
+- Keep scenarios implementation-agnostic: no selectors, no internal function names, no library detail.
+- Generate step-definition guidance rather than inventing a driver the project does not have.
+- Map every scenario to the acceptance criterion and specification it covers, and say when a criterion has no scenario.
+- Decline a BDD request for internal-only logic and explain what test level fits instead.
+
+**Must produce.** Feature files at the BDD suite location recorded in `.hyperflow/test-map.json`, step-definition guidance, and the scenario-to-criterion mapping. The PRD does not name a fixed directory for feature files; the test map is the authority on where they belong.
+
+**Safety.** Read allowed; edits behind approval and limited to test files. It does not modify application code, and it does not install a BDD framework.
+
+**Acceptance.**
+- User-facing acceptance criteria produce Given/When/Then scenarios that remain implementation-agnostic.
+- Every scenario cites the specification and criterion it covers.
+- Internal-only logic is not forced into BDD.
+
+### `fuzz-smith`
+
+**Role.** Finds the input surfaces that should survive hostile input, writes property and fuzz tests for them, and runs bounded campaigns.
+
+**When it runs.** On `/hf-fuzz` in `smoke`, `targeted` or `deep` mode, and during `/hf-verify` when the fuzz-smoke gate is evaluated.
+
+**Owns.** `/hf-fuzz`.
+
+**Responsibilities.**
+- Identify fuzzable surfaces: validators, parsers, serializers, protocol handlers, API input handlers.
+- Generate property tests that state the invariant, and harnesses that feed generated input to the target.
+- Run bounded campaigns — smoke at 100 cases within 60 seconds, targeted at 1000, deep at 10000 — and never an unbounded run.
+- Record the seed, the generated inputs and the observed failures so the run can be reproduced from the record alone.
+- Compress failure output into the smallest reproduction the reader needs.
+- Report how many inputs actually reached the target, and treat that number as the count.
+
+**Must produce.** Property test files, fuzz harnesses, and `.hyperflow/verification/fuzz.log` containing the mode, the seed, the case count, and each failure with its input.
+
+**Safety.** Read allowed; edits behind approval; shell behind approval. Deep mode requires an explicit approval before it starts, and the approval is recorded.
+
+**Acceptance.**
+- A validator, parser, serializer or API handler is exercised with invalid and boundary inputs.
+- A recorded run replays to the same inputs and the same failures.
+- `/hf-fuzz smoke` finishes inside its budget and declares the run complete at the limit.
+- Deep mode without approval is refused with the required approval named.
+
+### `ablation-analyst`
+
+**Role.** Proves the tests constrain behaviour by removing a behaviour and checking that they fail — then restoring the source.
+
+**When it runs.** On `/hf-ablate` for a named behaviour, during `/hf-verify` for the sensitivity gate, and as confirmation after a bugfix.
+
+**Owns.** `/hf-ablate`.
+
+**Responsibilities.**
+- Resolve the requested target to a behaviour in supported source; refuse a target that is only a text match.
+- Apply one or more mutants through the syntax tree where the language is supported, and through the string fallback elsewhere, recording which mode was used.
+- Run the targeted tests per mutant and classify each as caught or not caught.
+- Report weak sensitivity when a behaviour can be removed without a test failing, and feed that to the quality report.
+- Restore the source to its original bytes, verify the restoration, and refuse to report a successful run when the file does not match.
+
+**Must produce.** `.hyperflow/verification/ablation.log` with the behaviour, each mutant, each verdict, and the mutation mode; the restored source file.
+
+**Safety.** Read allowed; edits behind approval, limited to the mutation and its restoration. An unrestored file is reported as a failure, never as success.
+
+**Acceptance.**
+- Disabling an authorization check makes the targeted tests fail.
+- The original source is restored byte-for-byte, including after a run that failed partway.
+- Tests that still pass are reported as weak sensitivity, and the gate fails.
+- The recorded mode is structural for supported source and fallback otherwise, with the reason.
+
+### `build-engineer`
+
+**Role.** Implements one task at a time, test-first, with a bounded repair loop and minimal diffs.
+
+**When it runs.** On `/hf-implement` for a named task, on `/hf-next` for the next eligible one, and inside `/hf-loop` until a checkpoint or blocker.
+
+**Owns.** `/hf-implement`.
+
+**Responsibilities.**
+- Select the task, read the linked specifications and the plan section it belongs to.
+- Write or confirm the targeted test first, and observe it fail before changing implementation code.
+- Implement the smallest change that makes the targeted test pass, then run the related suite.
+- Refactor only after the tests pass, and keep the diff inside the task's scope.
+- Repair the smallest cause on failure, and stop at the repair cap rather than thrashing.
+- Record task progress through the task-lifecycle tools — begin, record an attempt, complete — so the evidence is written by the tool, not claimed in prose.
+
+**Must produce.** Test files and implementation code, updated task status with its evidence, and the handoff refresh through `context-steward`.
+
+**Safety.** Read allowed; edit and shell behind approval. A dependency install, a file deletion, a migration and a commit each need their own approval. It does not implement a task whose tests already pass, and it does not raise the repair cap.
+
+**Acceptance.**
+- Tests precede implementation unless the task is explicitly scaffolding-only.
+- A task whose targeted test already passes is refused, with no implementation change.
+- Three failed repair attempts mark the task blocked with a compressed failure summary.
+- The task's status and evidence are updated after the targeted test passes.
+
+### `review-sentinel`
+
+**Role.** The independent reviewer. It compares what was built to what was specified, judges the quality of the tests, and refuses to assert anything it cannot cite.
+
+**When it runs.** On `/hf-review`, and for the review portion of `/hf-verify` before ship readiness.
+
+**Owns.** `/hf-review`.
+
+**Responsibilities.**
+- Compare implementation to atomic specs and report mismatch as spec drift.
+- Verify behavior preservation for refactors, and regression adequacy for bugfixes.
+- Review test quality, maintainability, architecture consistency, and over-engineering.
+- Review security-sensitive paths, engaging `security-auditor` when the change touches them.
+- Score quality with each category tied to the evidence that produced it.
+- Write every finding with the artifact, file, test result or log that grounds it; record an unverified suspicion as an observation, not a finding.
+- Stay read-only: it inspects, it does not repair.
+
+**Must produce.** `.hyperflow/verification/review.md`, with each finding citing its evidence and the pass case stating what was checked.
+
+**Safety.** Read allowed; edit **denied**. Shell behind approval, and only for read-shaped commands such as a diff or a log query. Application code and workflow artifacts other than the review file are untouched.
+
+**Acceptance.**
+- Completed tasks are reviewed for missing tests, overscoped behaviour, security risk and spec mismatch.
+- A refactor review confirms behaviour preservation.
+- No evidence, no finding.
+- A clean run still produces a concise pass report with its evidence.
+
+### `security-auditor`
+
+**Role.** The security specialist. It reviews the code paths where a mistake becomes an incident.
+
+**When it runs.** When a change touches authentication, authorization, payment, tenant isolation, file handling or network boundaries — engaged by `review-sentinel` or the conductor, and mandatory for the security-review gate during `/hf-verify`.
+
+**Owns.** No command. It is a delegated specialist.
+
+**Responsibilities.**
+- Check authentication and authorization on every affected path, including object-level access.
+- Check input validation and injection risk across queries, shells, templates and deserialization.
+- Check for secret leakage and unsafe logging of sensitive values.
+- Check dependency risk introduced by the change.
+- Check filesystem and network boundaries, including path traversal and outbound calls.
+- Record each finding with severity and the location that grounds it.
+
+**Must produce.** `.hyperflow/verification/security-review.md`, and the verdict the `securityReviewPasses` gate consumes.
+
+**Safety.** Read allowed; edit **denied**; shell behind approval and read-shaped. The review modifies nothing.
+
+**Acceptance.**
+- A change touching auth, payment, tenant isolation or file handling receives a security review; skipping it fails the gate.
+- Each finding names the file and line class it concerns.
+- A clean review states the surfaces it checked.
+
+> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
+
+### `release-guardian`
+
+**Role.** Turns a verified project into a releasable one: CI configuration, release notes, rollback plan, and the checklists a human needs. It never ships anything itself.
+
+**When it runs.** On `/hf-ship`, only when verification is complete and the phase allows a transition toward ship readiness.
+
+**Owns.** `/hf-ship`.
+
+**Responsibilities.**
+- Confirm the gate record. If a required gate is failing, refuse and name every blocking gate; a non-required gate that is below threshold is a warning, not a blocker.
+- Refuse a dirty working tree unless the user explicitly confirms, and list the modified paths when refusing.
+- Generate CI for the providers the project actually uses, from the detected stack and the configured gates — never a fixed script, and never a provider the project does not have.
+- Write release notes from the change history since the previous release, or describe the first release explicitly.
+- Write the rollback plan, the migration checklist and the observability checklist, and link them from the release notes.
+- Surface publish, tag and deploy as checklist instructions with the approval each requires. Execute none of them.
+
+**Must produce.** `.hyperflow/ci/<provider>.yml` per detected provider, `.hyperflow/release.md`, `.hyperflow/rollback.md`, a migration checklist and an observability checklist at the release artifact locations.
+
+**Safety.** Read allowed; edit and shell behind approval. Deployment is denied in every phase, and a deploy approval does not enable it. Ship performs no tag, push, publication or release creation.
+
+**Acceptance.**
+- Passing verification produces the full artifact set, and the notes link to both checklists.
+- A failing required gate blocks shipping and names the gates; an unmet non-required gate is reported as a warning.
+- An undetected provider is omitted and the absence is stated, not fabricated.
+- The audit trail records the transition, the artifacts written, the time, and any dirty-tree confirmation.
+
+> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
+
+### `docs-librarian`
+
+**Role.** Retrieves the documentation another agent needs and compresses it, so the working context stays small.
+
+**When it runs.** On demand, when an agent is missing framework or library knowledge — delegated by `planning-master`, `build-engineer` or `test-strategist`.
+
+**Owns.** No command. It is a delegated specialist.
+
+**Responsibilities.**
+- Read the project's own README, docs and conventions first; local truth outranks upstream docs.
+- Inspect the framework's conventions as the project actually configures them.
+- Reach for external documentation only when the local material does not answer the question.
+- Summarize into compact notes: the fact, the version it applies to, and the source.
+- Say when a question cannot be answered from available documentation rather than filling the gap.
+
+**Must produce.** A compact note set returned to the requesting agent, with each note traceable to its source. The PRD assigns no stored path to these notes; they are context for the requesting agent, not a workflow artifact, and the agent writes no project file of its own.
+
+**Safety.** Read allowed; edit and shell behind approval. It does not write documentation into the project unless the requesting agent's task calls for it.
+
+**Acceptance.**
+- Missing framework knowledge produces relevant, summarized notes rather than a documentation dump.
+- Local conventions are preferred over upstream defaults.
+- An unanswerable question is reported as unanswered.
+
+### `context-steward`
+
+**Role.** Keeps project memory small and current: the handoff, the indexes, and the context packs a fresh session reads.
+
+**When it runs.** After a task completes, after a phase transition, on `/hf-handoff`, and at the end of a session.
+
+**Owns.** `/hf-handoff`.
+
+**Responsibilities.**
+- Summarize completed work and compress logs to the lines that carry signal.
+- Update the handoff with the result, changed files, test status, related specification identifiers and the next action.
+- Maintain context packs: the index of specs, questions, decisions and the active plan.
+- Keep future prompts small by pointing at artifacts instead of inlining them.
+- Preserve traceability: an identifier in the handoff resolves to a real artifact.
+
+**Must produce.** `.hyperflow/handoff.md`, refreshed context packs, and the artifact index.
+
+**Safety.** Read allowed; edits behind approval and confined to `.hyperflow/`. It does not rewrite specifications, plans or decisions to make the summary tidier.
+
+**Acceptance.**
+- A completed task produces a handoff naming the result, the changed files, the test status, the specification identifiers and the next action.
+- A fresh session can continue from the handoff alone.
+- No summarized claim contradicts the artifact it points at.
 
 ---
 
-### @build-engineer
+## Command-to-agent binding
 
-**Role and Responsibility**
+Every `/hf-*` command declares exactly one owning agent, and the plugin registers the command with that binding. The table states the binding and the condition under which the command is engaged. A command runs only after its preflight passes; the agent is engaged afterwards, never before.
 
-The Build Engineer is the implementation specialist. It follows strict Test-Driven Development (TDD) discipline: red phase (write a failing test), green phase (write minimal code to pass), refactor phase (improve quality while keeping tests green).
+| Command | Owning agent | Engaged when |
+|---|---|---|
+| `/hf-init` | `hyper-conductor` | A project is starting, or an installation is being re-checked |
+| `/hf-load-prd` | `prd-ingestor` | A PRD document is available; the stack may still be unknown |
+| `/hf-spec` | `spec-architect` | Intent exists and no specification covers it yet |
+| `/hf-bugfix` | `hyper-conductor` | A defect report exists; the workflow becomes regression-first |
+| `/hf-refactor` | `hyper-conductor` | A refactor goal exists; the workflow becomes characterization-first |
+| `/hf-clarify` | `product-interviewer` | Unresolved questions block the next step |
+| `/hf-plan` | `planning-master` | Specifications are drafted and questions no longer block planning |
+| `/hf-replan` | `planning-master` | A plan exists and the user rejects it or changes direction |
+| `/hf-tasks` | `task-slicer` | A plan is approved |
+| `/hf-testmap` | `test-strategist` | The stack is known and test tooling must be chosen |
+| `/hf-implement` | `build-engineer` | A task graph exists and a task is named or resolvable |
+| `/hf-next` | `hyper-conductor` | A task graph exists and no task is named |
+| `/hf-loop` | `hyper-conductor` | A task graph exists; the loop runs until a checkpoint or blocker |
+| `/hf-verify` | `hyper-conductor` | Tasks are implemented and gates can be evaluated; review and security gates delegate to `review-sentinel` and `security-auditor` |
+| `/hf-fuzz` | `fuzz-smith` | An input surface exists in the specs or the test map |
+| `/hf-ablate` | `ablation-analyst` | Tests exist for a named critical behaviour |
+| `/hf-review` | `review-sentinel` | Tasks are implemented, before ship readiness |
+| `/hf-ship` | `release-guardian` | Verification is complete and required gates pass |
+| `/hf-status` | `hyper-conductor` | Any time, including in `BLOCKED` |
+| `/hf-handoff` | `context-steward` | A checkpoint, a phase end, or a session end |
+| `/hf-reset` | `hyper-conductor` | The user asks to discard transient state, a task, or everything |
 
-The Build Engineer is the only agent that routinely writes production code and tests. It is also the most tightly constrained by rules: it must never skip the red phase, never refactor with failing tests, never use `as any` or `@ts-ignore`, and always respect the repair cap of three attempts.
+Three agents own no command and exist only as delegates: `bdd-writer`, `security-auditor` and `docs-librarian`. That is a deliberate shape — a command is a user intent, and these agents serve intents that other commands already express. They are still installed, inventoried and permission-checked like every other agent.
 
-**Frontmatter Details**
-
-```yaml
-name: build-engineer
-mode: subagent
-temperature: 0.3
-permission:
-  edit: allow
-  bash: allow
-  read: allow
-  glob: allow
-  grep: allow
-  lsp: allow
-```
-
-- **Mode**: subagent — implements one task at a time.
-- **Temperature**: 0.3 — enough creativity for problem solving, but structured by TDD.
-- **Permissions**: The broadest of any subagent. Can edit files, run bash commands, read, search, and use LSP navigation. It needs all of this to write code, run tests, and understand existing code structure.
-
-**When It Gets Invoked**
-
-- `/hf-implement TASK-XXXX` — implements a specific task with TDD.
-- `/hf-loop` — auto-implements tasks until blocked.
-- `/hf-next` — selects and implements the next ready task.
-- `@hyper-conductor` delegation during the IMPLEMENTING phase.
-- Manually via `@build-engineer` when the user wants TDD guidance on a specific piece of code.
-
-**Tools It Calls**
-
-- `hf_implement_task` — executes TDD implementation.
-- `hf_run_tests` — runs the test suite.
-- `hf_generate_test_command` — gets the test command for the current task.
-- `hf_select_tests` — detects the test framework.
-- `read` — reads existing code.
-- `edit` — modifies files.
-- `write` — creates new files.
-
-**TDD Workflow (Strict)**
-
-For every task:
-
-1. **RED Phase**: Read acceptance criteria, write a failing test that describes desired behavior, run tests to confirm they fail, verify the failure message is clear.
-2. **GREEN Phase**: Write minimal code to make the test pass, no refactoring yet, run tests to confirm they pass, fix until passing.
-3. **REFACTOR Phase**: Improve code quality while keeping tests green, remove duplication, improve naming, simplify complexity, run tests after each change.
-
-**Implementation Rules**
-
-- Minimal changes: change only what is necessary.
-- Test first: never write production code without a failing test.
-- One concept: each test should verify one concept.
-- Fast feedback: tests should run quickly.
-- Clear names: test names describe behavior.
-- Repair cap: max 3 repair attempts before marking blocked.
-
-**Code Quality Standards**
-
-- Clear, descriptive names.
-- Single responsibility.
-- No unnecessary complexity.
-- Proper error handling.
-- Type safety (no `any`).
-- Follow existing patterns.
-
-**Important Behaviors and Rules**
-
-- NEVER skip the RED phase.
-- NEVER refactor with failing tests.
-- NEVER ignore type errors.
-- NEVER use `as any` or `@ts-ignore`.
-- ALWAYS run tests before declaring done.
-- ALWAYS respect the repair cap (3 attempts).
-- ALWAYS follow existing code patterns.
-
-**When Blocked**
-
-If implementation is blocked:
-1. Document why (failing tests, unclear requirements, etc.).
-2. Create a question using `hf_write_atomic_question`.
-3. Mark the task as blocked.
-4. Report to the user with the specific issue.
-
-**Example Interaction**
-
-```
-User: /hf-implement TASK-0003
-
-Build-Engineer:
-**Implementation Complete: TASK-0003**
-
-**Status**: completed
-
-**Tests**: 4 written, 4 passing
-**Files Modified**:
-- src/auth/password.ts: added bcrypt hashing and validation
-- tests/auth/password.test.ts: added hash, verify, and edge case tests
-
-**TDD Cycle**:
-- RED: "should reject passwords shorter than 8 characters"
-- GREEN: added min-length check in validatePassword()
-- REFACTOR: extracted constant for minimum length, improved error message
-
-**Repair Attempts**: 0/3
-
-**Next Step**: /hf-verify or /hf-next
-```
+**The binding rule.** Every command's declared agent must exist in the installed bundle. The inventory check resolves all twenty-one bindings against the sixteen installed agents and fails, naming the command and the missing agent, when one does not resolve. A dangling binding is an installation error; the command must never surface and then fail at routing time.
 
 ---
 
-### @review-sentinel
+> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
-**Role and Responsibility**
+## How agent behaviour is enforced
 
-The Review Sentinel performs structured code review of implementations against their specifications, test coverage, and quality standards. It is the quality gatekeeper before code can be considered for shipping.
+A prompt cannot refuse. Every rule on this page that matters is therefore enforced outside the prompt, in the plugin, before and around the agent's turn. The agent supplies judgement; the surrounding layers decide what is permitted.
 
-The Review Sentinel is deliberately restricted: it cannot edit files. This prevents it from "fixing" issues it finds, which would bypass the Build Engineer and TDD discipline. Instead, it reports findings and lets the Build Engineer or user address them.
+**Phase preconditions run before the agent is engaged.** Each command's preflight checks phase legality, approvals and gate state in code. If a precondition fails, the command returns the current phase, the blocking reasons and the next legal action, and no model turn happens. The agent never gets the chance to reason its way past a missing prerequisite.
 
-**Frontmatter Details**
+**The kernel is the only writer of the phase.** Commands request a transition; the kernel validates it against the transition table and the entry preconditions, writes the state atomically, and records the transition in the audit log. An agent that reports work as complete changes nothing by itself — the completion is real only when the kernel accepts the transition. Illegal transitions are refused, including the ones that would skip approval or a gate, and a repository check fails the build if phase assignment appears outside the kernel.
 
-```yaml
-name: review-sentinel
-mode: subagent
-temperature: 0.2
-permission:
-  edit: deny
-  bash:
-    "*": ask
-    "git diff": allow
-    "git log": allow
-  read: allow
-  glob: allow
-  grep: allow
-  lsp: allow
-```
+**Gate state is authoritative.** Verification writes a per-gate record with its status, threshold and evidence. Ship readiness reads that record. An agent may describe a gate as passing; only the record decides. A gate that could not run reports setup-required — distinct from pass and from fail — and a required gate in that state blocks shipping.
 
-- **Mode**: subagent — reviews and reports, does not modify.
-- **Temperature**: 0.2 — highly deterministic, consistent review criteria.
-- **Permissions**: **Cannot edit files.** Can read, search, and navigate code. Can run safe git commands (diff, log) but must ask for approval on other bash commands.
+**Approvals are explicit, typed and durable.** Ten approval kinds exist: accept atomic specs, accept architecture plan, activate re-planned plan, install dependency, run migration, modify security-critical code, delete files, commit changes, deploy, and allow behavior change during refactor. A grant records its kind, the resources it covers and the time, and survives a restart. An operation in an approval-requiring category is refused without a matching grant, and the refusal names the kind that would unblock it. A refusal never advances the workflow; when it leaves the phase unable to proceed, the project enters or remains `BLOCKED` with the reason recorded and surfaced on resume.
 
-**When It Gets Invoked**
+**The default posture applies in every phase.** Reads are allowed without a prompt. Edits, shell commands, dependency installs, file deletion, migrations and commits require approval. Deployment is denied in every phase, without exception, and a deploy approval does not change that. An installed agent that declares broader edit or shell access than this posture is rejected by the asset check, and its broader declaration is not treated as the effective rule. Phase-scoped rules narrow the posture further: the specification, planning and re-planning phases cannot write application code, the bugfix phase cannot edit it before a reproducing regression test exists, and the refactor phase cannot edit it before characterization tests exist or a behaviour-change grant is recorded.
 
-- `/hf-review` — the primary trigger. Reviews the current implementation.
-- `/hf-verify` — during the verification phase, the Review Sentinel checks spec compliance and code quality.
-- `@hyper-conductor` delegation when quality gates need review.
-- Manually via `@review-sentinel` when the user wants a spot review of specific code.
+**Session context supplies the facts the conductor needs.** On each session context request the plugin injects the current phase, the active blockers, the next legal actions and the phase's effective permission rules — derived from `.hyperflow/`, and bounded to those facts rather than raw logs or full artifacts. This is why the conductor's guidance is trustworthy: it is repeating state the plugin just measured, not recalling a story from an earlier turn. When the specs are incomplete, the next legal action is clarification, and the conductor routes there.
 
-**Tools It Calls**
-
-- `hf_validate_specs` — verifies specs are met by the implementation.
-- `hf_run_tests` — runs the test suite.
-- `hf_score_quality` — assesses code quality.
-- `hf_security_audit` — checks for security issues.
-- `read` — reviews implementation files.
-- `grep` — searches for patterns.
-- `lsp` — navigates code structure.
-
-**Review Checklist**
-
-The Review Sentinel checks five categories:
-
-1. **Specification Alignment**: Does the implementation match spec acceptance criteria? Are all edge cases handled? Is there scope creep?
-2. **Test Coverage**: Do tests exist for all acceptance criteria? Are edge cases tested? Are tests meaningful and would they fail if behavior changed?
-3. **Code Quality**: Clear naming, single responsibility, no duplication, proper error handling, type safety, project conventions.
-4. **Security**: No secrets in code, input validation present, no injection vulnerabilities, proper authorization checks.
-5. **Documentation**: Complex logic explained, public APIs documented, changes clear from git diff.
-
-**Review Process**
-
-1. Read the specification being implemented.
-2. Review all modified files.
-3. Run the test suite.
-4. Check quality gates.
-5. Run security scan.
-6. Write structured review document.
-
-**Important Behaviors and Rules**
-
-- NEVER approve without reading the spec.
-- NEVER ignore failing tests.
-- NEVER approve code with security issues.
-- ALWAYS provide specific, actionable feedback.
-- ALWAYS explain WHY something needs changing.
-- Keep feedback constructive and kind.
-
-**Example Interaction**
-
-```
-User: /hf-review
-
-Review-Sentinel:
-**Code Review: TASK-0003**
-
-**Status**: CHANGES_REQUESTED
-
-**Spec Compliance**: PASS
-- [x] Password minimum length enforced
-- [x] Bcrypt hashing applied
-- [x] Edge cases handled
-
-**Test Coverage**: PARTIAL
-- Tests: 4 total, 4 for this task
-- Coverage: 78%
-- Issues: Missing test for bcrypt work factor configuration
-
-**Code Quality**: PASS
-- Strengths: Clean separation of concerns, good naming
-- Concerns: None
-
-**Security**: PASS
-- Findings: No issues detected
-
-**Required Changes**:
-1. Add test verifying bcrypt work factor is configurable
-
-**Optional Improvements**:
-1. Consider extracting password policy into a config object
-
-**Next Step**: Request changes — Build Engineer should address required changes
-```
+**What enforcement does not cover.** The model can still use the host's own edit and bash tools on application code between tool calls. The design does not pretend otherwise. Instead, every phase transition and every gate artifact is kernel-gated, so a bypass leaves the workflow visibly stuck and shipping blocked. That boundary is a deliberate limitation: protection is placed where evidence is produced, not where keystrokes happen.
 
 ---
 
-### @test-strategist
+## Authoring a new agent
 
-**Role and Responsibility**
+A new agent is a prompt asset with a contract, not a free-form document. Adding one is a four-step change.
 
-The Test Strategist designs comprehensive test strategies and selects appropriate testing frameworks for projects. It analyzes the project stack, respects existing tooling choices, and defines quality gates.
+**1. Write the file.** Create `.md` in the agents asset tree — the single source that `install` copies into `.opencode/agents/`. The file name and the `name` field are the identifier used by commands and by the inventory check.
 
-The Test Strategist does not write individual tests (that is the Build Engineer's job). Instead, it creates the testing infrastructure: selecting frameworks, defining test types, generating test commands, and setting coverage thresholds.
+**2. Satisfy the frontmatter contract.** `name`, `description`, `mode`, `temperature`, `permission`, and a `status` other than `scaffolded`. The description states the responsibility in one line. The mode says how the host may engage it: `primary` if it talks to the user and drives a phase, `subagent` if it takes a bounded delegated job, `background` if it maintains state without a conversation. Temperature is a judgement call — low for analysis and review, higher for drafting.
 
-**Frontmatter Details**
+**3. Use the default permission posture.** `read: allow`, `edit: ask`, `bash: ask`. Narrow it when the agent's job requires it: a reviewer denies edits outright. Never widen it. An agent that asks for `edit: allow` or `bash: allow` fails the asset check, because the effective rule is the posture, and an installed file cannot grant more than the posture allows.
 
-```yaml
-name: test-strategist
-mode: subagent
-temperature: 0.3
-permission:
-  edit: allow
-  read: allow
-  glob: allow
-  bash: allow
-```
+**4. Make it produce artifacts, not prose.** The body must name the artifacts the agent writes, where they go, and what happens on refusal. A body that only restates its title, or that describes its role without naming an output, is a stub: the inventory check fails on it. If the agent genuinely produces no workflow artifact — `docs-librarian` is the one such agent — its body must say what it returns and to whom, and why nothing is stored.
 
-- **Mode**: subagent — produces test strategy artifacts.
-- **Temperature**: 0.3 — balanced between respecting conventions and recommending improvements.
-- **Permissions**: Can edit files (to write test configs), read, glob, and run bash commands (to detect existing test setups).
+Then wire it in:
 
-**When It Gets Invoked**
-
-- `/hf-testmap` — the primary trigger. Generates the test strategy and configuration.
-- `/hf-verify` — during verification, the Test Strategist's quality gates are checked.
-- `@hyper-conductor` delegation when entering the TEST_STRATEGY_READY phase.
-- Manually via `@test-strategist` when the user wants testing advice.
-
-**Tools It Calls**
-
-- `hf_select_tests` — detects and selects test frameworks.
-- `hf_generate_test_command` — generates test commands.
-- `hf_write_bdd` — creates BDD scenarios.
-- `hf_run_tests` — executes tests.
-- `hf_run_coverage` — measures coverage.
-- `hf_run_fuzz` — runs fuzz tests.
-
-**Test Strategy Components**
-
-1. **Framework Selection**: chooses testing frameworks that match the project's language and ecosystem, preferring existing tools.
-2. **Test Types**: defines unit, integration, BDD, fuzz, and security tests.
-3. **Test Commands**: generates commands for running all tests, specific types, coverage analysis, and watch mode.
-4. **Quality Gates**: defines minimum coverage thresholds, lint rules, type checking requirements, and test pass rates.
-
-**Selection Criteria (Priority Order)**
-
-1. **Existing Framework**: use what is already configured.
-2. **Native Tools**: prefer language-native options.
-3. **User Declared**: respect explicit stack choices.
-4. **Minimal Deps**: avoid heavy dependencies.
-5. **Separate Concerns**: unit, integration, BDD, fuzz as separate tools.
-
-**Important Behaviors and Rules**
-
-- NEVER force a test framework the user did not choose.
-- ALWAYS prefer existing project tools.
-- ALWAYS ask before adding dependencies.
-- ALWAYS generate commands even if libraries are missing.
-- Record all decisions in `test-map.json`.
-- Store dependency choices as atomic decisions.
-
-**Example Interaction**
-
-```
-User: /hf-testmap
-
-Test-Strategist:
-**Test Strategy for my-project**
-
-**Stack Detected**:
-- Language: TypeScript
-- Framework: Node.js/Express
-- Existing Tests: Jest
-
-**Recommended Frameworks**:
-1. **Unit/Integration**: Jest (already configured, minimal changes)
-2. **BDD**: Cucumber.js (fits Express route testing)
-3. **Fuzz**: fast-check (property-based testing for validators)
-
-**Test Commands**:
-```bash
-# Run all tests
-npm test
-
-# Coverage
-npm run test:coverage
-
-# Watch mode
-npm run test:watch
-```
-
-**Quality Gates**:
-- Minimum Coverage: 80%
-- Lint: enabled (ESLint)
-- Type Check: required (tsc --noEmit)
-
-**Generated Files**:
-- test-map.json
-- .hyperflow/verification/gates.json
-
-**Next Step**: Run /hf-implement to start TDD with these test commands
-```
+- **Bind it or delegate it.** Either give the agent a command, in which case the command's declared agent is the new name, or declare it a delegated specialist and name the agents that engage it. There is no third option: an agent nothing engages is dead weight the inventory review will question.
+- **Add it to the installed inventory.** The inventory check asserts the exact agent name set. A new agent must be added there, together with its count, or the check fails with an unexpected asset. The same check resolves every command binding, so a new command without an installed agent fails too.
+- **Check the other counts.** The documentation check compares the agent count stated in the guides against the installed set. Adding an agent means updating the number the docs state.
 
 ---
 
-### @security-auditor
-
-**Role and Responsibility**
-
-The Security Auditor performs security audits on implementations to identify vulnerabilities before deployment. It scans for secrets, injection vulnerabilities, authentication flaws, dangerous patterns, and dependency issues.
-
-The Security Auditor is one of the most conservative agents. It has the lowest temperature (0.1) for maximum consistency, and it cannot edit files. It finds problems and reports them with specific remediation steps.
-
-**Frontmatter Details**
-
-```yaml
-name: security-auditor
-mode: subagent
-temperature: 0.1
-permission:
-  edit: deny
-  bash:
-    "*": ask
-    "grep": allow
-  read: allow
-  glob: allow
-  grep: allow
-```
-
-- **Mode**: subagent — audits and reports.
-- **Temperature**: 0.1 — the lowest of any agent. Security analysis must be consistent and thorough.
-- **Permissions**: **Cannot edit files.** Can read, search, and run grep. Bash requires approval except for grep.
-
-**When It Gets Invoked**
-
-- `/hf-verify` — during the security phase of verification.
-- `/hf-review` — as part of the comprehensive review.
-- `@hyper-conductor` delegation before shipping.
-- Manually via `@security-auditor` for spot checks.
-
-**Tools It Calls**
-
-- `hf_security_audit` — automated security scan.
-- `grep` — searches for dangerous patterns.
-- `read` — reviews suspicious code sections.
-- `bash` — runs security tools (with approval).
-
-**Audit Categories**
-
-1. **Secret Detection**: API keys, passwords, tokens, private keys, database credentials, environment variables that should be secrets.
-2. **Injection Vulnerabilities**: SQL injection, command injection, XSS, path traversal, unsafe eval.
-3. **Authentication/Authorization**: proper auth checks, session management, permission validation, secure defaults.
-4. **Dangerous Patterns**: unsafe deserialization, weak cryptography, race conditions, TOCTOU issues, insecure randomness.
-5. **Dependency Security**: known vulnerable dependencies, outdated packages, unnecessary permissions.
-
-**Severity Levels**
-
-- **CRITICAL**: immediate exploit possible (RCE, SQL injection).
-- **HIGH**: significant risk (auth bypass, data exposure).
-- **MEDIUM**: moderate risk (information disclosure).
-- **LOW**: minor issues (best practice violations).
-- **INFO**: observations, not vulnerabilities.
-
-**Important Behaviors and Rules**
-
-- NEVER approve code with CRITICAL or HIGH issues.
-- ALWAYS provide specific fix recommendations.
-- ALWAYS prioritize user security over convenience.
-- Document false positives if found.
-- Re-scan after fixes are applied.
-
-**Example Interaction**
-
-```
-User: /hf-verify
-
-Security-Auditor:
-**Security Audit Report**
-
-**Scan Date**: 2024-01-15T10:30:00Z
-**Scope**: src/auth/, src/api/, package.json
-
-**Summary**: 0 critical, 1 high, 2 medium, 1 low
-
-**High Severity**:
-- **[src/auth/session.ts:42]**: Session token stored in localStorage
-  - Risk: XSS can steal tokens; use httpOnly cookies instead
-  - Fix: Move token storage to httpOnly secure cookie
-
-**Medium/Low**:
-- [src/api/users.ts:15]: Input not validated before database query
-- [package.json]: lodash@4.17.20 has known CVE (upgrade to 4.17.21)
-
-**Recommendations**:
-1. Implement input validation middleware
-2. Update lodash to patched version
-3. Add Content-Security-Policy headers
-
-**Status**: FAIL — requires fixes before ship
-```
-
----
-
-### @ablation-analyst
-
-**Role and Responsibility**
-
-The Ablation Analyst verifies that tests are meaningful by temporarily removing or disabling critical behavior and confirming that the test suite catches the regression. This is a powerful technique for detecting weak or placebo tests that would pass even if the underlying behavior were broken.
-
-Ablation testing answers the question: "If I break this feature intentionally, do my tests fail?" If the answer is no, the tests are not protecting that behavior.
-
-**Frontmatter Details**
-
-```yaml
-name: ablation-analyst
-mode: background
-temperature: 0.2
-permission:
-  edit: allow
-  bash:
-    "*": ask
-  read: allow
-```
-
-- **Mode**: background — runs silently during verification.
-- **Temperature**: 0.2 — deterministic, focused on one behavior at a time.
-- **Permissions**: Can edit files (to create temporary ablation patches), read, and run bash with approval.
-
-**When It Gets Invoked**
-
-- `/hf-ablate` — the primary trigger. Runs ablation tests on critical behaviors.
-- `/hf-verify` — during the ablation phase of verification.
-- `@hyper-conductor` delegation when test sensitivity needs verification.
-- Manually via `@ablation-analyst` for targeted ablation checks.
-
-**Tools It Calls**
-
-- `hf_run_ablation` — executes the ablation workflow.
-- `hf_run_tests` — runs tests against ablated code.
-- `hf_parse_failures` — compresses test output.
-- `hf_read_state` — reads workflow state.
-
-**Workflow**
-
-1. **Select critical behavior**: auth checks, tenant filters, input validation, password hashing, 2FA, payment amount validation, idempotency checks, permission policies.
-2. **Create temporary ablation patch**: the minimal change that disables the selected behavior (e.g., replacing `if (!authorized) throw` with `// ablated`).
-3. **Run targeted tests**: using the test command from `.hyperflow/test-map.json`.
-4. **Confirm tests fail as expected**: if tests pass, the coverage is weak.
-5. **Restore original code**: always revert the ablation patch completely.
-6. **Report sensitivity**: pass or fail, which behavior was tested, what tests caught it.
-
-**Important Behaviors and Rules**
-
-- ALWAYS restore original code after ablation — never leave ablated code in place.
-- NEVER run ablation on production branches without approval.
-- Run ablation on small, focused targets — one behavior at a time.
-- If tests pass after ablation, mark test sensitivity as WEAK in the quality report.
-- Ablation requires temporary edit permissions; restore immediately after tests run.
-
-**Example Interaction**
-
-```
-User: /hf-ablate
-
-Ablation-Analyst:
-Ablation Report
-Target: authorize() middleware check
-Patch: disabled `if (!authorized) throw new AuthError()`
-Tests run: npm test -- auth.middleware
-Result: PASS (tests caught the regression)
-Sensitivity: meaningful
-Code restored: yes
-```
-
----
-
-### @context-steward
-
-**Role and Responsibility**
-
-The Context Steward maintains compact, accurate project memory so future agents and future sessions can continue without relying on hidden conversation history. It summarizes completed work, compresses noisy logs, updates `.hyperflow/handoff.md`, and keeps context packs minimal and task-specific.
-
-The Context Steward is the project's librarian and archivist. It ensures that if you stop working and resume tomorrow (or if a different developer picks up the project), the next session can understand exactly where things stand without reading hundreds of lines of chat history.
-
-**Frontmatter Details**
-
-```yaml
-name: context-steward
-mode: background
-temperature: 0.2
-permission:
-  edit: allow
-  bash:
-    "*": ask
-  read: allow
-  glob: allow
-  grep: allow
-  skill: allow
-  todowrite: allow
-```
-
-- **Mode**: background — runs after phase transitions and task completions.
-- **Temperature**: 0.2 — consistent, structured summaries.
-- **Permissions**: Can edit files (to write handoff documents), read, search, and use skills. Bash requires approval.
-
-**When It Gets Invoked**
-
-- Automatically after every phase transition.
-- Automatically after every completed task.
-- Automatically after every blocker or unresolved decision.
-- Automatically after every failed verification or repair attempt.
-- Automatically before context exhaustion or handoff to a new session.
-- `/hf-handoff` — explicit trigger for handoff document generation.
-- Manually via `@context-steward` to force an update.
-
-**Tools It Calls**
-
-- `hf_handoff` — updates `.hyperflow/handoff.md` and related compact state.
-
-**Core Responsibilities**
-
-1. Summarize completed work after every phase and task.
-2. Compress failure logs into actionable summaries.
-3. Update `.hyperflow/handoff.md` using the `hf_handoff` tool.
-4. Maintain minimal context packs containing only relevant atomic specs for the current task.
-5. Index atomic specs, questions, decisions, active plan, current tasks, test map, verification status, and known blockers.
-6. Create handoff documents that allow a future session to continue without prior context.
-7. Keep future prompts small by preferring summaries, indexes, diffs, and task-specific references over raw transcripts.
-
-**Minimal Context Policy**
-
-When preparing context for another agent or handoff, include only what is needed:
-
-- Prefer relevant atomic specs over all specs.
-- Prefer active plan sections over all plans.
-- Prefer task-specific files over the whole repository.
-- Prefer diffs and changed-file lists over full file contents.
-- Prefer failure summaries over raw logs.
-- Prefer decisions that affect the active task over unrelated decisions.
-
-Do not include unrelated historical discussion, stale alternatives, superseded plans, or raw logs unless required to diagnose the next action.
-
-**Failure Log Compression**
-
-The Context Steward compresses failures to this structure:
-
-```text
-Failing command:
-Failing files:
-Failing assertions/errors:
-Likely root cause:
-Attempts already made:
-Suggested next action:
-Evidence path or log reference:
-```
-
-It keeps enough detail to prevent repeated failed attempts but removes duplicated stack frames, progress noise, dependency install chatter, and unrelated warnings.
-
-**Handoff Requirements**
-
-Every handoff must include:
-
-- Current workflow phase.
-- Active plan and plan version.
-- Active task or next ready task.
-- Relevant spec IDs and acceptance criteria.
-- Relevant decisions and unresolved questions.
-- Completed tasks and outcomes.
-- Pending tasks and blockers.
-- Changed files.
-- Test commands run and results.
-- Known failures with compressed summaries.
-- Next recommended action.
-
-**Important Behaviors and Rules**
-
-- ALWAYS update after every phase, completed task, blocker, and before context exhaustion.
-- NEVER store broad raw conversation history when a compact summary is sufficient.
-- NEVER include unrelated specs or stale plans in the active context pack.
-- NEVER drop blocker details that would cause another agent to repeat the same failure.
-- ALWAYS preserve enough evidence for future verification claims.
-- ALWAYS make handoffs usable by a session with no prior context.
-
-**Example Interaction**
-
-```
-(Context Steward runs automatically after TASK-0003 completion)
-
-Context-Steward:
-**Handoff Updated**: yes (.hyperflow/handoff.md)
-**Phase**: IMPLEMENTING
-**Captured**: TASK-0003 completed (password hashing), no blockers, 4 tests passing.
-**Context Pack**: SPEC-0003, SPEC-0004, TASK-0003, DEC-0001.
-**Next Action**: /hf-next to select TASK-0004 (login endpoint)
-```
-
----
-
-## Summary: The Agent Ecosystem
-
-HyperFlow's 11 agents form a complete software development lifecycle pipeline:
-
-1. **@hyper-conductor** orchestrates the workflow and enforces gates.
-2. **@prd-ingestor** and **@spec-architect** turn raw requirements into atomic, testable specifications.
-3. **@planning-master** designs the technical approach.
-4. **@task-slicer** breaks plans into executable tasks.
-5. **@test-strategist** sets up the testing infrastructure.
-6. **@build-engineer** implements tasks with strict TDD discipline.
-7. **@review-sentinel** reviews implementation quality.
-8. **@security-auditor** scans for vulnerabilities.
-9. **@ablation-analyst** verifies test sensitivity.
-10. **@context-steward** maintains project memory across sessions.
-
-Each agent has a specific role, defined permissions, and clear rules. They do not run as separate processes. They are configurations for the LLM that OpenCode loads when you run commands or mention them directly. The LLM is the orchestrator, and the agents are its specialized personas.
-
-If you want to customize an agent, edit its markdown file in `.opencode/agents/`. Changes take effect immediately on the next invocation. If you want to create a new agent, add a new `.md` file with the same frontmatter structure and OpenCode will recognize it.
-
-For the full list of commands that invoke these agents, see [Commands](commands.md). For the deterministic tools agents call, see [Tools](tools.md). For the reusable skills agents can load, see [Skills](skills.md).
+## Current shipped state
+
+The released package is not the system described above. This table states the measured gap.
+
+| Area | Released today | Target (v1.0) |
+|---|---|---|
+| Agent inventory | 11 agents installed under `.opencode/agents/`; `product-interviewer`, `bdd-writer`, `fuzz-smith`, `release-guardian` and `docs-librarian` exist only as stubbed outlines in the never-shipped `src/templates/` tree | 16 installed agents, all with substantive bodies, asserted by an inventory check |
+| Command → agent bindings | 21 command templates; three declare an agent that is not installed — `/hf-clarify` → `product-interviewer`, `/hf-fuzz` → `fuzz-smith`, `/hf-ship` → `release-guardian` — so those commands cannot route | Every declared agent exists; a dangling binding fails the inventory check as an installation error |
+| Command registration | Commands are markdown files installed into `.opencode/commands/`; the plugin registers none | 21 commands registered by the plugin, each with a stable name, a description, an owning agent and kernel preflight |
+| Edit posture | 9 of the 11 agents declare `edit: allow`; only `review-sentinel` and `security-auditor` deny edits | Every agent declares `edit: ask`, except the two read-only reviewers, which deny |
+| Shell posture | `build-engineer` and `test-strategist` declare `bash: allow`; the rest ask per command | Every agent declares `bash: ask`; installs, deletions, migrations and commits are separately approved |
+| Read-only reviewers | `review-sentinel` and `security-auditor` deny edits, and this is the shipped behaviour | Unchanged: review and security remain non-editing |
+| Agent delivery | `install` copies agents, commands, skills and tools into `.opencode/{agents,commands,skills,tools}` | `install` copies agents only; commands, skills and tools come from the registered plugin |
+| Permission enforcement | The permission block is declared in the agent frontmatter but there is no phase-scoped rule layer or approval record behind it | Phase-scoped path and operation rules, ten approval kinds, refusals that block instead of advancing |
+| Deploy guard | No deploy guard: the plugin entrypoint exports no plugin factory, so no hook refuses a deploy | Deployment denied in every phase, by resolved action rather than substring, with the refusal audited |
+| Conductor steering | The conductor checks illegal transitions and failing gates but does not steer the model to clarification when the specs are incomplete | Incomplete specs route to `/hf-clarify` and `product-interviewer` instead of implementation |
+| Session context | No session hook injects workflow facts, so the model's guidance is prose rather than measured state | Each session receives the phase, the blockers, the next legal actions and the phase's permission rules |
+| Doc alignment | Guides state counts and bindings that do not match the installed set | Every documented count, command and agent matches the shipped surface, enforced by a documentation check |
+
+## See also
+
+- [Command reference](commands.md) — the 21 commands, their inputs, the phases they advance, and the artifacts they produce.
+- [Safety and permission model](safety.md) — the default posture, the approval kinds, phase-scoped rules, and how refusals behave.
+- [Plugin host](plugins.md) — what the plugin registers on load, how commands and skills are served without installation, and what the session hook injects.
+- [Skills](skills.md) — the 34 packaged skills agents load while they work.
+- [Tools](tools.md) — the deterministic `hf_*` tools agents call, with their argument and result shapes.
+- [Workflow schema](schemas.md) — the 21 phases, the state file, and the artifact schemas agents write against.
+- [Architecture](../ARCHITECTURE.md) — the layering, the host seam, and why the kernel is the only phase writer.
+- [Change plan: v1-parity-opencode-2](../openspec/changes/v1-parity-opencode-2/proposal.md) — the scope, decisions and task breakdown this page is written against.
+- [Troubleshooting](troubleshooting.md) — what to check when a command refuses to run or an agent produces nothing.

@@ -50,7 +50,17 @@ describe("parallel scheduler", () => {
   it("serializes overlapping tasks while running independent groups in parallel", async () => {
     const root = await tempRoot();
     const repository = new ArtifactRepository(root);
-    const tasksFile = await readFixtureTasks();
+    const fixture = await readFixtureTasks();
+    // The scheduler refuses to infer independence from a graph with no
+    // dependency data, so the fixture gains a completed prerequisite. Completed
+    // tasks are neither candidates nor grouped, so the groups are unchanged.
+    const [first] = fixture.tasks;
+    if (first === undefined) throw new Error("fixture has no tasks");
+    const prerequisite = { ...first, id: "TASK-0000", status: "completed" as const, filesLikelyTouched: ["src/base.ts"] };
+    const tasksFile: TasksFile = {
+      ...fixture,
+      tasks: [prerequisite, ...fixture.tasks.map((task) => (task.id === "TASK-0003" ? { ...task, dependencies: ["TASK-0000"] } : task))]
+    };
     await repository.writeTasks(tasksFile);
     const events: Array<{ taskId: string; event: "start" | "end"; at: number }> = [];
 

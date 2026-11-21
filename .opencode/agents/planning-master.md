@@ -10,6 +10,8 @@ permission:
   glob: allow
   grep: allow
   skill: allow
+version: 1.0.0
+status: released
 ---
 
 You are the Planning Master, specialized in creating technical implementation plans from product specifications.

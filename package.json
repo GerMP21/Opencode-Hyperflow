@@ -10,6 +10,7 @@
       "import": "./dist/index.js",
       "types": "./dist/index.d.ts"
     },
+    "./package.json": "./package.json",
     "./dist/*": {
       "import": "./dist/*",
       "types": "./dist/*"
@@ -27,7 +28,9 @@
     "src/assets",
     "README.md",
     "docs",
-    "examples"
+    "examples",
+    "LICENSE",
+    "CHANGELOG.md"
   ],
   "engines": {
     "node": ">=20.0.0"
@@ -50,14 +53,16 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint src tests vitest.config.ts",
     "test": "vitest run",
+    "docs:check": "node scripts/check-docs.mjs",
+    "check:phases": "node scripts/check-phase-writes.mjs",
     "build:ts": "tsc",
     "build:assets": "node scripts/copy-assets.js",
     "build": "npm run clean && npm run build:ts && npm run build:assets",
     "prepublishOnly": "npm run build",
-    "release:check": "tsc --pretty false --target ES2022 --module NodeNext --moduleResolution NodeNext --types node --strict --skipLibCheck --outDir .sisyphus/release-check-runner scripts/release-check.config.ts scripts/release-check.ts && node .sisyphus/release-check-runner/release-check.js"
+    "release:check": "node scripts/run-release-check.mjs"
   },
   "dependencies": {
-    "@opencode-ai/plugin": "^1.15.3",
+    "@opencode/plugin": "^2.3.2",
     "zod": "^4.4.3"
   },
   "devDependencies": {

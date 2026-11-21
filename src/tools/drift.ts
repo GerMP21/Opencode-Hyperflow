@@ -23,6 +23,9 @@ const BehaviorDriftReportSchema = z.object({
   ok: z.boolean(),
   changedFiles: z.array(z.string().min(1)),
   unapprovedChanges: z.array(DriftItemSchema),
+  // Behavior-affecting changes that are covered by an accepted approval. These
+  // are reported explicitly (never silently folded into "zero drift").
+  approvedChanges: z.array(z.string().min(1)),
   approvals: z.array(z.string().min(1)),
   generatedAt: z.string().datetime({ offset: true })
 }).strict();
@@ -62,8 +65,10 @@ export async function hf_detect_behavior_drift(options: BehaviorDriftOptions): P
   const changedFiles = options.changedFiles?.map(normalize) ?? await changedFilesFromGit(root);
   const state = await repository.readState();
   const approvals = (state?.approvals.records ?? []).filter(isAcceptedBehaviorApproval).map((approval) => approval.id);
-  const unapprovedChanges = approvals.length > 0 ? [] : changedFiles.filter((file) => behaviorFile(file)).map((file) => ({ path: file, reason: "Behavior-affecting refactor change has no accepted refactor-behavior-change approval.", evidence: ["state.approvals.records"] }));
-  const report = BehaviorDriftReportSchema.parse({ version: CURRENT_SCHEMA_VERSION, ok: unapprovedChanges.length === 0, changedFiles, unapprovedChanges, approvals, generatedAt: new Date().toISOString() });
+  const behaviorChanges = changedFiles.filter((file) => behaviorFile(file));
+  const approvedChanges = approvals.length > 0 ? behaviorChanges : [];
+  const unapprovedChanges = approvals.length > 0 ? [] : behaviorChanges.map((file) => ({ path: file, reason: "Behavior-affecting refactor change has no accepted refactor-behavior-change approval.", evidence: ["state.approvals.records"] }));
+  const report = BehaviorDriftReportSchema.parse({ version: CURRENT_SCHEMA_VERSION, ok: unapprovedChanges.length === 0, changedFiles, unapprovedChanges, approvedChanges, approvals, generatedAt: new Date().toISOString() });
   const path = join(root, ".hyperflow", "drift", "behavior-drift.json");
   await atomicWriteJson(path, report);
   return { ok: report.ok, path, report };

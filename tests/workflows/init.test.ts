@@ -34,7 +34,7 @@ describe("runInitCommand", () => {
     await expect(stat(join(root, ".hyperflow", "decisions"))).resolves.toMatchObject({});
     await expect(stat(join(root, ".hyperflow", "plans"))).resolves.toMatchObject({});
     await expect(readFile(join(root, ".hyperflow", "state.json"), "utf8").then(JSON.parse)).resolves.toMatchObject({ phase: "STACK_UNKNOWN", project: { stackStatus: "unknown" } });
-    await expect(readFile(join(root, ".hyperflow", "quality-gates.json"), "utf8").then(JSON.parse)).resolves.toMatchObject({ gates: expect.arrayContaining([expect.objectContaining({ id: "unit", status: "pending" })]) });
+    await expect(readFile(join(root, ".hyperflow", "quality-gates.json"), "utf8").then(JSON.parse)).resolves.toMatchObject({ gates: expect.arrayContaining([expect.objectContaining({ id: "unitTestsPass", status: "pending" })]) });
     await expect(readFile(join(root, ".hyperflow", "handoff.md"), "utf8")).resolves.toContain("HyperFlow Handoff");
     await expect(readFile(join(root, ".hyperflow", "questions", "Q-0001.md"), "utf8")).resolves.toContain("Select project stack");
   });

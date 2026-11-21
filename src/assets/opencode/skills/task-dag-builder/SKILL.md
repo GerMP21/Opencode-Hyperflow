@@ -1,6 +1,8 @@
 ---
 name: task-dag-builder
 description: Generates atomic dependency-aware task DAGs mapped to specs, acceptance criteria, and expected tests
+version: 1.0.0
+status: released
 ---
 
 ## Purpose

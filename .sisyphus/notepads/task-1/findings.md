@@ -1,3 +1,5 @@
+> **Historical note.** Written during the May 2026 work session and superseded by
+> [`openspec/changes/v1-parity-opencode-2/`](../openspec/changes/v1-parity-opencode-2/proposal.md).
 # Task 1 findings
 
 - 2026-05-17: PRD requires project-local `.opencode/` installation with commands, agents, skills, tools, and plugins. Commands are `hf-*.md`, agents are markdown files, skills are `<name>/SKILL.md`, tools are `hf_*.ts`, plugins are `hyperflow-*.ts`.

@@ -1,6 +1,8 @@
 ---
 description: Prepare release artifacts and generate CI/deployment configuration
 agent: release-guardian
+version: 1.0.0
+status: released
 ---
 
 Prepare the project for release by generating release artifacts and deployment configuration.

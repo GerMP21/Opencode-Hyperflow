@@ -1,6 +1,8 @@
 ---
 name: prd-normalizer
 description: Converts raw user intent into structured product requirements
+version: 1.0.0
+status: released
 ---
 
 ## Purpose

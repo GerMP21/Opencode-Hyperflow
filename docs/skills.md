@@ -1,508 +1,307 @@
-# OpenCode HyperFlow Skills
+> **Status: TARGET — HyperFlow v1.0 on OpenCode 2.**
+> This page describes the behaviour HyperFlow will have once the change `v1-parity-opencode-2` is implemented.
+> It is written ahead of the code. The **Current shipped state** section at the end of this page states what the released package does today and where the gap is.
+> Plan of record: `openspec/changes/v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
 
-## What Are Skills?
+# HyperFlow Skills
 
-In OpenCode, a **skill** is a reusable instruction module. Think of it as a playbook that the LLM can load into its working context when it needs guidance on a specific workflow pattern. Skills do not contain executable code. They contain structured prose, rules, checklists, and templates that shape how the LLM thinks and acts during a particular phase of work.
+A skill is a reusable instruction module: a playbook the model loads into its working context when a task calls for it. It contains prose, rules, and checklists — never executable code. HyperFlow ships 37 skills: the 34 named by the PRD and three project extensions that the repository retains beyond that inventory.
 
-Skills differ from two other extension points in OpenCode:
+Skills are the "how" half of the product. The workflow kernel decides *when* work may happen, tools perform the deterministic operations, and skills tell the model *how* to do the thing well once it is allowed to start.
 
-- **Agents** are LLM configurations. An agent defines temperature, permissions, and a system prompt that establishes a persona. An agent is a *who*. A skill is a *how*.
-- **Tools** are deterministic TypeScript functions that perform operations like reading files, running tests, or writing state. A tool is a *what* that executes with guaranteed behavior. A skill is a *how* that guides the LLM's reasoning.
+## What a skill is
 
-When the LLM encounters a task that matches a skill's domain, it loads that skill via the `skill` tool. The skill's contents are injected into the LLM's context window, giving it a focused set of rules to follow without bloating the default system prompt with every possible workflow.
+OpenCode exposes three extension points, and HyperFlow uses all three for different jobs:
 
-## How Skills Work
+- An **agent** is a persona configuration — model, temperature, permissions, system prompt. An agent answers *who* is working.
+- A **tool** is a deterministic function with a declared argument schema and a stable result shape. A tool answers *what executes*.
+- A **skill** is a body of guidance loaded into context on demand. A skill answers *how* the work should be done.
 
-### Storage and Discovery
+The distinction matters when deciding where a piece of guidance belongs. Tone, review posture, and permission scope are agent material. Reading the task graph, writing an artifact, or running a gate is tool material. Rules about sequencing, output shape, and quality bar are skill material.
 
-Skills live in directories under `.opencode/skills/<name>/SKILL.md`. After you run `npx opencode-hyperflow install`, your project receives 16 skill directories, each containing a single `SKILL.md` file. OpenCode discovers skills from multiple locations, including `.opencode/skills/`, `.claude/skills/`, and `.agents/skills/`. The skill name must match its directory name exactly.
+### Loading a skill
 
-Each `SKILL.md` begins with YAML frontmatter:
+Skills are registered with the host at plugin load and are not injected at startup. When the model needs guidance for a phase, it invokes the host's `skill` tool with the skill name. The host resolves the name to packaged content, appends the body to the active prompt context, and the model follows it until the task completes or another skill is loaded.
 
-```yaml
+Selective loading keeps the base prompt small. The model loads `tdd-red-green-refactor` when it is about to write a failing test, `minimal-diff-editor` when it is about to edit existing code, `secure-code-review` when it is about to review a diff, and `handoff-writer` when it is about to end a session. Nothing forces the model to carry all 37 playbooks at once.
+
+Skills compose. During a TDD implementation an agent typically loads `tdd-red-green-refactor` together with `aat-test-writer` and `fixture-factory`; during a re-plan it loads `replanning-strategist` together with `architecture-planner` and `dependency-mapper`. The model chooses the combination the task needs.
+
+## How skills are delivered
+
+> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
+
+Skills are packaged content. HyperFlow keeps each one at `src/assets/skills/<name>/SKILL.md`, ships it inside the published package, and registers it from `src/plugin/skill-registry.ts` during plugin setup. A project does not receive skill directories.
+
+This follows the split the change records as decision D-D: the host's agent API can list, read, update, and remove agents but cannot add one, so agents remain installed files; commands and skills can be registered programmatically, so they are packaged instead of copied. The installer's remaining job is agents-only.
+
+What this changes for a project:
+
+| Situation | Behaviour |
+|---|---|
+| Plugin registered in `opencode.json` | All 37 skills resolve by name; no `.opencode/skills/` directory is needed |
+| Plugin removed from configuration | Commands and skills are unavailable; the installed agent files remain, unmodified |
+| Package upgraded | Skill content updates with the package; there is no project copy to merge or conflict with |
+| Package uninstalled | No stale skill directories are left behind, because none were written |
+| A skill name has no packaged definition | Registration fails with a diagnostic naming the unresolvable skill, rather than exposing a dead name |
+| Doctor inspects the install | Reports the release version and the skill count of the registered surface, not a clamped constant |
+
+A project may still keep its own skills wherever the host discovers them. Those belong to the project, are not part of the HyperFlow skill namespace, and are not counted by the HyperFlow inventory. What a project can no longer do is edit a HyperFlow skill in place and expect the edit to survive an upgrade — overrides belong in the project's own skill, not in a modified copy of a packaged one.
+
+## Anatomy of a skill file
+
+Every shipped skill has the same shape: YAML frontmatter, a purpose, and rules.
+
+```markdown
 ---
-name: tdd-workflow
-description: Test-Driven Development red-green-refactor cycle guidelines
----
-```
-
-The `name` field is the identifier used when loading the skill. The `description` helps the LLM decide whether to invoke the skill based on the current task.
-
-### Loading on Demand
-
-Skills are not loaded automatically at startup. The LLM loads them selectively via the `skill` tool. This keeps the context window lean. When the LLM is about to write tests, it might load `tdd-workflow`. When it is about to edit existing code, it might load `minimal-diff-editor`. When it is about to hand off work to a future session, it loads `handoff-writer`.
-
-Once loaded, the skill's instructions become part of the active prompt context. The LLM follows the rules, templates, and checklists defined in the skill until the task is complete or a different skill is loaded.
-
-### Why This Matters
-
-Without skills, every workflow rule would need to live in the global system prompt or inside individual agent definitions. That would create massive prompts, slow down inference, and make it hard to update specific workflows. Skills modularize expertise. They let HyperFlow ship 16 distinct playbooks without forcing the LLM to memorize all of them at once.
-
----
-
-## Quick Reference Table
-
-| Skill | Description | When to Use | Primary Agents |
-|-------|-------------|-------------|----------------|
-| **prd-normalizer** | Converts raw user intent into structured product requirements | User describes a feature informally; no formal PRD exists | @spec-architect, @prd-ingestor |
-| **prd-atomizer** | Breaks complete PRD documents into atomic specs, questions, and decisions | A full PRD exists and needs decomposition | @prd-ingestor, @spec-architect |
-| **prd-atomization** | Guidelines for breaking down PRDs into atomic specifications | During PRD ingestion to ensure quality atomization | @prd-ingestor |
-| **acceptance-criteria-writer** | Produces verifiable acceptance criteria in Given/When/Then, EARS, and checklist formats | Writing or reviewing acceptance criteria for specs | @spec-architect, @test-strategist |
-| **task-dag-builder** | Generates atomic dependency-aware task DAGs mapped to specs | Creating implementation tasks from approved specs | @planning-master, @task-slicer |
-| **dependency-questionnaire** | Asks dependency questions based on approved specs and detected stack | Stack is known but library and service choices remain | @planning-master |
-| **stack-questionnaire** | Asks required stack questions when no project stack is detectable | Project stack is unknown or ambiguous | @hyper-conductor |
-| **test-library-selector** | Selects testing tools dynamically from repo conventions and stack | Choosing test frameworks for a new or existing project | @test-strategist |
-| **aat-test-writer** | Enforces Arrange/Act/Assert test structure with one primary operation per test | Writing unit or integration tests | @build-engineer, @test-strategist |
-| **tdd-workflow** | Test-Driven Development red-green-refactor cycle guidelines | Implementing behavior with TDD discipline | @build-engineer |
-| **tdd-red-green-refactor** | Enforces the full TDD loop from failing test through passing refactor | Strict TDD enforcement during implementation | @build-engineer |
-| **minimal-diff-editor** | Prevents broad AI rewrites by requiring local patches and preserved APIs | Editing existing code safely | @build-engineer, @review-sentinel |
-| **workflow-gates** | Quality gate requirements and enforcement guidelines | Running verification before shipping | @review-sentinel, @security-auditor |
-| **context-budgeter** | Selects the minimum useful context for a task or handoff | Building compact context packs for agents or handoffs | @context-steward |
-| **failure-log-compressor** | Compresses noisy command and test logs into actionable failure summaries | Debugging after test or build failures | @build-engineer, @ablation-analyst |
-| **handoff-writer** | Writes compact continuation state for future HyperFlow sessions | Creating handoff documents between sessions | @context-steward |
-
+name: prd-atomizer
+description: Breaks complete PRD documents into atomic specs, questions, and decisions
+status: active
 ---
 
-## Spec and PRD Skills
+## Purpose
 
-### prd-normalizer
+Use this skill to decompose a complete PRD into traceable atomic artifacts
+that can drive planning, testing, and implementation.
 
-**Purpose**: Turn informal product intent into a structured product requirements document.
+## Rules
 
-Most projects do not start with a polished PRD. A user might say, "I want a login page with email and password, and it should send a welcome email." The `prd-normalizer` skill instructs the LLM to convert that raw intent into a normalized PRD with eight required sections: Problem, Users, Goals, Functional Requirements, Non-Functional Requirements, Constraints, Non-Goals, and Assumptions.
-
-**When to invoke it**: Use this skill when the user describes a feature in conversation, when only notes or a feature request exist, or when a partial PRD needs structure before atomization can begin.
-
-**What instructions it provides**:
-- Preserve the user's terminology and intent.
-- Separate facts from assumptions explicitly.
-- Convert vague wants into concrete, observable outcomes.
-- Mark missing but important information as assumptions or follow-up questions. Do not invent facts silently.
-- Exclude implementation details unless the user provided them as constraints.
-- Ensure every functional requirement describes behavior a user or external system can observe.
-
-**Example usage scenario**: A user types `/hf-spec` without providing a PRD file. The @spec-architect agent loads `prd-normalizer`, interviews the user briefly, and produces a normalized PRD saved to `.hyperflow/prd/`. That normalized PRD then feeds into `prd-atomizer` for decomposition.
-
-### prd-atomizer
-
-**Purpose**: Decompose a complete, structured PRD into traceable atomic artifacts.
-
-Once a PRD exists, someone needs to break it into pieces small enough to plan, test, and implement. The `prd-atomizer` skill guides the LLM through this decomposition.
-
-**When to invoke it**: Use this skill after a PRD has been ingested or normalized. It runs during `/hf-load-prd` and `/hf-spec` commands.
-
-**What instructions it provides**:
-- Produce atomic spec candidates, one per independently testable behavior or constraint.
-- Produce atomic question candidates for every blocking unknown.
-- Produce atomic decision candidates for every explicit choice already present in the PRD.
-- Map every artifact back to its source section, heading, line, or quoted excerpt.
-- Assign stable requirement IDs, preserving existing IDs when present.
-- Create traceability links between specs, questions, decisions, goals, constraints, and acceptance criteria.
+- One atomic spec must cover one behavior, policy, constraint, or measurable outcome.
 - Split compound requirements connected by "and", "or", multiple actors, or unrelated outcomes.
 - Treat unresolved ambiguity as a question, not as an invented requirement.
 - Do not add implementation plans, architecture, library choices, or code-level details.
 
-**Example usage scenario**: The PRD for an e-commerce checkout flow contains sections on cart review, payment entry, and order confirmation. The `prd-atomizer` skill guides the LLM to create separate specs for each, plus questions about supported payment providers, plus decisions about guest checkout being allowed.
+## Output
 
-### prd-atomization
-
-**Purpose**: Provide quality guidelines for the atomization process itself.
-
-While `prd-atomizer` defines the decomposition rules, `prd-atomization` defines the quality standards that the resulting artifacts must meet. It is a companion skill that ensures the output of atomization is usable.
-
-**When to invoke it**: Use this skill alongside `prd-atomizer` when validating that the produced specs, questions, and decisions are high quality.
-
-**What instructions it provides**:
-- Specifications must be independently testable, atomic, complete, and traceable.
-- Atomic means one feature per spec, implementable in a single task, roughly two to four hours of work.
-- Complete means all acceptance criteria are listed, edge cases are identified, and both happy and error paths are covered.
-- Traceable means every spec has a source reference in its frontmatter and a unique ID like SPEC-XXXX.
-- Questions must state the blocking unknown, why it matters, what it blocks, and possible answers.
-- Decisions must document context, the chosen option, consequences, and related specs or questions.
-- Acceptance criteria must be specific, measurable, testable with yes/no, and cover edge cases.
-- Common mistakes to avoid: vague specs, multiple features in one spec, missing edge cases, implementation details masquerading as requirements, and untestable specs.
-
-**Example usage scenario**: After atomization produces a set of specs, the @prd-ingestor agent loads `prd-atomization` to audit the output against the checklist before saving the artifacts.
-
-### acceptance-criteria-writer
-
-**Purpose**: Convert requirements into acceptance criteria that can be verified by tests, review, or explicit inspection.
-
-Acceptance criteria are the bridge between a spec and a test. This skill teaches the LLM to write criteria in three formats depending on the nature of the requirement.
-
-**When to invoke it**: Use this skill when writing or reviewing acceptance criteria for any spec. It is loaded during spec creation and during test strategy generation.
-
-**What instructions it provides**:
-- Use Given/When/Then for user journeys and user-observable behavior.
-- Use EARS-style requirements (WHEN, WHILE, IF, WHERE) for precise system obligations.
-- Use measurable checklists for constraints and non-functional requirements.
-- Every criterion must be pass/fail.
-- Include expected empty states, invalid input, permission boundaries, race conditions, and external service failures.
-- Avoid implementation language such as component names, database tables, private functions, or libraries.
-- Use one behavior per criterion.
-- Link criteria to requirement or spec IDs when available.
-- Include negative cases, not only happy paths.
-
-**Example usage scenario**: A spec for user registration needs acceptance criteria. The skill guides the LLM to write Given/When/Then scenarios for successful registration, invalid email format, weak password, and duplicate email. It also produces a measurable checklist for performance: "User creation completes in under 500ms."
-
----
-
-## Planning Skills
-
-### task-dag-builder
-
-**Purpose**: Turn approved specs and plans into an implementation task graph that supports safe sequencing, parallel work, and independent review.
-
-A plan without tasks is just a document. The `task-dag-builder` skill instructs the LLM on how to create a directed acyclic graph of tasks that can be executed in order, with clear dependencies and parallelization opportunities.
-
-**When to invoke it**: Use this skill during `/hf-tasks` or whenever generating tasks from an approved plan.
-
-**What instructions it provides**:
-- Each task must be small, testable, independently reviewable, and dependency-aware.
-- Every task must map to atomic spec IDs and name the acceptance criteria it satisfies.
-- Every task must identify expected tests, test files, or verification commands.
-- Create a node for each independently deliverable unit of work.
-- Add dependencies only when a task truly cannot start before another completes.
-- Prefer parallelizable tasks when dependencies are not required.
-- Separate setup, behavior implementation, migration, integration, verification, and documentation when they can be reviewed independently.
-- Keep cross-cutting tasks explicit. Do not hide them inside unrelated feature tasks.
-- Mark blockers when required specs, decisions, or dependencies are missing.
-- Each task should include ID, title, objective, scope, out-of-scope, spec IDs, acceptance criteria IDs, dependencies, expected changed areas, expected tests, review notes, and done criteria.
-
-**Example usage scenario**: A plan for building an API with authentication, CRUD endpoints, and validation becomes a DAG. The database schema task has no dependencies. The auth middleware task depends on the schema. The CRUD endpoints depend on the middleware. Three endpoint tasks have no dependencies on each other and can be parallelized.
-
-### dependency-questionnaire
-
-**Purpose**: Ask targeted dependency questions after stack selection when specs imply external services, libraries, or infrastructure choices that are not yet decided.
-
-A stack tells you the language and framework. It does not tell you which ORM, auth library, or payment provider to use. This skill prevents the LLM from guessing.
-
-**When to invoke it**: Use this skill after `/hf-init` or stack detection, when the plan or specs imply choices about libraries, services, or infrastructure.
-
-**What instructions it provides**:
-- Ask only dependency questions implied by specs, constraints, risks, or the selected stack.
-- Explain which spec, task, or plan section each question blocks.
-- Offer known project conventions or existing dependencies as options when detected.
-- Allow "use existing convention", "no preference", or "defer" when safe.
-- Do not ask about dependencies unrelated to the current feature or plan.
-- Record explicit answers as decisions.
-- Common areas to probe: authentication library, ORM, validation library, queue system, payment provider, email provider, object storage, and observability tools.
-
-**Example usage scenario**: After detecting a Node.js/Express stack, the skill guides the LLM to ask whether the user prefers Prisma or TypeORM, which auth strategy to use, and whether Stripe is the payment provider. The answers become DEC-XXXX artifacts.
-
-### stack-questionnaire
-
-**Purpose**: Ask required stack questions when repository inspection and provided requirements do not reveal the technology stack.
-
-HyperFlow can auto-detect many stacks, but greenfield projects or ambiguous repos need explicit answers. This skill structures those questions.
-
-**When to invoke it**: Use this skill when `hf_detect_stack` returns unknown or ambiguous results, or when the user explicitly requests a stack different from what was detected.
-
-**What instructions it provides**:
-- Ask for primary language, backend framework, frontend framework, runtime, package manager, database, API style, deployment target, and testing preference.
-- Ask only questions needed to unblock stack selection.
-- Group questions into one concise questionnaire.
-- Provide common options when helpful.
-- Allow "none", "not applicable", or "no preference" answers.
-- Explain that answers become stack decisions for planning.
-- Do not assume defaults for consequential choices when no evidence exists.
-
-**Example usage scenario**: A user runs `/hf-init` in an empty directory. No package.json, no source files. The @hyper-conductor loads `stack-questionnaire`, presents nine questions, and records the answers as the project's stack profile.
-
----
-
-## Testing Skills
-
-### test-library-selector
-
-**Purpose**: Choose appropriate testing tools without imposing unnecessary dependencies or ignoring existing project conventions.
-
-Different projects have different testing ecosystems. Adding Jest to a Vitest project creates friction. This skill ensures the LLM respects what is already there.
-
-**When to invoke it**: Use this skill during `/hf-testmap` or whenever defining the test strategy for a project or feature.
-
-**What instructions it provides**:
-- Choose testing tools in this priority order: existing repo conventions, existing dependencies, user-declared stack, framework defaults, minimal ecosystem standard, and finally user override.
-- For TypeScript/JavaScript, prefer existing Vitest/Jest/Node test runner; otherwise Vitest for app or library code. Use Playwright for browser E2E, Supertest or framework-native tools for HTTP.
-- For Python, prefer existing pytest or unittest; otherwise pytest.
-- For Go, use `go test` standard library. Avoid adding frameworks unless the repo already uses them.
-- For Java, respect Maven or Gradle conventions. Prefer existing JUnit or TestNG.
-- For Rust, prefer built-in `cargo test` workflows.
-- Return selected tools by test level, evidence for the choice, commands to run, config files or package scripts used, alternatives rejected and why, and any unresolved stack questions.
-
-**Example usage scenario**: A project already has `vitest.config.ts` and `@playwright/test` in devDependencies. The skill guides the LLM to select Vitest for unit tests and Playwright for E2E, rather than suggesting Jest or Cypress.
-
-### aat-test-writer
-
-**Purpose**: Enforce Arrange/Act/Assert test structure with one primary operation per test.
-
-Tests that mix setup, multiple actions, and scattered assertions are hard to read and debug. This skill teaches the LLM to write clean, structured tests.
-
-**When to invoke it**: Use this skill whenever writing unit or integration tests, especially during `/hf-implement` and `/hf-loop`.
-
-**What instructions it provides**:
-- Arrange: set up fixtures, inputs, mocks, environment, database state, and expected values.
-- Act: perform one operation that represents the behavior under test.
-- Assert: verify the observable behavior, state change, output, event, or error.
-- Keep the Act section to one primary operation.
-- Avoid multiple unrelated Acts in one test.
-- Use descriptive test names that state the behavior and condition.
-- Keep assertions focused on the behavior being tested.
-- Do not assert private implementation details when public behavior is available.
-- Prefer deterministic fixtures and explicit inputs.
-- Split tests when setup, action, or assertions cover unrelated behaviors.
-
-**Example usage scenario**: Writing a test for user login. Arrange creates a user record. Act submits the login form. Assert checks the response status and session cookie. A separate test handles the invalid password case with its own Arrange/Act/Assert.
-
-### tdd-workflow
-
-**Purpose**: Guide the LLM through the Test-Driven Development red-green-refactor cycle.
-
-TDD is a discipline, not a syntax. This skill provides the full playbook for writing failing tests first, making them pass with minimal code, and then refactoring safely.
-
-**When to invoke it**: Use this skill during any implementation phase where TDD is the chosen methodology, particularly during `/hf-implement` and `/hf-loop`.
-
-**What instructions it provides**:
-- Phase 1, Red: understand the requirement, write the test first, make it fail, verify the failure message explains what is missing.
-- Phase 2, Green: write minimal code just enough to pass, no refactoring yet, run the test, confirm it passes.
-- Phase 3, Refactor: clean up duplication and names, run tests frequently, keep tests green, commit when done.
-- Test characteristics: one concept per test, descriptive name, clear assertion, fast execution under 100ms ideally.
-- Green phase guidelines: do not worry about elegance, hardcode if needed temporarily, copy-paste is acceptable since refactoring follows.
-- Refactoring targets: duplicate code, unclear names, long functions, complex conditionals, comments explaining code.
-- TDD rules: no production code without a failing test, tests must be independent, tests must be fast, one assert per test concept, test behavior not implementation.
-- When stuck: break complex tests into smaller ones, ask for clarification if requirements are unclear, check if the test is testing the wrong thing if it cannot be made to pass.
-
-**Example usage scenario**: The LLM is implementing a password validator. It loads `tdd-workflow`, writes a test for "rejects passwords under 8 characters", watches it fail, adds the minimum length check, watches it pass, then refactors the validation logic into a clean function while keeping the test green.
-
-### tdd-red-green-refactor
-
-**Purpose**: Enforce the full TDD loop with strict reporting requirements.
-
-This skill is a stricter sibling to `tdd-workflow`. It focuses on loop discipline and requires the LLM to report evidence at each step.
-
-**When to invoke it**: Use this skill when strict TDD enforcement is needed, such as during critical feature implementation or when the user explicitly requests full loop discipline.
-
-**What instructions it provides**:
-- Write the failing test: add the smallest test that expresses the next required behavior.
-- Confirm failure: run the test and verify it fails for the expected reason.
-- Write minimal code: implement only enough production code to pass the failing test.
-- Confirm pass: run the test and verify it passes.
-- Refactor: improve structure, names, duplication, or readability without changing behavior.
-- Confirm pass again: rerun tests after refactoring.
-- Rules: do not write production behavior before a failing test exists, do not skip failure confirmation, do not broaden implementation beyond the active test and spec, do not refactor while tests are red, keep each loop small.
-- Link tests to spec IDs or acceptance criteria when possible.
-- Reporting format: RED (command, expected failure, observed failure), GREEN (command, passing result), REFACTOR (files changed, reason, command, passing result).
-
-**Example usage scenario**: During `/hf-implement`, the @build-engineer agent loads both `tdd-workflow` and `tdd-red-green-refactor`. After each loop, the agent reports the RED/GREEN/REFACTOR evidence to the user, creating an audit trail of TDD discipline.
-
----
-
-## Quality Skills
-
-### minimal-diff-editor
-
-**Purpose**: Keep changes focused, reviewable, and safe by preventing broad AI rewrites.
-
-One of the most common complaints about AI-assisted coding is that the AI rewrites entire files, changes formatting everywhere, and breaks unrelated code. This skill prevents that.
-
-**When to invoke it**: Use this skill whenever editing existing code, especially during `/hf-implement`, `/hf-bugfix`, and `/hf-refactor`.
-
-**What instructions it provides**:
-- Prefer local patches over whole-file rewrites.
-- Do not reformat unrelated files.
-- Preserve public APIs unless the requirement explicitly demands a breaking change.
-- Preserve existing naming, indentation, error handling, import style, and file organization.
-- Explain every modified file and why it changed.
-- Do not combine unrelated cleanup with feature or bugfix work.
-- Do not move code unless movement is necessary for the task.
-- Editing process: identify the smallest files and symbols needed, read surrounding code before editing, patch only the relevant block, run focused verification, review the diff for accidental formatting or unrelated changes.
-- For every changed file, state what changed, why it was necessary, which spec or acceptance criterion it supports, and which verification command covered it.
-
-**Example usage scenario**: A bug requires changing one line in a validation function. The skill prevents the LLM from also reformatting the entire file, renaming unrelated variables, or moving imports around. The resulting diff contains exactly one meaningful change.
-
-### workflow-gates
-
-**Purpose**: Define quality gate requirements and enforcement guidelines for every phase transition in the HyperFlow lifecycle.
-
-HyperFlow is phase-driven. You cannot ship before verifying, and you cannot verify before implementing. This skill codifies what must be true at each gate.
-
-**When to invoke it**: Use this skill during `/hf-verify`, `/hf-review`, and `/hf-ship`, or whenever assessing whether the project is ready to advance to the next phase.
-
-**What instructions it provides**:
-- Pre-planning gates: stack must be known, specs must be atomic, open questions must be resolved.
-- Pre-implementation gates: plan must be approved, task graph must exist, test strategy must be ready.
-- Pre-ship gates: unit tests pass, typecheck passes, lint passes, coverage meets threshold, BDD scenarios pass, fuzz tests pass, ablation tests are sensitive, security review passes, no spec drift detected.
-- Critical gates that must never be bypassed: unitTestsPass, typecheckPasses, securityReviewPasses, specDrift.
-- Standard gates that should pass but can be bypassed with documented justification and explicit user approval.
-- Gate failure response: identify the failing gate, diagnose root cause, fix the underlying issue, re-run verification, document if bypassed.
-- Quality score calculation with weights: test coverage 25%, type safety 20%, lint quality 15%, spec coverage 20%, behavior stability 20%. Grade thresholds: A >= 90%, B >= 80%, C >= 70%, D >= 60%, F < 60%. Goal is to maintain A or B for production code.
-
-**Example usage scenario**: Before `/hf-ship`, the @review-sentinel loads `workflow-gates`, runs all verification tools, calculates the quality score, and reports a B grade with one failing lint gate. The user fixes the lint issues, re-runs verification, and achieves an A grade.
-
----
-
-## Token Efficiency Skills
-
-### context-budgeter
-
-**Purpose**: Keep prompts compact while preserving enough information to act correctly.
-
-LLMs have context limits. Sending the entire project history, all specs, and full logs on every turn wastes tokens and degrades performance. This skill teaches the LLM to build minimal but sufficient context packs.
-
-**When to invoke it**: Use this skill when preparing context for a subagent, when building a handoff, or when the conversation is approaching context limits.
-
-**What instructions it provides**:
-- Prefer relevant atomic specs over all specs.
-- Prefer active plan sections over all plans.
-- Prefer diffs over full files.
-- Prefer failure summaries over raw logs.
-- Prefer task-specific files over the whole repository.
-- Prefer current decisions over superseded discussion.
-- Prefer indexes and IDs over copied long documents.
-- Build context packs with: current phase and task, relevant spec IDs and acceptance criteria, required decisions and unresolved questions, active plan excerpt, changed or target files, focused failure summary if applicable, commands already run and results, and one next action.
-- Exclude unrelated specs, stale plan versions, raw conversation history, full logs, generated output noise, and files not needed for the active task.
-
-**Example usage scenario**: A subagent is summoned to fix a failing test. Instead of sending the entire codebase, the @context-steward loads `context-budgeter` and sends only the relevant spec, the test file, the implementation file, and a compressed failure summary. The subagent fixes the bug with minimal context.
-
-### failure-log-compressor
-
-**Purpose**: Turn long, noisy command and test logs into concise debugging context without losing the facts needed for the next repair attempt.
-
-A failing test suite can produce thousands of lines of output. Pasting that into the LLM context wastes tokens and buries the actual error. This skill extracts what matters.
-
-**When to invoke it**: Use this skill after any test, build, or lint failure, especially during `/hf-implement`, `/hf-verify`, and `/hf-bugfix`.
-
-**What instructions it provides**:
-- Always produce: failing command, failing files, failing assertions, likely root cause, suggested next action.
-- Optionally include: exit code, relevant stack frame, observed versus expected, attempts already made, log path.
-- Compression rules: keep the first meaningful error and the final failure summary, remove repeated stack frames, progress bars, install noise, unrelated warnings, and duplicated errors, preserve exact file paths, line numbers, assertion messages, command names, and exit codes, separate primary failure from cascading failures, identify uncertainty honestly using "likely" when root cause is inferred.
-
-**Example usage scenario**: A CI run fails with 500 lines of Jest output. The skill guides the LLM to compress it to: "Failing command: npm test. Failing files: src/validator.test.ts:42. Failing assertions: expected 8 but received 7. Likely root cause: minimum length check off by one. Suggested next action: inspect validator.ts line 15."
-
-### handoff-writer
-
-**Purpose**: Create or update a handoff document that lets a future session continue without prior conversation context.
-
-Conversations with LLMs have limits. When context is exhausted or when work spans multiple sessions, a handoff document preserves state. This skill defines what belongs in that document.
-
-**When to invoke it**: Use this skill during `/hf-handoff`, after every phase, after every completed task, after every blocker, and before context exhaustion.
-
-**What instructions it provides**:
-- Update after every phase, every completed task, every blocker, and before context exhaustion.
-- Required contents: current HyperFlow phase, active plan version and status, relevant accepted decisions and consequences, completed task IDs with outcomes and evidence, pending tasks with next ready work and dependencies, changed files with paths and reasons, test commands run and results, compressed failure summaries, and one concrete next action.
-- Writing rules: be compact but complete enough for continuation, prefer IDs and links over copying entire specs or plans, separate facts from recommendations, include blockers and unresolved questions prominently, do not include unrelated conversation history, update existing handoff state instead of appending duplicate stale sections.
-
-**Example usage scenario**: A user has been implementing features for an hour. Context is running low. The @context-steward loads `handoff-writer`, updates `.hyperflow/handoff.md` with the current phase (IMPLEMENTING), the three completed tasks, the two pending tasks, the files changed, and the next action: "Implement TASK-0004: add email validation to the registration form." The next session starts fresh and knows exactly what to do.
-
----
-
-## The Skill Loading Mechanism
-
-Skills are loaded through OpenCode's built-in `skill` tool. When an agent or the primary LLM decides it needs specialized guidance, it invokes the tool with the skill name. OpenCode resolves the skill name to a directory, reads the `SKILL.md` file, and appends its contents to the active prompt context.
-
-The loading process follows these steps:
-
-1. **Resolution**: OpenCode searches for a directory matching the skill name under `.opencode/skills/`, `.claude/skills/`, and `.agents/skills/`. The first match wins.
-2. **Validation**: The frontmatter is parsed. The `name` field must match the directory name. The `description` is used for skill discovery but does not affect loading.
-3. **Injection**: The body of `SKILL.md` is injected into the LLM context. This typically happens as a system message or as part of the prompt prefix.
-4. **Scope**: The skill remains active for the current task or until a different skill is loaded. It does not persist across unrelated tool calls unless the LLM explicitly reloads it.
-
-Skills can reference each other. An agent might load `tdd-workflow` and `aat-test-writer` simultaneously when writing tests, since the two skills complement each other. The LLM decides which combination is appropriate based on the task at hand.
-
-Because skills are plain markdown files, they are easy to version control, diff, and review. They require no compilation, no build step, and no runtime dependencies beyond OpenCode's skill discovery mechanism.
-
----
-
-## How to Create a Custom Skill
-
-Creating a custom skill for your project or for HyperFlow is straightforward.
-
-### Step 1: Create the Directory
-
-Create a folder under `.opencode/skills/` with the name of your skill:
-
-```bash
-mkdir -p .opencode/skills/my-custom-skill
-```
-
-### Step 2: Write the SKILL.md
-
-Create `SKILL.md` inside the directory with YAML frontmatter and structured instructions:
-
-```markdown
----
-name: my-custom-skill
-description: Brief description of what this skill guides
----
-
-## Purpose
-
-Explain when and why to use this skill.
-
-## Rules
-
-1. First rule the LLM must follow.
-2. Second rule the LLM must follow.
-3. Third rule with examples if needed.
-
-## Templates
-
-Provide any templates the LLM should use.
-
-## Quality Checklist
-
-- [ ] Check that the output meets criterion one.
-- [ ] Check that the output meets criterion two.
-```
-
-### Step 3: Use the Skill
-
-The LLM will discover the skill automatically based on its description. You can also explicitly load it by name:
-
-```
-skill(name="my-custom-skill")
-```
-
-### Best Practices for Custom Skills
-
-- **Keep it focused**: A skill should cover one workflow or one decision area. Do not combine TDD guidance with deployment guidance in the same skill.
-- **Use clear headings**: The LLM scans the skill for relevant sections. Use descriptive headings like "When to Use", "Rules", "Templates", and "Checklist".
-- **Include examples**: Concrete examples help the LLM understand the expected output format.
-- **Write checklists**: End every skill with a quality checklist. The LLM uses these to self-audit its work.
-- **Match the style**: Follow the same frontmatter and section structure used by HyperFlow's built-in skills. Consistency makes skills easier to maintain.
-- **Version with git**: Since skills are plain markdown, commit them to your repository. This makes them available to every team member and every CI environment.
-- **Do not duplicate agents**: If the guidance is about persona or tone, put it in an agent definition. If it is about process or structure, put it in a skill.
-
-### Example: A Custom API Design Skill
-
-```markdown
----
-name: api-design-guide
-description: Guidelines for designing RESTful endpoints consistent with project conventions
----
-
-## Purpose
-
-Use this skill when designing new API endpoints to ensure consistency with existing patterns.
-
-## Rules
-
-- Use plural nouns for resource paths (`/users`, not `/user`).
-- Use kebab-case for multi-word paths (`/user-profiles`).
-- Return 201 for successful creation, 204 for successful deletion.
-- Include a `Location` header on 201 responses.
-- Use problem details (RFC 7807) for error responses.
+Atomic specs, atomic questions, atomic decisions, a source map, and traceability links.
 
 ## Checklist
 
-- [ ] Path follows naming conventions.
-- [ ] HTTP method is appropriate for the operation.
-- [ ] Status codes match the convention document.
-- [ ] Error response includes type, title, and detail.
+- [ ] Every PRD requirement maps to an artifact or is explicitly marked out of scope.
+- [ ] Every artifact points back to its source section.
 ```
 
-Place this in `.opencode/skills/api-design-guide/SKILL.md`, and any agent designing an API will have access to your team's conventions.
+**Frontmatter.** `name` is the registration identifier and is the only name the model can load. `description` is one line stating the skill's job, written so the model can decide whether to load it from the description alone. `status` must be a non-scaffold value — a shipped skill that still announces itself as a stub fails the inventory check.
 
----
+**Purpose.** One short paragraph: what the skill is for and which decision it shapes. It states the problem the model is about to face, not the skill's table of contents.
 
-*This document covers the 16 skills shipped with OpenCode HyperFlow v0.1.0. Skills are living documents. Update them as your team's conventions evolve.*
+**Rules.** Imperative, ordered, one idea per bullet. The rules are the reason the skill exists: a skill whose boundaries are soft does not change model behaviour. Say what *not* to do as explicitly as what to do — "do not invent facts silently", "do not add implementation plans", "do not reformat unrelated files" are load-bearing.
+
+**Output and checklist sections** appear when the skill produces an artifact or can be self-audited. A checklist at the end gives the model a final pass it can run without the user prompting it.
+
+**Length and tone.** The shipped set runs roughly 40 to 95 lines per skill, and the inventory check enforces a minimum length so that a title-and-heading shell cannot pass. A skill stays near one screen; published skills use imperative present tense, name concrete artifacts and commands, and avoid hedging, persona language, and marketing. If a skill needs two pages of guidance for two different phases, it is two skills.
+
+**No executable code.** Commands appear in a skill only as the verification the model is instructed to run, never as an implementation. A skill that needs deterministic behaviour is asking for a tool, not a longer skill.
+
+## The 37-skill inventory
+
+> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
+
+The inventory is the 34 skills the PRD names plus three project extensions. The extensions are shipped and registered like any other skill, but they are not PRD skills and are not counted toward the PRD's 34.
+
+| # | Skill | Family | What it produces |
+|---|---|---|---|
+| 1 | `prd-normalizer` | Product & spec | A structured PRD with problem, users, goals, functional and non-functional requirements, constraints, non-goals, and assumptions |
+| 2 | `prd-atomizer` | Product & spec | Atomic specs, questions, and decisions with source mapping, requirement IDs, and traceability links |
+| 3 | `prd-atomization` | Product & spec | The quality bar for atomized artifacts: atomicity, completeness, traceability, and the mistakes to reject |
+| 4 | `requirements-interviewer` | Product & spec | Blocking clarification questions, at most seven per round, each stating what it blocks |
+| 5 | `acceptance-criteria-writer` | Product & spec | Pass/fail criteria in Given/When/Then, EARS, or measurable checklist form |
+| 6 | `edge-case-enumerator` | Product & spec | Failure-mode coverage across input, empty state, permission, race, service, network, concurrency, idempotency, time, locale, and migration |
+| 7 | `ears-spec-writer` | Product & spec | System obligations phrased in EARS style (`WHEN …, THE SYSTEM SHALL …`) |
+| 8 | `gherkin-writer` | Product & spec | Independent BDD feature scenarios for user-facing behaviour, free of implementation detail |
+| 9 | `stack-questionnaire` | Product & spec | The nine stack answers — language, frameworks, runtime, package manager, database, API style, deployment target, testing preference |
+| 10 | `dependency-questionnaire` | Product & spec | Dependency choices implied by specs and stack, each question naming the spec or task it blocks |
+| 11 | `architecture-planner` | Architecture & task | The minimal architecture: modules, boundaries, public interfaces, data flow, failure modes, deployment assumptions |
+| 12 | `replanning-strategist` | Architecture & task | A regenerated plan with changed assumptions, a plan comparison, and the migration from the old plan |
+| 13 | `dependency-mapper` | Architecture & task | A dependency graph partitioned into blocked, parallelizable, and risky work |
+| 14 | `api-contract-designer` | Architecture & task | An API contract in the project's chosen form — OpenAPI, GraphQL, Protobuf, JSON Schema, TypeScript, or Python protocols |
+| 15 | `data-model-designer` | Architecture & task | Entities, fields, indexes, constraints, plus migration and rollback notes |
+| 16 | `task-dag-builder` | Architecture & task | A dependency-aware task graph where every task maps to spec IDs, acceptance criteria, and expected tests |
+| 17 | `test-library-selector` | Testing | Test tools per level, chosen from repo conventions, dependencies, stack, framework defaults, then override |
+| 18 | `aat-test-writer` | Testing | Arrange/Act/Assert tests with one primary operation and assertions on observable behaviour |
+| 19 | `bdd-test-writer` | Testing | BDD tests for user-observable behaviour, with step definitions that reuse utilities and hold no business logic |
+| 20 | `regression-test-writer` | Testing | A failing reproduction first, then the assertion on corrected behaviour, linked to the bug spec |
+| 21 | `characterization-test-writer` | Testing | Tests that capture current intended behaviour before a refactor changes structure |
+| 22 | `fixture-factory` | Testing | Deterministic fixtures and factories with no global mutable state |
+| 23 | `property-test-generator` | Advanced quality | Invariant tests: round trips, idempotency, validation boundaries, authorization and ordering invariants |
+| 24 | `fuzz-harness-writer` | Advanced quality | A bounded fuzz harness in smoke, targeted, or deep mode |
+| 25 | `ablation-test-planner` | Advanced quality | Behaviour-removal mutants aimed at auth checks, tenant filters, validation, hashing, 2FA, payment amounts, idempotency, and permission policies |
+| 26 | `mutation-sensitivity-checker` | Advanced quality | A verdict on whether the tests actually fail when behaviour is removed, as distinct from whether the code ran |
+| 27 | `secure-code-review` | Advanced quality | A security review across authentication, authorization, input validation, injection, secrets, logging, file handling, SSRF, deserialization, dependencies, and crypto |
+| 28 | `observability-planner` | Advanced quality | Minimal logs, metrics, traces, health checks, correlation IDs, and failure visibility |
+| 29 | `ci-gate-designer` | Advanced quality | CI gates ordered install, lint, typecheck, unit, integration, BDD, coverage, fuzz smoke, security scan, build |
+| 30 | `release-checklist-writer` | Advanced quality | A release checklist covering migrations, environment variables, rollback, observability, known limitations, and manual QA |
+| 31 | `tdd-red-green-refactor` | Implementation, gates & token | The six-step TDD loop with RED, GREEN, and REFACTOR evidence reported at each step |
+| 32 | `tdd-workflow` | Implementation, gates & token | The practical red-green-refactor playbook: how to get unstuck, what to refactor, when to split a test |
+| 33 | `minimal-diff-editor` | Implementation, gates & token | Local patches that preserve public APIs, formatting, naming, and unrelated code |
+| 34 | `workflow-gates` | Implementation, gates & token | The gate set with criticality, quality-score weights, and the response to a failed gate |
+| 35 | `context-budgeter` | Implementation, gates & token | The smallest context pack that still allows correct action |
+| 36 | `failure-log-compressor` | Implementation, gates & token | A failure summary: command, files, assertions, likely cause, next action |
+| 37 | `handoff-writer` | Implementation, gates & token | A compact continuation state for the next session |
+
+**Extensions, not PRD skills:** 3, 32, and 34 — `prd-atomization`, `tdd-workflow`, and `workflow-gates` — exist in the repository as project extensions and are retained beyond the PRD inventory. They carry the same delivery, anatomy, and registration rules as the other 34 and are documented here because a reader of the shipped bundle will meet them. The PRD's count of 34 does not include them, and no page states 37 as the PRD count.
+
+## Skill families
+
+> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
+
+Each family covers one stretch of the workflow. The families are a reading aid and a test-organising device; the model loads individual skills, not families.
+
+### Product and specification (10)
+
+These skills turn an idea into artifacts a planner and a test suite can consume. `prd-normalizer` gives raw intent a structure; `prd-atomizer` splits that structure into independently testable pieces; `prd-atomization` audits the result; `requirements-interviewer` fills the gaps that atomization exposed, and `acceptance-criteria-writer`, `ears-spec-writer`, `gherkin-writer`, and `edge-case-enumerator` turn each piece into something verifiable. `stack-questionnaire` and `dependency-questionnaire` collect the choices the repository cannot answer for itself.
+
+The model reaches for this family at `/hf-init`, `/hf-load-prd`, `/hf-spec`, and `/hf-clarify`, and again during a re-plan when the specs turn out to be incomplete.
+
+### Architecture and task planning (6)
+
+This family converts approved specs into a structure that can be built. `architecture-planner` fixes the modules, boundaries, and interfaces; `api-contract-designer` and `data-model-designer` make the two surfaces that most often break later explicit; `dependency-mapper` finds what blocks what; `task-dag-builder` turns all of it into a task graph. `replanning-strategist` runs the same work again from feedback and states exactly what changed.
+
+The model reaches for this family at `/hf-plan`, `/hf-replan`, and `/hf-tasks`. `dependency-mapper` is also what makes parallel execution safe: its blocked/parallelizable split feeds the scheduler's dependency and file-overlap grouping.
+
+### Testing (6)
+
+These skills decide what to test with and how to write the test that comes next. `test-library-selector` resolves the tool choice per test level — including the browser end-to-end slot — before any test is written. `aat-test-writer` sets the shape of unit and integration tests, `bdd-test-writer` covers user-facing behaviour, `regression-test-writer` and `characterization-test-writer` cover the two change workflows, and `fixture-factory` keeps the setup deterministic.
+
+The model reaches for this family at `/hf-testmap`, `/hf-implement`, `/hf-bugfix`, `/hf-refactor`, and `/hf-verify`. It is the family loaded most often during ordinary implementation work.
+
+### Advanced quality (6)
+
+These skills ask whether the tests actually constrain behaviour. `property-test-generator` states invariants, `fuzz-harness-writer` builds the bounded harness that attacks them, `ablation-test-planner` chooses behaviours to remove, and `mutation-sensitivity-checker` judges whether their removal was noticed. `secure-code-review` and `observability-planner` cover the two review dimensions that are easy to skip, and `ci-gate-designer` and `release-checklist-writer` turn the whole set into gates and a ship checklist.
+
+The model reaches for this family at `/hf-fuzz`, `/hf-ablate`, `/hf-review`, and `/hf-ship`. These skills produce evidence the gates read; they never assert a pass on the model's own authority.
+
+### Implementation, gates, token and release (9)
+
+This family holds the disciplines that apply across phases. `tdd-red-green-refactor` and `tdd-workflow` enforce the loop, `minimal-diff-editor` keeps the diff reviewable, and `workflow-gates` states what must be true before a phase may advance. `context-budgeter`, `failure-log-compressor`, and `handoff-writer` keep the working context and the session boundary honest. `ci-gate-designer` and `release-checklist-writer` close the loop by writing the gates the project will run without HyperFlow in the room.
+
+The model reaches for this family at `/hf-implement`, `/hf-loop`, `/hf-next`, `/hf-verify`, `/hf-review`, `/hf-ship`, and `/hf-handoff` — effectively whenever it is about to change code or end a session.
+
+## Skills by workflow
+
+One skill can support more than one command; the column names the command or capability whose quality depends on it.
+
+| Skill | Command or capability it supports |
+|---|---|
+| `prd-normalizer` | `/hf-spec` with no PRD; `/hf-load-prd` |
+| `prd-atomizer` | `/hf-load-prd`; `/hf-spec` |
+| `prd-atomization` | `/hf-load-prd` and `/hf-spec` — the audit pass before artifacts are accepted |
+| `requirements-interviewer` | `/hf-clarify` |
+| `acceptance-criteria-writer` | `/hf-spec`; `/hf-tasks` (each task names the criteria it satisfies) |
+| `edge-case-enumerator` | `/hf-spec`; `/hf-testmap` (edge cases become test cases) |
+| `ears-spec-writer` | `/hf-spec` |
+| `gherkin-writer` | `/hf-spec`; `/hf-testmap` (BDD suite); `/hf-verify` (BDD gate) |
+| `stack-questionnaire` | `/hf-init` |
+| `dependency-questionnaire` | `/hf-init`; `/hf-plan` |
+| `architecture-planner` | `/hf-plan` |
+| `replanning-strategist` | `/hf-replan` — the plan-comparison artifact |
+| `dependency-mapper` | `/hf-tasks`; parallel execution scheduling |
+| `api-contract-designer` | `/hf-plan` — the contracts artifact |
+| `data-model-designer` | `/hf-plan`; `/hf-tasks` (migration tasks) |
+| `task-dag-builder` | `/hf-tasks` |
+| `test-library-selector` | `/hf-testmap` — including the browser end-to-end slot and per-repository detection |
+| `aat-test-writer` | `/hf-implement`; `/hf-loop` |
+| `bdd-test-writer` | `/hf-testmap`; `/hf-verify` (BDD gate) |
+| `regression-test-writer` | `/hf-bugfix` |
+| `characterization-test-writer` | `/hf-refactor` |
+| `fixture-factory` | `/hf-implement`; `/hf-testmap` |
+| `property-test-generator` | `/hf-testmap`; `/hf-fuzz` |
+| `fuzz-harness-writer` | `/hf-fuzz` |
+| `ablation-test-planner` | `/hf-ablate` |
+| `mutation-sensitivity-checker` | `/hf-ablate`; `/hf-verify` (ablation-sensitivity gate) |
+| `secure-code-review` | `/hf-review`; `/hf-verify` (security-review gate) |
+| `observability-planner` | `/hf-plan`; `/hf-ship` (observability checklist) |
+| `ci-gate-designer` | `/hf-ship` (generated CI); `/hf-verify` |
+| `release-checklist-writer` | `/hf-ship` — the release artifact set |
+| `tdd-red-green-refactor` | `/hf-implement`; `/hf-loop` |
+| `tdd-workflow` | `/hf-implement`; `/hf-loop` |
+| `minimal-diff-editor` | `/hf-implement`; `/hf-bugfix`; `/hf-refactor` |
+| `workflow-gates` | `/hf-verify`; `/hf-review`; `/hf-ship` |
+| `context-budgeter` | `/hf-next`; `/hf-loop`; `/hf-status`; `/hf-handoff` |
+| `failure-log-compressor` | `/hf-implement`; `/hf-loop`; `/hf-verify`; `/hf-bugfix` |
+| `handoff-writer` | `/hf-handoff`; `/hf-status` |
+
+## What the v1.0 additions change
+
+> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
+
+Four capabilities change what a skill is expected to produce, and one changes what a skill may claim.
+
+### Re-planning produces a comparison artifact
+
+`replanning-strategist` no longer stops at the new plan. A re-plan writes the new plan version and a comparison artifact together, or fails without changing the active plan. The comparison enumerates changed assumptions, added, removed, and modified risks, the change in specification coverage, and the impact on the task graph, with every unchanged dimension reported as unchanged rather than omitted. It is computed from the recorded plan structures, not from either document's prose, and it carries the migration steps: which completed work remains valid and which must be redone or abandoned. `architecture-planner` and `dependency-mapper` supply the structural detail the comparison reads.
+
+### Ablation runs at AST level
+
+`ablation-test-planner` targets a named behaviour rather than a text match, and `mutation-sensitivity-checker` judges the result. Ablation now mutates TypeScript and JavaScript through the TypeScript compiler API, and records the mode it used in the result. Other languages report the string-patch fallback mode honestly rather than claiming structural mutation. The gate reads the recorded evidence, so a fallback-mode run is still measurable and still citeable.
+
+### Testing covers the browser slot and multi-repo detection
+
+The test map gains a browser end-to-end slot. `test-library-selector` fills it from the project's configured runner, the runner records evidence like any other gate, and the gate reports setup-required when nothing is configured instead of failing a project that never opted in. A browser automation server is registered where the host supports one, so the model can drive the browser while HyperFlow gates the evidence; browsers are never installed without approval.
+
+In a multi-repository workspace, stack detection runs per registered repository, and `test-library-selector` returns a per-repository tool choice rather than one global answer. Tasks carry a `repo` field, so `edge-case-enumerator`, `fixture-factory`, and the contract and data-model skills produce artifacts that follow repository ownership rather than assuming a single tree.
+
+### Release produces an artifact set
+
+`release-checklist-writer`, `ci-gate-designer`, and `observability-planner` feed the ship artifact set: release notes describing the change history, generated CI that reflects the project's real commands, a rollback plan, a migration checklist, and an observability checklist. Publish, tag, and deploy appear as instructions that run only after an explicit approval — and deploy is denied in every phase, because HyperFlow never deploys.
+
+### Telemetry is measured, not estimated
+
+Telemetry is not a skill's job: events are appended by the plugin, aggregated into a summary, and rendered as a static report inside the project. What the skills must respect is the rule that follows from it — a run that cannot be measured is reported unavailable, never estimated. `workflow-gates` and the token-efficiency skills therefore cite the recorded evidence they were given rather than inventing a score, a count, or a duration.
+
+## Authoring and extending a skill
+
+### Adding a shipped skill
+
+1. **Check it is a skill.** If the content is persona, tone, or permissions, it belongs in an agent. If it is a deterministic operation, it belongs in a tool. Only sequencing, output shape, and quality bar belong here.
+2. **Create `src/assets/skills/<name>/SKILL.md`.** The directory name and the frontmatter `name` are the same identifier.
+3. **Write the frontmatter.** `name`, a one-line `description` written for selection, and a non-scaffold `status`.
+4. **Write the purpose as a problem statement.** One paragraph on the decision the model is about to get wrong.
+5. **Write ordered, imperative rules.** Each rule one sentence, one idea, including the prohibitions the skill exists to enforce.
+6. **Add output and checklist sections** if the skill produces an artifact or can be self-audited.
+7. **Keep it near one screen.** Clear the inventory minimum length, stay in the 40–95 line band, and split anything that covers two phases.
+8. **Add the entry to the inventory.** The inventory check asserts the surfaced name set and counts, and fails on a missing, extra, or stub asset. Update this page in the same change.
+9. **Name the command it supports.** A skill that no command or capability consumes is either missing a caller or is not a skill.
+
+### Extensions
+
+A skill the PRD does not name is an extension, not a PRD skill. `prd-atomization`, `tdd-workflow`, and `workflow-gates` are the current extensions. An extension must be labelled as one here, must not be counted toward the PRD's 34, and must still carry real content — the inventory check fails on a scaffold marker wherever the skill came from. Record the reason it exists alongside the entry; an extension with no stated reason is a candidate for deletion at the next review.
+
+The `asset-surface` specification requires the packaged set to be exactly the 34 PRD-named skills with no unlisted extras. Retaining extensions therefore needs an explicit allowance in that check rather than a silent exemption; until that allowance is written, the check as specified and the three extension rows in the inventory above disagree.
+
+### A project's own skills
+
+A project that wants guidance HyperFlow does not ship writes its own skill wherever the host discovers it. That skill is the project's: HyperFlow does not register it, does not count it, and does not overwrite it on install or upgrade. Do not copy a packaged HyperFlow skill into the project to modify it — the copy stops receiving fixes the moment the package moves.
+
+### Reviewing a skill change
+
+A skill change is content, and content can regress quietly. Review a new or edited skill against four questions: does the description let the model decide when to load it; is every rule testable by reading the output; does the skill name the artifact it produces and where it goes; and would a competent engineer notice if the skill were removed? If the last answer is no, the skill is restating the obvious and should be deleted or merged.
+
+## Current shipped state
+
+| Area | Released today | Target (v1.0) |
+|---|---|---|
+| Skill delivery | `npx opencode-hyperflow install` copies 16 skill directories into the project's `.opencode/skills/`, each a `SKILL.md` the host discovers | The plugin registers all skills from packaged content at load; the installer writes agents only and no skill directory is created |
+| Skill inventory | 16 skills ship: 13 PRD skills plus the 3 project extensions | 37 skills: the 34 PRD skills plus the same 3 extensions, with the extensions labelled as such |
+| Unshipped PRD skills | 21 PRD skills exist only as stubs under `src/templates/skills/`, a tree that is never shipped and is scheduled for deletion; the 34-skill count is not met | All 21 are written into `src/assets/skills/` and registered with the plugin |
+| Installed-vs-PRD count | The installed bundle's skill count does not match the PRD's 34, and the previous version of this page presented the 16 installed directories as the intended inventory | The documented, registered, and asserted counts agree: 34 PRD skills, 37 entries with extensions |
+| Inventory check | `tests/templates/inventory.test.ts` asserts the stub tree's `status: scaffolded` markers, so a green suite does not mean shipped assets are real | The stub tree and its test are deleted; an inverted check fails on any scaffold marker, missing asset, or extra name |
+| Doctor reporting | Doctor clamps the skill count with `Math.max(counts.skills, 34)` (`src/installer/doctor.ts:192`), so it reports 34 even when 16 directories exist | Doctor reports the release version and the registered skill surface, with no fabricated count |
+| Skill loading surface | Skills are resolved by directory name under `.opencode/skills/`, `.claude/skills/`, and `.agents/skills/` | Skills resolve from packaged definitions registered by the plugin; project-level skill directories are the project's own concern |
+| Plan comparison | `/hf-replan` produces a new plan version; no comparison artifact is written | A deterministic comparison artifact accompanies every re-plan, derived from recorded plan structures, with migration steps |
+| Ablation | Behaviour removal is a string-replacement path with no structural mode | AST-level mutation for TypeScript and JavaScript via the TypeScript compiler API, with the string-patch fallback recorded when used |
+| Browser end-to-end | No browser test slot and no browser gate | A browser E2E slot in the test map, a recorded run, and an optional gate that reports setup-required when unconfigured |
+| Multi-repo | Stack detection and artifacts assume a single repository | A workspace manifest, a `repo` field on tasks, per-repository stack detection and artifacts, and an aggregate report |
+| Release artifacts | `/hf-ship` does not exist, so `SHIP_READY` is unreachable | `/hf-ship` writes release notes, CI configuration, a rollback plan, a migration checklist, and an observability checklist, and never deploys |
+| Telemetry | No telemetry capture or report | Local-only JSONL events, an aggregated summary, and a static report; unmeasurable metrics reported unavailable |
+
+## See also
+
+- [Agents](agents.md) — the 16 installed agent definitions that load these skills, and why agents remain installed files
+- [Commands](commands.md) — the 21 `/hf-*` commands whose phases and preflights decide when a skill is loaded
+- [Architecture](architecture.md) — the plugin, kernel, registry, and asset tree that make packaged skill delivery work
+- [Tools](tools.md) — the `hf_*` tool surface that turns skill guidance into recorded artifacts
+- [Safety](safety.md) — the approvals and permissions that bound what a loaded skill may act on
+- [Schemas](schemas.md) — the artifact and state shapes the skills read and write
+- [Troubleshooting](troubleshooting.md) — what to check when a skill does not resolve or an asset check fails
+- [Complete PRD](opencode_hyperflow_complete_prd.md) — section 13 is the authoritative statement of each skill's purpose and requirements

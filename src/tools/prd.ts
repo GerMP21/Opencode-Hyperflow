@@ -4,6 +4,7 @@ import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { detectStack, promptForStack, type StackDetection } from "../adapters/stack-detection.js";
 import { ArtifactRepository, atomicWriteFile, atomicWriteJson, type MarkdownArtifact } from "../core/artifacts/index.js";
 import { DecisionFrontmatterSchema, QuestionFrontmatterSchema, SpecFrontmatterSchema, type DecisionFrontmatter, type QuestionFrontmatter, type SpecFrontmatter } from "../core/schemas/index.js";
+import { describeWorkspaceBoundary, findRepositoryContainingPath, loadWorkspace } from "../core/workspace.js";
 
 export interface PrdSection {
   id: string;
@@ -22,6 +23,8 @@ export interface PrdIndexEntry {
 
 export interface PrdIndex {
   sourcePath: string;
+  /** The registered repository the PRD was read from; null when an explicit allowance admitted it. */
+  repository?: string | null;
   ingestedAt: string;
   sections: PrdIndexEntry[];
   artifacts: {
@@ -42,6 +45,8 @@ export interface IngestPrdResult {
   raw: string;
   sourcePath: string;
   sourceRelativePath: string;
+  /** The registered repository the PRD was read from; null when an explicit allowance admitted it. */
+  repository: string | null;
   sections: PrdSection[];
   summaryPath: string;
   indexPath: string;
@@ -99,6 +104,19 @@ export interface AtomicDecisionInput {
   relatedSpecs?: string[];
   resolvedQuestions?: string[];
   body?: string;
+  /** Decisions this one explicitly supersedes (the conflict is declared). */
+  supersedes?: string[];
+  /** Optional explicit subject used for conflict detection when the title is not the subject. */
+  subject?: string | null;
+}
+
+export interface DecisionWriteResult extends WrittenArtifact {
+  /** Every decision id linked from the new decision's `supersedes` list. */
+  supersedes: string[];
+  /** Existing decisions whose status was changed to `superseded`. */
+  superseded: string[];
+  /** Explicit declaration errors and conflicts detected without being declared. */
+  warnings: string[];
 }
 
 export interface SpecValidationResult {
@@ -106,6 +124,10 @@ export interface SpecValidationResult {
   specCount: number;
   errors: string[];
   warnings: string[];
+}
+
+interface ArtifactWithPath<TFrontmatter> extends MarkdownArtifact<TFrontmatter> {
+  path: string;
 }
 
 interface DraftSpec {
@@ -141,9 +163,18 @@ const specHeadingPattern = /\b(requirement|feature|goal|user|persona|acceptance|
 export async function hf_ingest_prd(options: IngestPrdOptions): Promise<IngestPrdResult> {
   const targetDir = resolve(options.targetDir);
   const sourcePath = resolve(targetDir, normalizePrdInputPath(options.prdPath));
-  if (options.allowExternalPrd !== true && !isInside(targetDir, sourcePath)) {
-    throw new Error(`PRD path rejected by path traversal policy: ${options.prdPath}`);
+  // The boundary is the set of registered repositories, not the project root
+  // alone: a PRD kept in a secondary repository is still the project's PRD.
+  // Without a manifest the only registered repository is the root, so a
+  // single-repository project keeps the original policy.
+  const workspace = await loadWorkspace(targetDir);
+  const owner = findRepositoryContainingPath(workspace, sourcePath);
+  if (options.allowExternalPrd !== true && owner === undefined) {
+    throw new Error(
+      `PRD path rejected by path traversal policy: ${options.prdPath} is outside every registered repository (${describeWorkspaceBoundary(workspace)}).`
+    );
   }
+  const repository = owner?.name ?? null;
 
   const raw = await readFile(sourcePath, "utf8");
   const sourceRelativePath = normalizeRepoRelativePath(targetDir, sourcePath);
@@ -157,6 +188,7 @@ export async function hf_ingest_prd(options: IngestPrdOptions): Promise<IngestPr
   await atomicWriteFile(summaryPath, renderSummary(sections));
   await atomicWriteJson(indexPath, {
     sourcePath: sourceRelativePath,
+    repository,
     ingestedAt: new Date().toISOString(),
     sections: sections.map((section) => ({ id: section.id, title: section.title, source: section.source, generatedArtifacts: [] })),
     artifacts: { specs: [], questions: [], decisions: [] },
@@ -167,6 +199,7 @@ export async function hf_ingest_prd(options: IngestPrdOptions): Promise<IngestPr
     raw,
     sourcePath,
     sourceRelativePath,
+    repository,
     sections,
     summaryPath,
     indexPath
@@ -281,22 +314,67 @@ export async function hf_write_atomic_question(input: AtomicQuestionInput): Prom
   return written(resolve(input.targetDir), "questions", artifact.frontmatter.id, artifact.frontmatter.title, null);
 }
 
-export async function hf_write_atomic_decision(input: AtomicDecisionInput): Promise<WrittenArtifact> {
-  const repository = new ArtifactRepository(resolve(input.targetDir));
+export async function hf_write_atomic_decision(input: AtomicDecisionInput): Promise<DecisionWriteResult> {
+  const root = resolve(input.targetDir);
+  const repository = new ArtifactRepository(root);
+  const existing = await readDecisionArtifacts(root);
+  const existingById = new Map(existing.map((decision) => [decision.frontmatter.id, decision]));
+  const title = input.title.trim();
+  const resolution = input.decision ?? title;
+  const subject = normalizeSubject(input.subject ?? title);
+  const warnings: string[] = [];
+
+  const declared: string[] = [];
+  for (const id of unique(input.supersedes ?? [])) {
+    if (existingById.has(id)) {
+      declared.push(id);
+    } else {
+      warnings.push(`Supersede target ${id} not found; the link was not recorded.`);
+    }
+  }
+
+  // Detection rule: an existing accepted decision conflicts when it has the
+  // same normalized subject and its resolution opposes the new resolution
+  // (opposite polarity, an explicit "instead of"/"avoid" phrasing, or two
+  // alternatives from the same option group). Detected conflicts are linked
+  // and reported; the caller does not have to declare them.
+  const detected: string[] = [];
+  for (const decision of existing) {
+    if (decision.frontmatter.status !== "accepted" || declared.includes(decision.frontmatter.id)) continue;
+    if (normalizeSubject(decision.frontmatter.title) !== subject) continue;
+    const previousResolution = decision.frontmatter.decision ?? decision.frontmatter.title;
+    if (!opposes(resolution, previousResolution)) continue;
+    detected.push(decision.frontmatter.id);
+    warnings.push(
+      `Detected conflict with ${decision.frontmatter.id} (same subject "${title}", opposite resolution); recording supersede link.`
+    );
+  }
+
+  const supersedes = unique([...declared, ...detected]);
   const id = await repository.allocateId("decision");
   const frontmatter: DecisionFrontmatter = DecisionFrontmatterSchema.parse({
     id,
-    title: input.title.trim(),
+    title,
     status: "accepted",
     context: input.context ?? null,
-    decision: input.decision ?? input.title.trim(),
+    decision: input.decision ?? title,
     consequences: input.consequences ?? ["Implementation should follow this PRD decision unless superseded."],
     related_specs: input.relatedSpecs ?? [],
     resolved_questions: input.resolvedQuestions ?? [],
-    supersedes: []
+    supersedes
   });
   const artifact = await repository.writeDecision({ frontmatter, body: input.body ?? defaultDecisionBody(frontmatter) });
-  return written(resolve(input.targetDir), "decisions", artifact.frontmatter.id, artifact.frontmatter.title, null);
+
+  for (const supersededId of supersedes) {
+    const previous = existingById.get(supersededId);
+    if (previous === undefined || previous.frontmatter.status === "superseded") continue;
+    await repository.writeDecision({
+      frontmatter: { ...previous.frontmatter, status: "superseded" },
+      body: previous.body
+    });
+  }
+
+  return { ...written(root, "decisions", artifact.frontmatter.id, artifact.frontmatter.title, null), supersedes, superseded: supersedes, warnings };
 }
 
 export async function hf_validate_specs(options: { targetDir: string }): Promise<SpecValidationResult> {
@@ -531,6 +609,77 @@ function slug(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 }
 
+async function readDecisionArtifacts(root: string): Promise<Array<ArtifactWithPath<DecisionFrontmatter>>> {
+  const directory = join(root, ".hyperflow", "decisions");
+  const entries = await readdir(directory).catch((error: unknown) => {
+    if (isFileNotFoundError(error)) return [];
+    throw error;
+  });
+  const artifacts: Array<ArtifactWithPath<DecisionFrontmatter>> = [];
+  for (const entry of entries.filter((name) => name.endsWith(".md")).sort()) {
+    const path = join(directory, entry);
+    const parsed = parseMarkdown(await readFile(path, "utf8"));
+    artifacts.push({ frontmatter: DecisionFrontmatterSchema.parse(parsed.frontmatter), body: parsed.body, path });
+  }
+  return artifacts;
+}
+
+const negationPattern = /\b(no|not|never|avoid|without|forbid|forbidden|disable|disabled|exclude|excluded|reject|rejected|remove|removed)\b/;
+
+const opposingPairs: Array<[RegExp, RegExp]> = [
+  [/\b(use|adopt|enable|allow|include|accept|add|keep)\b/, /\b(avoid|disable|forbid|exclude|reject|remove|delete)\b/],
+  [/\bsync\b/, /\basync\b/]
+];
+
+/** Alternatives: two different members of the same group are opposing resolutions. */
+const optionGroups: string[][] = [
+  ["postgres", "postgresql", "mysql", "sqlite", "mongodb"],
+  ["node", "deno", "bun"],
+  ["express", "fastapi", "django", "rails", "spring"],
+  ["react", "vue", "svelte", "angular"],
+  ["rest", "graphql"],
+  ["monolith", "microservice", "microservices"],
+  ["typescript", "javascript"],
+  ["vitest", "jest"]
+];
+
+function normalizeSubject(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/^(use|prefer|choose|adopt|select|decision on|decision)\s+/, "")
+    .trim();
+}
+
+function normalizeResolution(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function opposes(next: string, previous: string): boolean {
+  const a = normalizeResolution(next);
+  const b = normalizeResolution(previous);
+  if (a === "" || b === "" || a === b) return false;
+
+  if (negationPattern.test(a) !== negationPattern.test(b)) return true;
+  if (/\binstead of\b|\brather than\b/.test(a) || /\binstead of\b|\brather than\b/.test(b)) return true;
+
+  for (const [left, right] of opposingPairs) {
+    if ((left.test(a) && right.test(b)) || (right.test(a) && left.test(b))) return true;
+  }
+
+  const wordsA = new Set(a.split(" "));
+  const wordsB = new Set(b.split(" "));
+  for (const group of optionGroups) {
+    const alternativesA = group.filter((token) => wordsA.has(token));
+    const alternativesB = group.filter((token) => wordsB.has(token));
+    if (alternativesA.length > 0 && alternativesB.length > 0 && !alternativesA.some((token) => alternativesB.includes(token))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function normalizePrdInputPath(path: string): string {
   return isAbsolute(path) ? path : path.replace(/\\/g, "/");
 }
@@ -540,13 +689,12 @@ function normalizeRepoRelativePath(root: string, path: string): string {
   return relativePath === "" ? basename(path) : relativePath.split("\\").join("/");
 }
 
-function isInside(root: string, candidate: string): boolean {
-  const rel = relative(root, candidate);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
-}
-
 function appendGenerated(map: Map<string, string[]>, sectionId: string, id: string): void {
   map.set(sectionId, [...(map.get(sectionId) ?? []), id]);
+}
+
+function unique(values: readonly string[]): string[] {
+  return [...new Set(values.filter((value) => value.trim() !== ""))];
 }
 
 function written(root: string, directory: "specs" | "questions" | "decisions", id: string, title: string, source: string | null): WrittenArtifact {

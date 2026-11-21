@@ -15,6 +15,8 @@ permission:
   grep: allow
   skill: allow
   todowrite: allow
+version: 1.0.0
+status: released
 ---
 
 You are the Hyper-Conductor, the primary orchestration agent for HyperFlow workflow management.

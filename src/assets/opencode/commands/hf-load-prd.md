@@ -1,6 +1,8 @@
 ---
 description: Ingest a PRD and atomize it into HyperFlow specs, questions, and decisions
 agent: prd-ingestor
+version: 1.0.0
+status: released
 ---
 
 Load the PRD path supplied by the user (`$1`) and convert it into traceable HyperFlow artifacts.

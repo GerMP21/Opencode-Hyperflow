@@ -1,560 +1,596 @@
+> **Status: TARGET — HyperFlow v1.0 on OpenCode 2.**
+> This page describes the behaviour HyperFlow will have once the change `v1-parity-opencode-2` is implemented.
+> It is written ahead of the code. The **Current shipped state** section at the end of this page states what the released package does today and where the gap is.
+> Plan of record: `openspec/changes/v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
+
 # Command Reference
 
-Complete reference for all 21 HyperFlow slash commands.
+HyperFlow exposes exactly 21 slash commands. You type them in the OpenCode chat; they do not run in a terminal. Each command owns one step of the workflow, checks its own preconditions in code, and advances the workflow only through the workflow kernel.
 
-HyperFlow commands are slash commands you type inside OpenCode (e.g. `/hf-init`). They are not terminal commands — they run in the OpenCode chat interface. Each command loads a prompt template from `.opencode/commands/` and invokes a specialized agent.
-
-If you have not yet installed HyperFlow, see the [README](../README.md) first.
+If you have not installed HyperFlow yet, read the [README](../README.md) first.
 
 ## Contents
 
-- [Usage](#usage)
-- [Quick Reference](#command-quick-reference)
-- [Foundation Commands](#foundation-commands) — init, status, reset
-- [PRD & Specification Commands](#prd--specification-commands) — load-prd, spec, clarify
-- [Planning Commands](#planning-commands) — plan, replan
-- [Task Commands](#task-commands) — tasks, testmap, next
-- [Implementation Commands](#implementation-commands) — implement, loop
-- [Quality Commands](#quality-commands) — verify, review, handoff
-- [Advanced Commands](#advanced-commands) — bugfix, refactor, ship, fuzz, ablate
-- [Workflow Phase Diagram](#workflow-phase-diagram)
-- [Agent Assignment](#agent-assignment)
+- [What a command is](#what-a-command-is)
+- [Command quick reference](#command-quick-reference)
+- [Shared conventions](#shared-conventions)
+- [Command-to-agent binding](#command-to-agent-binding)
+- [Foundation commands](#foundation-commands) — init, status, reset
+- [PRD and specification commands](#prd-and-specification-commands) — load-prd, spec, clarify
+- [Planning commands](#planning-commands) — plan, replan
+- [Task commands](#task-commands) — tasks, testmap
+- [Implementation commands](#implementation-commands) — implement, next, loop
+- [Quality commands](#quality-commands) — verify, fuzz, ablate, review
+- [Release and continuity commands](#release-and-continuity-commands) — ship, handoff
+- [Change-workflow commands](#change-workflow-commands) — bugfix, refactor
+- [The loop and parallel execution](#the-loop-and-parallel-execution)
+- [The ship boundary](#the-ship-boundary)
+- [Current shipped state](#current-shipped-state)
+- [See also](#see-also)
 
-## Usage
+## What a command is
 
-First install HyperFlow into your project, then use commands inside OpenCode:
+A command is a registered, typed unit of workflow automation, not a markdown file that asks the model to behave. The plugin registers all 21 commands programmatically when it loads (design decision D-C); no command file is installed into your project. Your project receives agent definitions under `.opencode/agents/`, and nothing else — command prompt bodies and skills ship inside the package (design decision D-D).
 
-```bash
-# Install HyperFlow once
-npx opencode-hyperflow install
+Every invocation runs the same six steps, in this order:
 
-# Start OpenCode in your project
-opencode
+1. **Preflight.** Before any model turn, TypeScript checks whether the phase is legal for this command, whether the approvals it requires are recorded, whether the quality gates it depends on are in the required state, and whether its input artifacts are readable.
+2. **Refuse, if preflight fails.** The command returns the current phase, the blocking reasons, and the next legal action. It changes nothing: no artifact, no state file, no phase, no application code.
+3. **Switch agent.** Only if preflight passes, the command switches to its owning agent and sends the packaged prompt body for that command.
+4. **Run tools.** The agent calls the deterministic `hf_*` tools that do the actual work. The tools validate their arguments, refuse work they cannot perform, and report the evidence they produced.
+5. **Write artifacts.** The tools write the command's documented artifacts under `.hyperflow/`, atomically and with backups.
+6. **Advance the phase.** The command asks the workflow kernel for a transition. The kernel applies it, records it in `.hyperflow/audit.log` together with the requesting command, and nothing else writes the phase value.
 
-# Then type slash commands:
-/hf-init
-/hf-load-prd docs/prd.md
-/hf-plan
+Two invariants follow from this model:
+
+- **Preconditions are checked in code, not asked for in prose.** A prompt cannot refuse. The command refuses first, and the model only runs when the preconditions hold.
+- **The surface stays at 21 commands.** PRD acceptance criterion 20 requires the command surface to remain simple. New capability extends an existing command — `/hf-loop` gains parallel execution, `/hf-testmap` gains the browser end-to-end slot, `/hf-status` gains the telemetry summary — rather than adding a 22nd command.
+
+A command never claims success it cannot evidence. If a required artifact was not written, the command reports a failure naming the artifact.
+
+## Command quick reference
+
+| Command | Owning agent | Entry phase | Exit phase | Key artifacts |
+|---|---|---|---|---|
+| `/hf-init` | hyper-conductor | `EMPTY` | `INITIALIZED`, then `STACK_UNKNOWN` or `STACK_SELECTED` | `.hyperflow/state.json`, `.hyperflow/quality-gates.json`, `.hyperflow/handoff.md` |
+| `/hf-status` | hyper-conductor | any, including `BLOCKED` | unchanged | nothing (read-only); telemetry summary in the output |
+| `/hf-reset` | hyper-conductor | any | previous phase, or `EMPTY` for full | removes transient logs, the current task, or the whole workflow tree |
+| `/hf-load-prd` | prd-ingestor | `INITIALIZED`, `STACK_UNKNOWN`, `STACK_SELECTED` | `PRD_CAPTURED` → `PRD_ATOMIZED` | `.hyperflow/prd/source.md`, `.hyperflow/prd/index.json`, `SPEC-*`, `Q-*`, `DEC-*` |
+| `/hf-spec` | spec-architect | `INITIALIZED`, `PRD_ATOMIZED` | `SPEC_DRAFTED`, or `SPEC_BLOCKED` | `SPEC-*`, `Q-*`, `DEC-*` |
+| `/hf-clarify` | product-interviewer | `STACK_UNKNOWN`, `PRD_ATOMIZED`, `SPEC_DRAFTED`, `SPEC_BLOCKED` | `STACK_SELECTED` or `SPEC_CONFIRMED` | `DEC-*`, updated `Q-*`, updated `SPEC-*` |
+| `/hf-plan` | planning-master | `SPEC_CONFIRMED` | `PLAN_DRAFTED` → `PLAN_CONFIRMED` | `PLAN-*`, `.hyperflow/architecture/ARCH-*`, `.hyperflow/contracts/*`, `.hyperflow/active-plan.md` |
+| `/hf-replan` | planning-master | `PLAN_DRAFTED`, `PLAN_CONFIRMED`, `PLAN_REJECTED` | `PLAN_DRAFTED` → `PLAN_CONFIRMED` | `DEC-*`, `PLAN-*`, the plan comparison artifact, `.hyperflow/active-plan.md` |
+| `/hf-tasks` | task-slicer | `PLAN_CONFIRMED` | `TASKS_READY` | `.hyperflow/tasks.json`, `.hyperflow/task-dag.mmd` |
+| `/hf-testmap` | test-strategist | `TASKS_READY` | `TEST_STRATEGY_READY` | `.hyperflow/test-map.json`, `.hyperflow/quality-gates.json` |
+| `/hf-implement` | build-engineer | `TASKS_READY`, `TEST_STRATEGY_READY`, `IMPLEMENTING` | `IMPLEMENTING`; `IMPLEMENTED` when the last task completes | task status in `.hyperflow/tasks.json`, test evidence under `.hyperflow/verification/` |
+| `/hf-next` | build-engineer | `TASKS_READY`, `TEST_STRATEGY_READY`, `IMPLEMENTING` | as `/hf-implement` | as `/hf-implement`, for the selected task |
+| `/hf-loop` | hyper-conductor | `TASKS_READY`, `TEST_STRATEGY_READY`, `IMPLEMENTING` | `IMPLEMENTING`; `IMPLEMENTED` when the graph is finished, or `BLOCKED` when the run cannot proceed | per-task evidence, `.hyperflow/handoff.md`, scheduler results for parallel runs |
+| `/hf-verify` | review-sentinel | `IMPLEMENTED`, `IMPLEMENTING`, `VERIFYING` | `VERIFYING` → `VERIFIED` | `.hyperflow/quality-report.json`, `.hyperflow/verification/*` |
+| `/hf-fuzz` | fuzz-smith | `IMPLEMENTED`, `VERIFIED`, `VERIFYING` | unchanged | `.hyperflow/verification/fuzz.log` |
+| `/hf-ablate` | ablation-analyst | `IMPLEMENTED`, `VERIFIED`, `VERIFYING` | unchanged | sensitivity evidence under `.hyperflow/ablation/` |
+| `/hf-review` | review-sentinel | `IMPLEMENTED`, `VERIFIED` | unchanged | `.hyperflow/verification/review.md` |
+| `/hf-ship` | release-guardian | `VERIFIED` | `SHIP_READY` | `.hyperflow/ci/<provider>.yml`, `.hyperflow/release.md`, `.hyperflow/rollback.md`, migration and observability checklists |
+| `/hf-handoff` | context-steward | `SHIP_READY`, `IMPLEMENTED`, `VERIFIED` | `HANDOFF_READY` | `.hyperflow/handoff.md` |
+| `/hf-bugfix` | spec-architect, then build-engineer | `TASKS_READY`, `TEST_STRATEGY_READY`, `IMPLEMENTED`, `VERIFIED`, `HANDOFF_READY` | `IMPLEMENTING`; `IMPLEMENTED` when the fix task completes | `SPEC-BUG-*`, `Q-*`, `.hyperflow/tasks.json` |
+| `/hf-refactor` | spec-architect, then build-engineer | `TASKS_READY`, `TEST_STRATEGY_READY`, `IMPLEMENTED`, `VERIFIED`, `HANDOFF_READY` | `IMPLEMENTING`; `IMPLEMENTED` when the change task completes | `SPEC-REFACTOR-*`, `.hyperflow/tasks.json`, `.hyperflow/verification/behavior-drift.md` |
+
+Phase names are exactly the 21 phases of the workflow kernel; `/hf-status` always reports one of them.
+
+## Shared conventions
+
+### Blockers
+
+A command that cannot proceed returns a blocker report instead of throwing:
+
+```text
+Phase: TEST_STRATEGY_READY
+Blocked by:
+  - no task graph: .hyperflow/tasks.json is absent
+Next legal action: /hf-tasks
 ```
 
-All commands follow the pattern `/hf-<name>` and may accept inline arguments after the command name (e.g. `/hf-load-prd path/to/file.md`). Commands are defined as markdown templates in `.opencode/commands/` and invoke named agents.
+Rules:
 
-## Command Quick Reference
+- A refusal never raises an unhandled error, aborts the session, or changes state.
+- The same invocation repeated against unchanged state reports the same blocker set. Refusals are idempotent.
+- A command whose precondition phase has not been reached reports the current phase, the blocking reasons, and the next legal action.
+- A blocker is durable: it survives the session and appears in `/hf-status` and in `.hyperflow/handoff.md` until it is resolved.
 
-| Command | Purpose | Phase Transition | Agent |
-|---------|---------|-----------------|-------|
-| `/hf-init` | Initialize workflow, detect stack | → INITIALIZED | @hyper-conductor |
-| `/hf-load-prd` | Ingest PRD into atomic artifacts | → PRD_ATOMIZED | @prd-ingestor |
-| `/hf-spec` | Write specs from freeform intent | → SPEC_DRAFTED | @spec-architect |
-| `/hf-clarify` | Resolve open questions into decisions | Unblocks planning | @spec-architect |
-| `/hf-plan` | Generate technical implementation plan | → PLAN_CONFIRMED | @planning-master |
-| `/hf-replan` | Regenerate plan with feedback | → PLAN_CONFIRMED | @planning-master |
-| `/hf-tasks` | Create task dependency graph | → TASKS_READY | @task-slicer |
-| `/hf-testmap` | Select test strategy and frameworks | → TEST_STRATEGY_READY | @test-strategist |
-| `/hf-implement` | Implement one task via TDD | → IMPLEMENTED | @build-engineer |
-| `/hf-next` | Select and show next ready task | Task selection | @hyper-conductor |
-| `/hf-loop` | Auto-implement until blocked | Loop | @hyper-conductor |
-| `/hf-verify` | Run all quality gates | → VERIFIED | @review-sentinel |
-| `/hf-review` | Structured code review | → SHIP_READY | @review-sentinel |
-| `/hf-handoff` | Generate handoff document | → HANDOFF_READY | @context-steward |
-| `/hf-status` | Show workflow status and blockers | Status check | @hyper-conductor |
-| `/hf-reset` | Reset workflow state | Reset | @hyper-conductor |
-| `/hf-bugfix` | Regression-first bugfix workflow | Task selection | @build-engineer |
-| `/hf-refactor` | Behavior-preserving refactor | Task selection | @build-engineer |
-| `/hf-ship` | Generate release artifacts | → SHIP_READY | @review-sentinel |
-| `/hf-fuzz` | Run fuzz/property testing | Verification | @ablation-analyst |
-| `/hf-ablate` | Run ablation sensitivity checks | Verification | @ablation-analyst |
+### Approval requests
 
----
+Some work cannot proceed without a human decision. HyperFlow requests exactly these ten approval kinds and records each grant with its kind, the resources it covers, and the time it was granted:
 
-## Foundation Commands
+| Approval kind | Asked for by | Covers |
+|---|---|---|
+| Accept atomic specs | `/hf-spec`, `/hf-clarify` | The named `SPEC-*` artifacts |
+| Accept architecture plan | `/hf-plan` | The named `PLAN-*` version |
+| Activate re-planned plan | `/hf-replan` | The new `PLAN-*` version and its comparison |
+| Install dependency | `/hf-testmap`, `/hf-implement`, both change workflows | The named package and the command that installs it |
+| Run migration | `/hf-implement`, both change workflows | The named migration |
+| Modify security-critical code | `/hf-implement`, `/hf-bugfix`, `/hf-refactor` | The named paths |
+| Delete files | any command that would remove user files | The listed paths |
+| Commit changes | `/hf-implement`, `/hf-loop` | The listed paths |
+| Deploy | nothing — recorded, never honoured | Nothing; a deploy grant has no deployment effect |
+| Allow behaviour change during refactor | `/hf-refactor` | The named changed behaviour |
+
+A grant is scoped to the resources it names. The same operation against a different path is refused. Grants survive restarts. A refusal caused by a missing grant names the operation, its category, and the approval that would unblock it, and is never reported as success.
+
+### Phase legality
+
+The kernel owns a legal transition table. Commands never assign a phase; they request a transition, and the kernel either performs it or refuses it. At minimum these transitions are refused:
+
+```text
+SPEC_DRAFTED  → IMPLEMENTING
+PLAN_DRAFTED  → SHIP_READY
+PLAN_REJECTED → TASKS_READY
+IMPLEMENTING  → SHIP_READY
+BLOCKED       → SHIP_READY
+STACK_UNKNOWN → PLAN_DRAFTED
+```
+
+A refusal leaves the phase unchanged and is recorded in the audit log with the attempted target. A command whose work finished but whose target phase is illegal reports the refusal rather than claiming success. Every phase is reachable: a full run from an empty project through handoff enters all 21.
+
+A project whose state cannot be migrated is placed in `BLOCKED` with a diagnostic naming the file and the reason, and the original file is preserved. `/hf-status` still works in `BLOCKED`.
+
+### Artifact locations
+
+All workflow state is committed under `.hyperflow/` in the project:
+
+```text
+.hyperflow/
+├── state.json              # phase, current task, active plan, approvals, counters
+├── quality-gates.json      # the 16 gates, required flags, thresholds
+├── quality-report.json     # last verification run
+├── tasks.json              # the task graph
+├── task-dag.mmd            # the same graph as Mermaid
+├── test-map.json           # test kinds, commands, browser e2e slot
+├── active-plan.md          # rendered copy of the active plan
+├── handoff.md              # continuation summary
+├── audit.log               # append-only decision and transition trail
+├── prd/                    # source.md, index.json
+├── specs/                  # SPEC-*.md
+├── questions/              # Q-*.md
+├── decisions/              # DEC-*.md
+├── plans/                  # PLAN-*.md, one file per version
+├── architecture/           # ARCH-*.md
+├── contracts/              # API and data contracts
+├── verification/           # coverage.json, security-review.md, fuzz.log, review.md, behaviour-drift.md
+├── ablation/               # sensitivity runs
+├── ci/                     # generated CI configuration, one file per detected provider
+├── scheduler/              # parallel-run results
+└── telemetry/              # append-only events and aggregated summary
+```
+
+Identifiers are stable and parseable: `SPEC-0001` (and `SPEC-BUG-0001`, `SPEC-REFACTOR-0001`), `Q-0001`, `DEC-0001`, `PLAN-0001`, `TASK-0001`. A task names its plan, its specs, its decisions, its dependencies, its done condition, and the test kinds that prove it.
+
+## Command-to-agent binding
+
+Each command declares exactly one owning agent, except `bugfix` and `refactor`, which start with `spec-architect` and hand over to `build-engineer` once the specification and the test precondition are in place.
+
+| Agent | Commands |
+|---|---|
+| `hyper-conductor` | `/hf-init`, `/hf-status`, `/hf-reset`, `/hf-loop` |
+| `prd-ingestor` | `/hf-load-prd` |
+| `spec-architect` | `/hf-spec`, `/hf-bugfix` (start), `/hf-refactor` (start) |
+| `product-interviewer` | `/hf-clarify` |
+| `planning-master` | `/hf-plan`, `/hf-replan` |
+| `task-slicer` | `/hf-tasks` |
+| `test-strategist` | `/hf-testmap` |
+| `build-engineer` | `/hf-implement`, `/hf-next`, `/hf-bugfix` (fix), `/hf-refactor` (change) |
+| `review-sentinel` | `/hf-verify`, `/hf-review` |
+| `fuzz-smith` | `/hf-fuzz` |
+| `ablation-analyst` | `/hf-ablate` |
+| `release-guardian` | `/hf-ship` |
+| `context-steward` | `/hf-handoff` |
+
+**A broken binding is an installation error, not a runtime surprise.** Every shipped command declares an owning agent; that agent must exist in the installed bundle. The inventory check fails when a command resolves to no agent, naming the command and the missing agent. A command with a dangling binding is never registered, so the host never shows a command that cannot route. If you see a command listed with no agent behind it, your install is broken — reinstall rather than working around it.
+
+The same check rejects an agent definition that declares broader edit or shell access than the default posture (reads allowed, edits and shell commands requiring approval, deployment denied).
+
+## Foundation commands
 
 ### `/hf-init`
 
-Initialize HyperFlow in a project directory.
+**Purpose.** Initialize HyperFlow in a repository and put the project in a known phase.
 
-**Purpose**: Creates `.hyperflow/` state directory, detects stack, generates initial state.
+**Preconditions.** The repository is writable. Preflight passes trivially in `EMPTY`; re-running in a later phase is allowed and is idempotent.
 
-**Usage**:
-```
-/hf-init
-```
+**What it does.** Creates `.hyperflow/` with the artifact tree; writes the state file; detects the language stack and the project's existing conventions if code is present; writes the 16 quality gates with their defaults; verifies the installed agent surface; runs the doctor checks against the installed bundle.
 
-**Phase Transition**: `EMPTY` → `INITIALIZED`
+**Writes.** `.hyperflow/state.json`, `.hyperflow/quality-gates.json`, `.hyperflow/handoff.md`, and the artifact directories.
 
-**What It Does**:
-1. Detects project technology stack
-2. Creates `.hyperflow/` directory structure
-3. Initializes `state.json`
-4. Creates quality gate configuration
+**Refuses.** It does not overwrite existing HyperFlow artifacts without approval, and it does not invent a stack: when no stack is identifiable it creates a stack question and leaves the project in `STACK_UNKNOWN` instead of guessing.
 
-**Next Steps**:
-- If stack unknown: `/hf-clarify`
-- If stack known: `/hf-load-prd`
-
----
+**How it fails.** Detection failure is not an error, it is a question. A doctor finding (plugin not registered, test command not configured) is reported as a warning with the install diagnostic that fixes it, and does not fail initialization.
 
 ### `/hf-status`
 
-Show current workflow status, phase, and recommended next action.
+**Purpose.** Report the workflow as it actually is, at any time, in any phase.
 
-**Usage**:
-```
-/hf-status
-```
+**Preconditions.** None. Preflight is satisfied in every phase, including `BLOCKED` and a project whose state had to be recovered.
 
-**Output**:
-- Current phase
-- Active plan (if any)
-- Task statistics
-- Quality gate status
-- Blockers (if any)
-- Recommended next command
+**What it does.** Reads `.hyperflow/state.json` and the artifacts and reports:
 
----
+- the current phase and the current task;
+- the active plan version;
+- the completed tasks and the blocked tasks, listed separately from the task in progress;
+- every unresolved question, by identifier, plus the decisions recorded most recently;
+- the quality gate status from the last verification run;
+- the blockers that stopped the last command;
+- the next recommended command;
+- the local-only telemetry summary (phase durations, repairs per task, pass rates, approvals, commands used, drop-off phase), or an explicit statement that no telemetry has been captured.
+
+**Writes.** Nothing. `/hf-status` is read-only.
+
+**Refuses.** It does not write, repair, or advance anything, even when it can see the fix.
+
+**How it fails.** It does not fail. Status is derived from recorded state and artifacts, so a project with a corrupt or missing plan still produces a status that names what is missing.
 
 ### `/hf-reset`
 
-Reset workflow state.
+**Purpose.** Discard workflow state at one of three scopes.
 
-**Usage**:
-```
-/hf-reset
-```
+**Inputs.** `soft` (default), `task`, or `full`.
 
-**Options** (via prompt):
-- Soft reset: Clear task status, keep specs/plans
-- Task reset: Reset only task progress
-- Full reset: Clear everything (requires confirmation)
+**Preconditions.** `full` requires an explicit approval for that reset. `soft` and `task` require no approval.
 
----
+**What it does.** `soft` clears transient run logs — verification output and scheduler results — and leaves the audit trail and every approved artifact intact. `task` resets the current task's status and attempt record, leaving the graph, specs, plans, and decisions intact. `full` removes the workflow artifacts and returns the project to `EMPTY`.
 
-## PRD & Specification Commands
+**Writes.** The affected state and artifact files; the audit log records the reset scope and, for `full`, the approval that permitted it.
 
-### `/hf-load-prd`
+**Refuses.** `full` without an approval discards nothing and reports the approval requirement. `soft` and `task` never touch approved specifications, plans, or decisions.
 
-Load and atomize a Product Requirements Document.
+**How it fails.** A reset that cannot complete leaves the previous state intact and reports which path it could not remove.
 
-**Usage**:
-```
-/hf-load-prd path/to/prd.md
-```
+## PRD and specification commands
 
-**What It Does**:
-1. Parses the PRD markdown
-2. Extracts specifications, questions, decisions
-3. Creates atomic artifacts in `.hyperflow/`
-4. Validates specifications
+### `/hf-load-prd <path>`
 
-**Phase Transition**: `STACK_SELECTED` → `PRD_ATOMIZED`
+**Purpose.** Turn a complete PRD into atomic specifications, questions, and decisions.
 
-**Example**:
-```
-/hf-load-prd docs/product-spec.md
-```
+**Preconditions.** The path is readable and inside the project (or inside a registered repository in a multi-repository workspace). The phase is `INITIALIZED`, `STACK_UNKNOWN`, or `STACK_SELECTED`.
 
----
+**What it does.** Copies the raw document to `.hyperflow/prd/source.md`; writes `.hyperflow/prd/index.json` mapping each source section to the artifacts it produced; extracts goals, users, requirements, acceptance criteria, non-goals, constraints, risks, assumptions, explicit decisions, and open questions; writes one artifact per unit; detects the stack; asks stack questions when detection fails; asks dependency-clarification questions grounded in the specs and the stack.
 
-### `/hf-spec`
+**Writes.** `.hyperflow/prd/source.md`, `.hyperflow/prd/index.json`, `SPEC-*.md`, `Q-*.md`, `DEC-*.md`, and the resulting phase.
 
-Write specifications without a PRD.
+**Refuses.** It refuses a path outside the project, a non-markdown source (out of scope for v1.0, reported as such), and a run that would overwrite confirmed specifications without approval.
 
-**Usage**:
-```
-/hf-spec
-```
+**How it fails.** An unreadable or empty document is a blocker naming the path. A document whose sections yield no atomic requirement is reported as a blocker rather than producing a placeholder spec. Specs that cannot be made atomic become questions, not silent merges.
 
-**When to Use**:
-- Starting without formal PRD
-- Adding features to existing project
-- Creating specs from informal requirements
+### `/hf-spec <intent>`
 
-**Phase Transition**: `INITIALIZED` → `SPEC_DRAFTED`
+**Purpose.** Write atomic specifications from freeform product intent, without a PRD.
 
----
+**Preconditions.** The phase is `INITIALIZED` or `PRD_ATOMIZED`.
+
+**What it does.** Saves the raw intent under `.hyperflow/prd/`; normalizes it; generates clarification questions where information is missing; writes atomic specs with problem, users, goals, functional and non-functional requirements, non-goals, constraints, acceptance criteria, and edge cases; separates open questions from confirmed requirements.
+
+**Writes.** `SPEC-*.md`, `Q-*.md`, `DEC-*.md` for decisions the request states explicitly, and the raw snippet.
+
+**Refuses.** It does not modify application code, and it does not guess a missing requirement into a spec — the gap becomes a question.
+
+**How it fails.** If a draft spec is missing required content (acceptance criteria, non-goals), the project enters `SPEC_BLOCKED` and the command names the incomplete spec and what it lacks. It does not present an incomplete spec as ready for planning.
 
 ### `/hf-clarify`
 
-Resolve open questions and ambiguities.
+**Purpose.** Resolve open questions into recorded decisions.
 
-**Usage**:
-```
-/hf-clarify
-```
+**Preconditions.** At least one unresolved question exists, and the phase is `STACK_UNKNOWN`, `PRD_ATOMIZED`, `SPEC_DRAFTED`, or `SPEC_BLOCKED`.
 
-**What It Does**:
-1. Lists all open questions
-2. Asks user for clarification
-3. Converts answers to decisions
-4. Updates related specs
+**What it does.** Reads the unresolved questions in identifier order; asks the blocking ones; writes each answer as an atomic decision; marks the question resolved; updates the specs that reference the answer; records the risk classification of each question; re-checks whether the specification gate is now satisfied.
 
-**Use When**:
-- PRD has ambiguities
-- Specifications need clarification
-- Technical decisions needed
+**Writes.** `DEC-*.md`, updated `Q-*.md`, updated `SPEC-*.md`, and the resulting phase.
 
----
+**Refuses.** It refuses to defer a question that blocks the specification, the stack selection, or a required approval. Only a question classified low risk may be deferred, and a deferred question is recorded with its classification and stops counting as unresolved.
 
-## Planning Commands
+**How it fails.** An unanswered blocking question leaves the phase unchanged and reports the question identifier. It never marks a question resolved without an answer.
+
+## Planning commands
 
 ### `/hf-plan`
 
-Generate a technical implementation plan.
+**Purpose.** Produce a technical plan, its architecture, and its contracts from confirmed specifications.
 
-**Usage**:
-```
-/hf-plan
-```
+**Preconditions.** The phase is `SPEC_CONFIRMED`; the specification gate passes; no blocking questions remain.
 
-**Prerequisites**:
-- Specifications confirmed
-- All blocking questions resolved
+**What it does.** Reads the atomic specs and decisions; confirms the stack (asking stack questions if it is still unknown, which blocks the transition rather than producing a stack-blind plan); generates the architecture, the data model, the API contracts, and the risk register; writes a new plan version that maps each major spec to components; identifies the test-strategy implications; requests the plan approval; activates the plan only once the approval is recorded.
 
-**What It Does**:
-1. Reads confirmed specifications
-2. Generates PLAN-XXXX.md
-3. Validates plan coverage
-4. Reports effort estimates
+**Writes.** `.hyperflow/plans/PLAN-*.md`, `.hyperflow/architecture/ARCH-*.md`, `.hyperflow/contracts/*`, and `.hyperflow/active-plan.md` on activation. The phase moves to `PLAN_DRAFTED` when the version is written and to `PLAN_CONFIRMED` on approval.
 
-**Phase Transition**: `SPEC_CONFIRMED` → `PLAN_CONFIRMED`
+**Refuses.** It does not plan against an unknown stack, does not set the active plan before approval, and does not write application code.
 
----
+**How it fails.** A plan version that cannot map a spec to a component is reported as incomplete and the plan stays unapproved. If the active plan is not approved, `planApproved` fails and planning is reported as the blocker, not as done.
 
-### `/hf-replan`
+### `/hf-replan <feedback>`
 
-Create a new plan version with feedback.
+**Purpose.** Produce a new plan version in response to feedback, with an explicit account of what changed.
 
-**Usage**:
-```
-/hf-replan
-```
+**Preconditions.** An active plan exists and the phase is `PLAN_DRAFTED`, `PLAN_CONFIRMED`, or `PLAN_REJECTED`.
 
-**When to Use**:
-- Current plan needs changes
-- New requirements emerged
-- Technical approach needs adjustment
+**What it does.** Records the feedback as a decision; computes a comparison against the version being replaced, derived from the recorded plan structures rather than from prose; writes the new version with a `supersedes` reference; writes the comparison in the same operation; detects conflicts with accepted decisions and links the superseding decision; asks for confirmation of activation.
 
-**Phase Transition**: `PLAN_REJECTED` → `PLAN_CONFIRMED`
+**Writes.** `DEC-*.md` for the feedback, `.hyperflow/plans/PLAN-*.md` for the new version, the comparison artifact beside it, and `.hyperflow/active-plan.md` after confirmation.
 
----
+**Refuses.** It never activates a new version without explicit confirmation, never modifies a previous version, and never produces a plan version without its comparison — if the comparison cannot be produced, the operation fails and the active plan is unchanged.
 
-## Task Commands
+**What the comparison contains.** Changed assumptions; added, removed, and changed risks, each in its own section; the specification-coverage delta; the impact on the task graph stated in terms of the affected `TASK-*` identifiers; and the migration steps, stating which completed work remains valid and what must be redone or abandoned. A dimension with no change is reported as unchanged, not omitted.
+
+**How it fails.** Feedback that cannot be tied to a recorded decision is a blocker naming what it could not record. A failed comparison leaves the previous plan active and the new version marked unusable.
+
+## Task commands
 
 ### `/hf-tasks`
 
-Generate task dependency graph from plan.
+**Purpose.** Turn the active plan into a dependency-aware, atomic task graph.
 
-**Usage**:
-```
-/hf-tasks
-```
+**Preconditions.** The phase is `PLAN_CONFIRMED` and the plan approval is recorded.
 
-**What It Does**:
-1. Reads active plan
-2. Creates tasks.json with dependencies
-3. Identifies parallelization opportunities
-4. Sets task priorities
+**What it does.** Reads the plan and the specs; creates one task per unit of work; attaches the related spec and decision identifiers, the acceptance criteria, the done condition, the expected test kinds, the expected files, and the dependencies; marks parallelizability from dependencies and file overlap; validates the graph; writes it and a Mermaid rendering.
 
-**Phase Transition**: `PLAN_CONFIRMED` → `TASKS_READY`
+**Writes.** `.hyperflow/tasks.json` and `.hyperflow/task-dag.mmd`.
 
----
+**Refuses.** It rejects a graph that depends on an unknown task or that contains a cycle, names the offending identifiers, and preserves the previous graph. It does not accept a task without a done condition or without test expectations; a spec that maps to no task must be recorded as an explicit non-implementation note.
+
+**How it fails.** An empty dependency field is a failure, not a default: a graph whose tasks carry no dependency data is reported as incomplete because the scheduler cannot treat missing dependencies as independence. The command reports which tasks lack dependency records.
 
 ### `/hf-testmap`
 
-Generate test strategy and commands.
+**Purpose.** Decide, per language and framework, how the project will be proven.
 
-**Usage**:
-```
-/hf-testmap
-```
+**Preconditions.** The phase is `TASKS_READY`.
 
-**What It Does**:
-1. Detects technology stack
-2. Selects appropriate test frameworks
-3. Generates test commands
-4. Creates test-map.json
+**What it does.** Detects the language and framework; reads existing test dependencies and conventions; prefers what the project already uses; selects and configures the unit, integration, BDD, property/fuzz, coverage, lint, and typecheck tooling; records the browser end-to-end slot (framework, command, missing dependencies) without installing anything; generates the executable commands; writes the gate configuration including each gate's required flag and threshold or maximum.
 
-**Phase Transition**: `TASKS_READY` → `TEST_STRATEGY_READY`
+**Writes.** `.hyperflow/test-map.json` and `.hyperflow/quality-gates.json`, plus `Q-*.md` where a dependency choice is unresolved.
 
----
+**Refuses.** It does not install a missing dependency, does not overwrite the project's existing test configuration, and does not mark an unrunnable command as ready.
+
+**How it fails.** A test command that cannot be executed is written with an explicit "requires setup" marker and a setup-required gate rather than a passing one. Missing dependencies are listed with the approval that would permit installing them.
+
+> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
+
+## Implementation commands
+
+### `/hf-implement [task-id]`
+
+**Purpose.** Implement one task, red first.
+
+**Preconditions.** The phase is `TASKS_READY`, `TEST_STRATEGY_READY`, or `IMPLEMENTING`; the task exists, its dependencies are complete, the plan is approved, the stack is known, and any declared dependency installation has its approval.
+
+**What it does.** Runs the task lifecycle through three deterministic tools:
+
+1. **Begin the task.** Resolves the task, loads its specs and decisions, runs the targeted test, and **refuses if that test already passes** — there is no failing behaviour to implement, so there is nothing to prove.
+2. **Record an attempt.** After the agent's edit, runs the targeted test, parses the failure, records the attempt, and enforces the repair bound of three attempts per task.
+3. **Complete the task.** Requires evidence that a test failed before the passing run, runs the task's related suite, writes the evidence, and marks the task complete.
+
+The agent performs the edits between tool calls. The tools own the state transitions, the evidence, and the bound.
+
+**Writes.** The task status and attempt count in `.hyperflow/tasks.json`; test-run evidence under `.hyperflow/verification/`; the updated `.hyperflow/handoff.md`; the transition to `IMPLEMENTING`, and to `IMPLEMENTED` when the last task completes.
+
+**Refuses.** It refuses to implement when the targeted test already passes; refuses completion without a recorded failing attempt; refuses a fourth repair attempt, marking the task `blocked` with a compressed failure summary; refuses code edits before the red phase is recorded; and refuses a dependency install or migration without its approval.
+
+**How it fails.** Three failed repairs mark the task blocked and stop work on it until it is unblocked. A test command that crashes is recorded as a failed attempt with its log, not as a pass.
 
 ### `/hf-next`
 
-Select and prepare the next ready task.
+**Purpose.** Select and implement the next unblocked task.
 
-**Usage**:
-```
-/hf-next
-```
+**Preconditions.** A task graph exists and at least one task is eligible.
 
-**Output**:
-- Next ready task ID and title
-- Acceptance criteria
-- Related specifications
-- Suggested implementation approach
+**What it does.** Selects the next task by dependency order first, then priority, risk, and testability, and reports why it chose that task; then runs the same lifecycle as `/hf-implement`.
 
----
+**Writes.** As `/hf-implement`, for the selected task.
 
-## Implementation Commands
+**Refuses.** It never selects a task whose dependencies are incomplete, and never reports a selection it did not make.
 
-### `/hf-implement`
-
-Implement a specific task with TDD discipline.
-
-**Usage**:
-```
-/hf-implement TASK-0001
-```
-
-**What It Does**:
-1. Reads task acceptance criteria
-2. Guides TDD cycle (RED → GREEN → REFACTOR)
-3. Enforces repair cap (max 3 attempts)
-4. Runs tests to verify
-
-**TDD Cycle**:
-1. **RED**: Write failing test
-2. **GREEN**: Write minimal code to pass
-3. **REFACTOR**: Improve quality
-
----
+**How it fails.** When no task is eligible, it reports the blockers of the remaining tasks — which dependency, which approval — instead of idling or picking a blocked task.
 
 ### `/hf-loop`
 
-Continuously implement tasks until blocked or complete.
+**Purpose.** Advance the workflow across tasks without user input, up to a boundary.
 
-**Usage**:
-```
-/hf-loop
-```
+**Preconditions.** The phase is `TASKS_READY`, `TEST_STRATEGY_READY`, or `IMPLEMENTING`; at least one task is eligible.
 
-**What It Does**:
-Automatically implements ready tasks in sequence:
-1. Selects next ready task
-2. Implements with TDD
-3. Runs verification
-4. Repeats until blocked or done
+**What it does.** Determines the next legal action, executes it, updates the handoff after each major step, and repeats. It stops at a checkpoint, a blocker, or the repair limit, **even when more tasks are ready**. In v1.0 it also runs in parallel mode; see [The loop and parallel execution](#the-loop-and-parallel-execution).
 
-**Stops When**:
-- All tasks complete
-- Task becomes blocked
-- User interrupts
-- Tests fail and can't be fixed
+**Writes.** The per-task artifacts of each step, `.hyperflow/handoff.md` after each major step, and scheduler results for parallel runs.
 
----
+**Refuses.** It never performs a transition that requires an approval without the approval, never installs a dependency or runs a migration unprompted, and never continues past a repair limit.
 
-## Quality Commands
+**How it fails.** It stops and reports the boundary that stopped it — checkpoint, blocker, or repair limit — plus the remaining ready tasks and the next legal action. It does not silently stop, and it does not skip the failing task to keep going.
+
+## Quality commands
 
 ### `/hf-verify`
 
-Run comprehensive quality gates.
+**Purpose.** Evaluate the quality gates and produce an actionable report.
 
-**Usage**:
-```
-/hf-verify
-```
+**Preconditions.** The phase is `IMPLEMENTED`, `IMPLEMENTING`, or `VERIFYING`.
 
-**What It Does**:
-Runs all quality gates:
-- Unit tests
-- Type checking
-- Linting
-- Coverage analysis
-- BDD tests
-- Fuzz tests
-- Security audit
-- Spec drift detection
+**What it does.** Evaluates all 16 gates:
 
-**Phase Transition**: `IMPLEMENTED` → `VERIFIED`
+`stackKnown`, `specsAtomic`, `openQuestionsResolved`, `planApproved`, `tasksAtomic`, `testsExist`, `unitTestsPass`, `typecheckPasses`, `lintPasses`, `coverageMinimum`, `bddPasses`, `fuzzSmokePasses`, `ablationSensitive`, `securityReviewPasses`, `specDrift`, `behaviorDriftForRefactor`.
 
----
+Process gates are judged from authoritative records, not file presence: specification validity from the specs' required content, question resolution from the question records, plan approval from the recorded approval, task atomicity from the task records. Measured gates compare against their configured threshold or maximum; coverage is parsed from the coverage output and compared with its threshold, and the refactor drift gate applies its maximum to unapproved drift, so an approved behaviour change is reported as approved rather than as zero. Each gate records its elapsed time. Per-gate evidence is written to disk and referenced from the report.
+
+**Writes.** `.hyperflow/quality-report.json` with the overall status, per-gate records, failures, warnings, recommendations, and generation time; per-gate evidence under `.hyperflow/verification/`.
+
+**Refuses.** It does not mark a gate passing on file existence, and it does not treat setup-required as a pass. A gate that cannot run because its tooling is absent reports setup-required, names the missing prerequisite, and is listed separately from failures.
+
+**How it fails.** A required gate that does not pass keeps the project out of `VERIFIED` and blocks ship readiness; the report names the failing gates and recommends the next action. Non-required failures appear as warnings and do not block. Unparseable coverage does not pass, records the reason, and preserves the raw output.
+
+### `/hf-fuzz [mode]`
+
+**Purpose.** Attack the input space and record what happened.
+
+**Inputs.** `smoke` (default), `targeted`, or `deep`.
+
+**Preconditions.** Tests exist and the phase is `IMPLEMENTED`, `VERIFIED`, or `VERIFYING`. `deep` additionally requires an explicit approval.
+
+**What it does.** Selects the configured fuzz harness, feeds generated cases to the project's target rather than to a harness beside it, runs the bounded suite, records the seed so a failure is reproducible, and writes the log.
+
+**Writes.** `.hyperflow/verification/fuzz.log`, and the fuzz gate's result in the next quality report.
+
+**Refuses.** It does not run `deep` without approval, and does not install fuzz tooling: absent tooling is setup-required with the missing prerequisite named.
+
+**How it fails.** A failure is reported with its seed and the failing case. A non-required fuzz gate that fails appears as a warning; a required one blocks verification.
+
+### `/hf-ablate [target]`
+
+**Purpose.** Prove that the tests are sensitive to the behaviour they claim to cover.
+
+**Preconditions.** Tests exist and pass; the phase is `IMPLEMENTED`, `VERIFIED`, or `VERIFYING`.
+
+**What it does.** Selects critical behaviour; applies a temporary mutation — AST-level for TypeScript and JavaScript, textual replacement as the fallback, with the mode recorded; runs the targeted tests; confirms they fail; restores the source; records the sensitivity result. If the tests still pass after the behaviour was removed, the behaviour is reported as weakly tested.
+
+**Writes.** Sensitivity evidence under `.hyperflow/ablation/`, and the `ablationSensitive` gate result in the next quality report.
+
+**Refuses.** It does not leave a mutation in place: the source is restored even when the run fails partway. It does not report a sensitivity result it did not observe.
+
+**How it fails.** A surviving mutant fails the `ablationSensitive` gate and names the mutated behaviour and the tests that did not notice. A run that cannot restore the file stops and reports the unrestored path as a blocker.
 
 ### `/hf-review`
 
-Perform structured code review.
+**Purpose.** Independent review of what was built, grounded in evidence.
 
-**Usage**:
-```
-/hf-review
-```
+**Preconditions.** The phase is `IMPLEMENTED` or `VERIFIED`.
 
-**What It Does**:
-1. Reviews implementation against specs
-2. Checks test coverage
-3. Runs security audit
-4. Assesses code quality
-5. Generates review report
+**What it does.** Reviews spec compliance, test quality, security, maintainability, architecture consistency, overengineering, missing edge cases, behaviour drift for refactors, and regression quality for bugfixes. **Every finding cites the artifact, file, test result, or log that supports it.** A suspected issue with no supporting evidence is at most recorded as an unverified observation, never as a finding.
 
-**Phase Transition**: `VERIFIED` → `SHIP_READY`
+**Writes.** `.hyperflow/verification/review.md`.
 
----
+**Refuses.** It is read-only with respect to application code and every workflow artifact other than its own output. It does not advance the phase and does not block shipping by itself — gates block shipping.
 
-### `/hf-handoff`
+**How it fails.** A review that cannot read a required artifact reports which artifact it could not read and marks the affected checks as not performed, rather than producing a finding without evidence.
 
-Generate handoff document.
+## Release and continuity commands
 
-**Usage**:
-```
-/hf-handoff
-```
-
-**What It Does**:
-Creates comprehensive handoff.md with:
-- Project overview
-- Completed work
-- Open items
-- Architecture decisions
-- Next steps
-
-**Phase Transition**: `SHIP_READY` → `HANDOFF_READY`
-
----
-
-## Advanced Commands
-
-### `/hf-bugfix`
-
-Execute bugfix workflow with regression testing.
-
-**Usage**:
-```
-/hf-bugfix
-```
-
-**What It Does**:
-1. Writes regression test (should fail)
-2. Confirms test fails
-3. Fixes bug with minimal changes
-4. Verifies all tests pass
-
----
-
-### `/hf-refactor`
-
-Execute behavior-preserving refactoring.
-
-**Usage**:
-```
-/hf-refactor
-```
-
-**What It Does**:
-1. Writes characterization tests
-2. Establishes behavior baseline
-3. Performs refactoring
-4. Verifies behavior unchanged
-
----
+> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
 ### `/hf-ship`
 
-Prepare release artifacts.
+**Purpose.** Prepare a release package from a verified project.
 
-**Usage**:
-```
-/hf-ship
-```
+**Preconditions.** The phase is `VERIFIED`; every required quality gate passes; the working tree is clean, or the user explicitly confirms shipping from a dirty tree.
 
-**What It Does**:
-1. Generates CI/CD workflows
-2. Creates release notes
-3. Verifies deployment readiness
-4. Generates rollback procedures
+**What it does.** Confirms the gates; detects the CI provider; generates CI configuration from the detected stack and the project's own configured commands and gates; writes release notes describing the changes since the previous release; writes a rollback plan; writes a migration checklist and an observability checklist and links them from the release notes; lists publish, tag, and deploy as instructions behind explicit approvals.
 
----
+**Writes.** `.hyperflow/ci/<provider>.yml` for each detected provider, `.hyperflow/release.md`, `.hyperflow/rollback.md`, the migration checklist, and the observability checklist; the phase moves to `SHIP_READY` through the kernel; the audit log records the artifacts and whether the dirty-tree confirmation was used.
 
-### `/hf-fuzz`
+**Refuses.** It refuses while any required gate is failing and names the blocking gates. It refuses a dirty tree without confirmation, listing the modified paths. It refuses a phase from which `SHIP_READY` is not legally reachable. It never fabricates a provider: a project with no GitLab usage gets no GitLab pipeline.
 
-Run fuzz testing.
+**How it fails.** A failure before any artifact is written leaves the project not ship-ready and writes nothing. A non-required gate below its threshold is reported as a warning and does not block. Generation that cannot derive a command from the detected stack fails instead of emitting a fixed script body.
 
-**Usage**:
-```
-/hf-fuzz
-```
+### `/hf-handoff`
 
-**Modes**:
-- Smoke: Quick validation
-- Property: Test invariants
-- Targeted: Deep testing
+**Purpose.** Produce a continuation summary that a fresh session can act on.
 
----
+**Preconditions.** The project has recorded state; the phase is `SHIP_READY`, `IMPLEMENTED`, or `VERIFIED`.
 
-### `/hf-ablate`
+**What it does.** Writes the phase, the active plan, the effective decisions, the completed tasks, the pending tasks, the changed files, the test commands, the known failures, and the next action.
 
-Run ablation testing.
+**Writes.** `.hyperflow/handoff.md`; the phase moves to `HANDOFF_READY` through the kernel.
 
-**Usage**:
-```
-/hf-ablate
-```
+**Refuses.** It does not summarise state it could not read, and does not claim a passing test it has no evidence for.
 
-**What It Does**:
-1. Generates code mutations
-2. Runs test suite against each
-3. Identifies weak tests
-4. Generates sensitivity report
+**How it fails.** Missing sections are stated as missing with the artifact that would supply them, rather than omitted silently.
 
----
+## Change-workflow commands
 
-## Workflow Phase Diagram
+> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
-```
-EMPTY → INITIALIZED → STACK_SELECTED → PRD_CAPTURED → PRD_ATOMIZED
-  → SPEC_DRAFTED → SPEC_CONFIRMED → PLAN_DRAFTED → PLAN_CONFIRMED
-  → TASKS_READY → TEST_STRATEGY_READY → IMPLEMENTING → IMPLEMENTED
-  → VERIFYING → VERIFIED → SHIP_READY → HANDOFF_READY
-```
+### `/hf-bugfix <bug-report>`
 
-## Workflow Phase Diagram
+**Purpose.** Fix a defect with a regression test that fails first.
 
-Every command either transitions the phase or is valid only in certain phases:
+**Preconditions.** The project is initialized and has a task graph; the phase is `TASKS_READY`, `TEST_STRATEGY_READY`, `IMPLEMENTED`, `VERIFIED`, or `HANDOFF_READY`.
 
-```
-EMPTY → INITIALIZED ─────────────────────────────────────────────────────────┐
-          ↓                                                                   │
-    STACK_UNKNOWN ──(/hf-clarify)──→ STACK_SELECTED                          │
-                                          ↓                                   │
-                              PRD_CAPTURED → PRD_ATOMIZED (/hf-load-prd)     │
-                                                   ↓                          │
-                              SPEC_DRAFTED → SPEC_CONFIRMED (/hf-spec)       │
-                                                   ↓                          │
-                         PLAN_DRAFTED → PLAN_CONFIRMED (/hf-plan, /hf-replan)│
-                                              ↓                               │
-                                       TASKS_READY (/hf-tasks)                │
-                                              ↓                               │
-                                 TEST_STRATEGY_READY (/hf-testmap)            │
-                                              ↓                               │
-                         IMPLEMENTING → IMPLEMENTED (/hf-implement, /hf-loop)│
-                                              ↓                               │
-                              VERIFYING → VERIFIED (/hf-verify)               │
-                                              ↓                               │
-                                       SHIP_READY (/hf-review, /hf-ship)     │
-                                              ↓                               │
-                                      HANDOFF_READY (/hf-handoff) ───────────┘
-```
+**What it does.** Converts the report into expected behaviour; writes an atomic bug specification with a stable identifier; writes reproduction questions when the report is ambiguous; creates the regression test expectation; identifies the likely affected files; adds a fix task that links to the bug specification; then runs the implementation lifecycle — with one extra rule: **edits to application code are refused until the regression test has been observed failing.**
 
-## Agent Assignment
+**Writes.** `.hyperflow/specs/SPEC-BUG-*.md`, `Q-*.md`, `.hyperflow/tasks.json` with the linked fix task, test evidence under `.hyperflow/verification/`, and the phase transition.
 
-Commands automatically invoke specialized agents via the `agent:` frontmatter field:
+**Refuses.** It refuses an app-code edit before a regression test exists, and refuses a regression test that omits the bug-spec identifier — the link must be checkable from spec to test and back. It refuses a test that passes against unmodified code: that means the reported behaviour was not reproduced.
 
-| Agent | Commands |
-|-------|---------|
-| **@hyper-conductor** | `/hf-init`, `/hf-status`, `/hf-reset`, `/hf-loop`, `/hf-next` |
-| **@spec-architect** | `/hf-spec`, `/hf-clarify` |
-| **@prd-ingestor** | `/hf-load-prd` |
-| **@planning-master** | `/hf-plan`, `/hf-replan` |
-| **@task-slicer** | `/hf-tasks` |
-| **@test-strategist** | `/hf-testmap` |
-| **@build-engineer** | `/hf-implement`, `/hf-bugfix`, `/hf-refactor` |
-| **@review-sentinel** | `/hf-verify`, `/hf-review`, `/hf-ship` |
-| **@ablation-analyst** | `/hf-fuzz`, `/hf-ablate` |
-| **@context-steward** | `/hf-handoff` |
+**How it fails.** A non-reproducing test is a blocker that says the bug was not reproduced, and leaves code untouched. Three failed repairs block the task with a compressed failure summary. Abandoning the run records the outcome as blocked and does not count as a completed bugfix.
 
----
+### `/hf-refactor <goal>`
 
-## See Also
+**Purpose.** Change structure without changing behaviour, and prove it.
 
-- [Agents Reference](agents.md) — Detailed agent documentation
-- [Tools Reference](tools.md) — All 37 HyperFlow tools
-- [Architecture Guide](../ARCHITECTURE.md) — How commands work under the hood
-- [README](../README.md) — Getting started
+**Preconditions.** The project is initialized and has a task graph; the phase is `TASKS_READY`, `TEST_STRATEGY_READY`, `IMPLEMENTED`, `VERIFIED`, or `HANDOFF_READY`; the target's existing tests pass.
+
+**What it does.** Writes an atomic refactor specification; marks behaviour change as forbidden unless approved; assesses the target's existing tests for sufficiency; generates characterization tests when they are insufficient; creates the refactor task graph; applies the change through the implementation lifecycle; runs behaviour-drift detection and records the comparison.
+
+**Writes.** `.hyperflow/specs/SPEC-REFACTOR-*.md`, `.hyperflow/tasks.json`, `.hyperflow/verification/behavior-drift.md`, and the phase transition.
+
+**Refuses.** It refuses an app-code edit until characterization tests exist and are judged sufficient, and refuses a behaviour change without the behaviour-change approval naming that behaviour. It refuses to complete a run whose drift no approval covers.
+
+**How it fails.** Insufficient tests are a blocker that asks for characterization tests or a recorded confirmation that the existing tests are sufficient. A drift run reports the changed behaviours and the evidence that revealed them; zero drift is reported as zero, naming the tests and checks that established it. An approved drift is reported as approved, not as zero.
+
+## The loop and parallel execution
+
+> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
+
+`/hf-loop` is the only command that advances more than one task per invocation. Its contract is the same in serial and parallel mode: it stops at a checkpoint, a blocker, or the repair limit, even when more tasks are ready, and reports which boundary stopped it plus the next legal action.
+
+**Parallel mode.** When parallel execution is enabled, `/hf-loop` schedules tasks concurrently under five rules:
+
+- **Dependency-aware scheduling.** A task starts only when every task in its declared dependency set is complete and successful. A pending, running, or blocked prerequisite holds the dependent task, whatever file group it belongs to.
+- **Conflict-aware grouping.** Two tasks whose expected file sets overlap never run concurrently, even when their dependencies allow both to start. The run reports the pairing that forced serialization. A task's stored `parallelizable` flag cannot override either rule; scheduling is derived at run time from dependencies and file overlap.
+- **Isolated copies.** Each concurrent task runs in its own working copy, created from the same recorded base revision, so one task's edits cannot appear in another's copy before merge-back.
+- **Deterministic merge-back.** Results merge in a recorded order that does not depend on wall-clock completion. A merge conflict leaves the affected task blocked, preserves its result, and reports the conflicting paths; it is never discarded or silently resolved.
+- **Bounded concurrency.** The number of concurrent tasks is configurable and bounded by a documented maximum. A value outside the permitted range is refused or clamped with an explicit report; the run never goes unbounded.
+
+**Resumability.** A run interrupted with tasks in flight resumes from the scheduler results artifact in `.hyperflow/scheduler/`. Tasks recorded complete are not re-executed; a task that started but recorded no outcome is re-run in a fresh isolated copy, and the discarded partial attempt is noted.
+
+**Accounting.** Every task the run selected appears exactly once in the results artifact with its final state — completed, failed, or blocked — and its reason, and the project's metrics reflect those outcomes. No task disappears from the record.
+
+**Plan-only fallback.** Parallel execution is the one v1.0 feature the plan treats as probe-first: if the run probe fails, `/hf-loop` keeps the dependency- and conflict-aware plan, executes serially, and reports the mode it used. The workflow is fully usable either way, because parallel execution is not among the PRD's acceptance criteria.
+
+## The ship boundary
+
+`/hf-ship` produces artifacts and instructions. It never deploys.
+
+What it produces:
+
+- CI configuration under `.hyperflow/ci/`, one file per detected provider, derived from the detected stack and your configured commands and gates — not a fixed script body;
+- release notes at `.hyperflow/release.md`, describing what changed since the previous release, or describing the initial release content when there is no previous release;
+- a rollback plan at `.hyperflow/rollback.md`;
+- a migration checklist and an observability checklist, linked from the release notes.
+
+What it never does:
+
+- it does not tag, commit, push, publish a package, create a release, or deploy;
+- it emits no deploy, publish, or production-credential job that runs automatically;
+- a recorded deploy approval has no deployment effect — deployment is denied in every phase, including release.
+
+Publishing, tagging, and deployment appear only as checklist instructions, each naming the action and the approval it requires. Executing one is a separate, explicitly approved step whose approval and result are recorded in the audit trail.
+
+## Current shipped state
+
+| Area | Released today | Target (v1.0) |
+|---|---|---|
+| Command delivery | 21 markdown templates installed under `.opencode/commands/`; each loads a prompt and asks the model to behave correctly | 21 commands registered programmatically with TypeScript preflight; prompt bodies packaged, not installed |
+| Command coverage | 14 of 21 commands have an implementation module; `implement`, `next`, `loop`, `ship`, `handoff`, `bugfix` and `refactor` have none | All 21 registered, preflighted, and wired to tools |
+| Preconditions | Asked for in prompt text; a command can run in almost any phase | Checked in code before any model turn; refusal writes nothing |
+| Phase advancement | Command modules write `state.phase` directly; six phases are unreachable | Only the workflow kernel writes the phase; all 21 phases reachable |
+| `/hf-implement` | No implementation module | Red-first, three lifecycle tools, three-attempt repair bound |
+| `/hf-loop` | No implementation module | Stops at checkpoint, blocker, or repair limit; parallel mode in v1.0 |
+| `/hf-ship` | No implementation module | Gate-checked artifact set; never deploys |
+| `/hf-bugfix`, `/hf-refactor` | No implementation modules; the templates only describe the ordering | Regression-first and characterization-first, enforced by the permission layer |
+| `/hf-review` | Returns hardcoded finding strings | Findings derived from evidence, each one cited |
+| `/hf-status` | Omits unresolved questions and the completed/blocked task lists | Reports phase, blockers, questions, tasks, gates, next action, and the telemetry summary |
+| `/hf-plan` | Writes a plan version; never writes the architecture or contract artifacts | Writes `.hyperflow/architecture/`, `.hyperflow/contracts/`, and activates only after approval |
+| `/hf-tasks` | Always emits empty task dependencies | Dependency-aware graph with done conditions and expected test kinds |
+| `/hf-replan` | Writes a new plan version only | Comparison artifact, feedback decision, supersede chain, confirmation before activation |
+| `/hf-reset` | Soft mode deletes only the audit log; full mode has no approval gate | Soft clears transient logs only; full requires an explicit approval |
+| Agent binding | Some templates name agents that do not exist | Every command resolves to an installed agent or the installation check fails |
+
+## See also
+
+- [Agents Reference](agents.md) — the 16 agents, what each owns, and how routing works
+- [Tools Reference](tools.md) — the deterministic `hf_*` tools a command calls
+- [Safety and approvals](safety.md) — the permission posture, the ten approval kinds, and the phase-scoped rules
+- [State and artifacts](schemas.md) — the state file, the task graph, and the artifact schemas
+- [Greenfield example](../examples/greenfield-workflow.md) — the full command sequence on a new project

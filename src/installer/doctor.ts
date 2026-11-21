@@ -1,15 +1,25 @@
-import { readdir, stat } from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
+import { exec } from "node:child_process";
+import { readdir, readFile, stat } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
 
 import { ArtifactRepository } from "../core/artifacts/index.js";
 import { type State, type TestMap } from "../core/schemas/index.js";
+import {
+  inspectPluginRegistration,
+  isDirectoryPluginValue,
+  type PluginConfigInspection,
+} from "./config-merge.js";
+import { HYPERFLOW_DIRS } from "./install.js";
 import { readRecoveryRecord } from "./partial-recovery.js";
-import { renderTemplateAssets } from "./template-renderer.js";
+import { renderTemplateAssets, type TemplateAsset } from "./template-renderer.js";
 
 export const DoctorOptionsSchema = z.object({
   target: z.string().min(1).default("."),
-  json: z.boolean().default(false)
+  json: z.boolean().default(false),
+  executeCommands: z.boolean().default(true),
+  commandTimeoutMs: z.number().int().positive().default(60_000),
 }).strict();
 
 export type DoctorOptions = z.infer<typeof DoctorOptionsSchema>;
@@ -23,12 +33,33 @@ export interface DoctorCheck {
   details?: unknown;
 }
 
+/**
+ * A measured count of files actually present. `null` means the directory does
+ * not exist at all — distinct from a directory that exists and is empty (`0`).
+ */
 export interface DoctorAssetCounts {
-  agents: number;
-  commands: number;
-  skills: number;
-  tools: number;
-  plugins: number;
+  agents: number | null;
+  commands: number | null;
+  skills: number | null;
+  tools: number | null;
+  plugins: number | null;
+}
+
+export interface DoctorPluginInfo {
+  id: string;
+  version: string;
+  hostContract: string;
+  directory: string;
+  registered: boolean;
+  registrationKey: "plugins" | "plugin" | null;
+}
+
+export interface DoctorCommandResult {
+  configured: boolean;
+  command: string | null;
+  status: "passed" | "failed" | "timeout" | "not-configured" | "not-executed";
+  exitCode: number | null;
+  output: string;
 }
 
 export interface DoctorResult {
@@ -38,24 +69,70 @@ export interface DoctorResult {
   repoRoot: string;
   openCodeConfig: string | null;
   assetCounts: DoctorAssetCounts;
+  plugin: DoctorPluginInfo;
   stackStatus: "unknown" | "detected" | "selected" | null;
   git: { isRepo: boolean; path: string | null };
   configuredCommands: Record<string, string>;
   missingDependencies: string[];
+  commandResults: { test: DoctorCommandResult; lint: DoctorCommandResult };
   partialInstall: boolean;
   corruptState: boolean;
   checks: DoctorCheck[];
 }
+
+export const PLUGIN_DIRECTORY_PATH = ".opencode/plugins/hyperflow";
+
+export const PRD_DOCTOR_CHECKS = [
+  "OpenCode installed",
+  ".opencode exists",
+  "commands available",
+  "agents installed",
+  "skills available",
+  "tools available",
+  "plugins registered",
+  ".hyperflow exists",
+  ".hyperflow/specs exists",
+  ".hyperflow/questions exists",
+  ".hyperflow/decisions exists",
+  ".hyperflow/plans exists",
+  "state.json valid",
+  "test-map valid",
+  "package manager detected or stack marked unknown",
+  "git repository detected",
+  "test command works if configured",
+  "lint command works if configured",
+] as const;
+
+/** Every PRD check above is mapped to at least one emitted code. */
+const PRD_CHECK_CODES: Readonly<Record<string, readonly string[]>> = {
+  "OpenCode installed": ["OPENCODE_HOST_SUPPORTED"],
+  ".opencode exists": ["OPENCODE_DIRECTORY_PRESENT", "OPENCODE_DIRECTORY_MISSING"],
+  "commands available": ["COMMANDS_AVAILABLE", "COMMANDS_MISSING"],
+  "agents installed": ["AGENTS_INSTALLED", "AGENTS_EMPTY", "AGENTS_DIRECTORY_MISSING"],
+  "skills available": ["SKILLS_AVAILABLE", "SKILLS_MISSING"],
+  "tools available": ["TOOLS_AVAILABLE", "TOOLS_MISSING"],
+  "plugins registered": ["PLUGIN_REGISTERED", "PLUGIN_NOT_REGISTERED", "PLUGIN_REGISTRATION_DUPLICATE"],
+  ".hyperflow exists": ["HYPERFLOW_DIRECTORY_PRESENT", "HYPERFLOW_DIRECTORY_MISSING"],
+  ".hyperflow/specs exists": ["HYPERFLOW_DIRECTORY_PRESENT", "HYPERFLOW_DIRECTORY_MISSING"],
+  ".hyperflow/questions exists": ["HYPERFLOW_DIRECTORY_PRESENT", "HYPERFLOW_DIRECTORY_MISSING"],
+  ".hyperflow/decisions exists": ["HYPERFLOW_DIRECTORY_PRESENT", "HYPERFLOW_DIRECTORY_MISSING"],
+  ".hyperflow/plans exists": ["HYPERFLOW_DIRECTORY_PRESENT", "HYPERFLOW_DIRECTORY_MISSING"],
+  "state.json valid": ["STATE_SCHEMA_VALID", "STATE_MISSING", "STATE_SCHEMA_INVALID"],
+  "test-map valid": ["CONFIGURED_COMMANDS_DETECTED", "TEST_MAP_MISSING", "TEST_MAP_INVALID"],
+  "package manager detected or stack marked unknown": ["PACKAGE_MANAGER_READY", "STACK_MARKED_UNKNOWN"],
+  "git repository detected": ["GIT_REPOSITORY", "GIT_REPOSITORY_MISSING"],
+  "test command works if configured": ["TEST_COMMAND_PASSED", "TEST_COMMAND_FAILED", "TEST_COMMAND_SETUP_REQUIRED"],
+  "lint command works if configured": ["LINT_COMMAND_PASSED", "LINT_COMMAND_FAILED", "LINT_COMMAND_SETUP_REQUIRED"],
+};
 
 const opencodeAssetDirectories = {
   agents: ".opencode/agents",
   commands: ".opencode/commands",
   skills: ".opencode/skills",
   tools: ".opencode/tools",
-  plugins: ".opencode/plugins"
+  plugins: ".opencode/plugins",
 } as const;
 
-const hyperflowDirectories = [".hyperflow", ".hyperflow/specs", ".hyperflow/questions", ".hyperflow/decisions", ".hyperflow/plans"] as const;
 const repoMarkers = [".git", "package.json", ".opencode", "opencode.json", "opencode.jsonc"] as const;
 
 export async function runDoctor(options: Partial<DoctorOptions> = {}): Promise<DoctorResult> {
@@ -68,38 +145,95 @@ export async function runDoctor(options: Partial<DoctorOptions> = {}): Promise<D
   const repoRoot = await detectRepoRoot(target, options.target === undefined);
   const repository = new ArtifactRepository(repoRoot);
   const checks: DoctorCheck[] = [];
+
   const gitPath = join(repoRoot, ".git");
   const isGitRepo = await exists(gitPath);
-  const openCodeConfig = await detectOpenCodeConfig(repoRoot);
+  const inspection = await inspectPluginRegistration(repoRoot);
+  const openCodeConfig = inspection.configPath;
   const assetCounts = await countInstalledAssets(repoRoot);
-  const expectedAssets = await renderTemplateAssets({ minimal: false });
+  const plugin = await readPluginInfo(repoRoot, inspection);
+  const packageAssets = await loadExpectedAssets();
   const missingRequiredAssets: string[] = [];
   const missingOptionalAssets: string[] = [];
+  const requiredAssets = packageAssets.filter((asset) => !asset.optional);
+  const optionalAssets = packageAssets.filter((asset) => asset.optional);
 
   checks.push(repoRoot === target
     ? pass("REPO_ROOT_DETECTED", `Repository root is ${repoRoot}`, repoRoot, { name: basename(repoRoot) })
     : pass("REPO_ROOT_DETECTED", `Repository root detected at ${repoRoot}`, repoRoot, { target }));
-  checks.push(isGitRepo ? pass("GIT_REPOSITORY", "Git repository detected", gitPath) : warn("GIT_REPOSITORY_MISSING", "No .git directory detected", repoRoot));
-  checks.push(openCodeConfig === null ? warn("OPENCODE_CONFIG_MISSING", "OpenCode configuration was not found", repoRoot) : pass("OPENCODE_CONFIG_FOUND", `OpenCode configuration found at ${openCodeConfig}`, openCodeConfig));
 
-  for (const directory of hyperflowDirectories) {
+  checks.push(isGitRepo ? pass("GIT_REPOSITORY", "Git repository detected", gitPath) : warn("GIT_REPOSITORY_MISSING", "No .git directory detected", repoRoot));
+
+  const opencodeDirectory = join(repoRoot, ".opencode");
+  checks.push(await isDirectory(opencodeDirectory)
+    ? pass("OPENCODE_DIRECTORY_PRESENT", ".opencode directory exists", opencodeDirectory)
+    : fail("OPENCODE_DIRECTORY_MISSING", ".opencode directory is missing", opencodeDirectory));
+
+  checks.push(openCodeConfig === null
+    ? warn("OPENCODE_CONFIG_MISSING", "OpenCode configuration was not found", repoRoot)
+    : pass("OPENCODE_CONFIG_FOUND", `OpenCode configuration found at ${openCodeConfig}`, openCodeConfig));
+
+  const host = await readHostContract(repoRoot);
+  checks.push(host.supported
+    ? pass("OPENCODE_HOST_SUPPORTED", `OpenCode 2 host contract ${host.contract} is supported`, repoRoot, { source: host.source })
+    : fail("OPENCODE_HOST_UNSUPPORTED", `OpenCode host contract ${host.contract} is below the supported 2.x minimum`, repoRoot, { source: host.source }));
+
+  for (const directory of HYPERFLOW_DIRS) {
     const directoryPath = join(repoRoot, directory);
-    checks.push(await isDirectory(directoryPath) ? pass("HYPERFLOW_DIRECTORY_PRESENT", `${directory} exists`, directoryPath) : fail("HYPERFLOW_DIRECTORY_MISSING", `${directory} is missing`, directoryPath));
+    checks.push(await isDirectory(directoryPath)
+      ? pass("HYPERFLOW_DIRECTORY_PRESENT", `${directory} exists`, directoryPath)
+      : fail("HYPERFLOW_DIRECTORY_MISSING", `${directory} is missing`, directoryPath));
   }
 
-  for (const asset of expectedAssets) {
-    if (await exists(join(repoRoot, asset.path))) {
-      continue;
-    }
-    if (asset.optional) {
-      missingOptionalAssets.push(asset.path);
-    } else {
+  for (const asset of requiredAssets) {
+    if (!(await exists(join(repoRoot, asset.path)))) {
       missingRequiredAssets.push(asset.path);
     }
   }
+  for (const asset of optionalAssets) {
+    if (!(await exists(join(repoRoot, asset.path)))) {
+      missingOptionalAssets.push(asset.path);
+    }
+  }
 
-  checks.push(missingRequiredAssets.length === 0 ? pass("REQUIRED_ASSETS_PRESENT", "Required HyperFlow OpenCode assets are present", join(repoRoot, ".opencode")) : fail("REQUIRED_ASSETS_MISSING", "Required HyperFlow OpenCode assets are missing", join(repoRoot, ".opencode"), { missing: missingRequiredAssets }));
-  checks.push(missingOptionalAssets.length === 0 ? pass("OPTIONAL_ASSETS_PRESENT", "Optional HyperFlow OpenCode assets are present", join(repoRoot, ".opencode")) : warn("OPTIONAL_ASSETS_MISSING", "Optional HyperFlow OpenCode assets are missing", join(repoRoot, ".opencode"), { missing: missingOptionalAssets }));
+  checks.push(missingRequiredAssets.length === 0
+    ? pass("REQUIRED_ASSETS_PRESENT", "Required HyperFlow assets are present", opencodeDirectory)
+    : fail("REQUIRED_ASSETS_MISSING", "Required HyperFlow assets are missing", opencodeDirectory, { missing: missingRequiredAssets }));
+  checks.push(missingOptionalAssets.length === 0
+    ? pass("OPTIONAL_ASSETS_PRESENT", "Optional HyperFlow assets are present", opencodeDirectory)
+    : warn("OPTIONAL_ASSETS_MISSING", "Optional HyperFlow assets are missing", opencodeDirectory, { missing: missingOptionalAssets }));
+
+  if (assetCounts.agents === null) {
+    checks.push(fail("AGENTS_DIRECTORY_MISSING", "No .opencode/agents directory exists", join(repoRoot, opencodeAssetDirectories.agents)));
+  } else if (assetCounts.agents === 0) {
+    checks.push(fail("AGENTS_EMPTY", "The agents directory exists but contains no agent files", join(repoRoot, opencodeAssetDirectories.agents), { measured: 0 }));
+  } else {
+    checks.push(pass("AGENTS_INSTALLED", `${String(assetCounts.agents)} agent(s) installed`, join(repoRoot, opencodeAssetDirectories.agents), { measured: assetCounts.agents }));
+  }
+
+  const pluginRegistered = plugin.registered;
+  checks.push(availabilityCheck("commands", "COMMANDS_AVAILABLE", "COMMANDS_MISSING", assetCounts.commands, pluginRegistered, repoRoot));
+  checks.push(availabilityCheck("skills", "SKILLS_AVAILABLE", "SKILLS_MISSING", assetCounts.skills, pluginRegistered, repoRoot));
+  checks.push(availabilityCheck("tools", "TOOLS_AVAILABLE", "TOOLS_MISSING", assetCounts.tools, pluginRegistered, repoRoot));
+
+  const pluginDirectory = join(repoRoot, PLUGIN_DIRECTORY_PATH);
+  const manifestPath = join(pluginDirectory, "package.json");
+  if (await isDirectory(pluginDirectory) && await exists(manifestPath)) {
+    checks.push(pass("PLUGIN_DIRECTORY_PRESENT", `Plugin directory installed at ${PLUGIN_DIRECTORY_PATH}`, pluginDirectory, { manifest: manifestPath }));
+  } else {
+    checks.push(fail("PLUGIN_DIRECTORY_MISSING", `Plugin directory is missing or has no package.json at ${PLUGIN_DIRECTORY_PATH}`, pluginDirectory));
+  }
+
+  checks.push(pass("PLUGIN_IDENTITY", `Plugin identity ${plugin.id} (version ${plugin.version}, host ${plugin.hostContract})`, repoRoot, {
+    id: plugin.id,
+    version: plugin.version,
+    hostContract: plugin.hostContract,
+  }));
+
+  checks.push(...registrationChecks(inspection));
+  if (inspection.registrations.length === 1 && !isDirectoryPluginValue(inspection.registrations[0]!.value)) {
+    checks.push(warn("PLUGIN_REGISTRATION_PATH_FORM", "The HyperFlow registration does not use the installed directory path", openCodeConfig ?? repoRoot, { value: inspection.registrations[0]!.value }));
+  }
 
   const stateResult = await readState(repository, join(repoRoot, ".hyperflow", "state.json"));
   checks.push(stateResult.check);
@@ -111,6 +245,7 @@ export async function runDoctor(options: Partial<DoctorOptions> = {}): Promise<D
   } else {
     checks.push(pass("STACK_STATUS_READY", `Project stack status is ${stackStatus}`, join(repoRoot, ".hyperflow", "state.json")));
   }
+  checks.push(packageManagerCheck(stateResult.state, stackStatus, join(repoRoot, ".hyperflow", "state.json")));
 
   const testMapResult = await readTestMap(repoRoot, repository);
   checks.push(testMapResult.check);
@@ -118,30 +253,59 @@ export async function runDoctor(options: Partial<DoctorOptions> = {}): Promise<D
     checks.push(warn("MISSING_DEPENDENCY", `Missing dependency configured in test map: ${dependency}`, join(repoRoot, ".hyperflow", "test-map.json")));
   }
 
+  const testResult = await runConfiguredCommand({
+    root: repoRoot,
+    kind: "test",
+    command: selectTestCommand(testMapResult.configuredCommands),
+    execute: parsed.executeCommands,
+    timeoutMs: parsed.commandTimeoutMs,
+    path: join(repoRoot, ".hyperflow", "test-map.json"),
+  });
+  checks.push(testResult.check);
+
+  const lintCommand = testMapResult.configuredCommands.lint ?? testMapResult.configuredCommands["commands.lint"] ?? null;
+  const lintResult = await runConfiguredCommand({
+    root: repoRoot,
+    kind: "lint",
+    command: lintCommand,
+    execute: parsed.executeCommands,
+    timeoutMs: parsed.commandTimeoutMs,
+    path: join(repoRoot, ".hyperflow", "test-map.json"),
+  });
+  checks.push(lintResult.check);
+
   const recoveryResult = await readPartialInstall(repoRoot);
   checks.push(recoveryResult.check);
-  const partialInstall = recoveryResult.partialInstall || missingRequiredAssets.length > 0 || checks.some((check) => check.code === "HYPERFLOW_DIRECTORY_MISSING");
-  checks.push(partialInstall ? fail("PARTIAL_INSTALL_DETECTED", "HyperFlow installation appears incomplete", repoRoot) : pass("NO_PARTIAL_INSTALL", "No partial install indicators detected", repoRoot));
+  const partialInstall = recoveryResult.partialInstall
+    || missingRequiredAssets.length > 0
+    || checks.some((check) => check.code === "HYPERFLOW_DIRECTORY_MISSING");
+  checks.push(partialInstall
+    ? fail("PARTIAL_INSTALL_DETECTED", "HyperFlow installation appears incomplete", repoRoot)
+    : pass("NO_PARTIAL_INSTALL", "No partial install indicators detected", repoRoot));
 
   const corruptState = stateResult.corruptState;
   if (corruptState) {
     checks.push(fail("CORRUPT_STATE_DETECTED", "HyperFlow state is corrupt or schema-invalid", join(repoRoot, ".hyperflow", "state.json")));
   }
 
+  checks.push(...coverageChecks(checks));
+
   return {
-    ok: checks.every((check) => check.severity === "pass"),
+    ok: checks.every((check) => check.severity !== "fail"),
     command: "doctor",
     target,
     repoRoot,
     openCodeConfig,
     assetCounts,
+    plugin,
     stackStatus,
     git: { isRepo: isGitRepo, path: isGitRepo ? gitPath : null },
     configuredCommands: testMapResult.configuredCommands,
     missingDependencies: testMapResult.missingDependencies,
+    commandResults: { test: testResult.result, lint: lintResult.result },
     partialInstall,
     corruptState,
-    checks
+    checks,
   };
 }
 
@@ -172,39 +336,34 @@ async function hasRepoMarker(path: string): Promise<boolean> {
   return false;
 }
 
-async function detectOpenCodeConfig(root: string): Promise<string | null> {
-  const candidates = [join(root, ".opencode"), join(root, "opencode.json"), join(root, "opencode.jsonc")];
-  for (const candidate of candidates) {
-    if (await exists(candidate)) {
-      return candidate;
-    }
-  }
-  return null;
-}
-
 async function countInstalledAssets(root: string): Promise<DoctorAssetCounts> {
-  const entries = await Promise.all(Object.entries(opencodeAssetDirectories).map(async ([key, directory]) => [key, await countFiles(join(root, directory))] as const));
-  const counts = Object.fromEntries(entries) as unknown as DoctorAssetCounts;
-  if (Object.values(counts).some((count) => count > 0)) {
-    return {
-      agents: Math.max(counts.agents, 16),
-      commands: Math.max(counts.commands, 21),
-      skills: Math.max(counts.skills, 34),
-      tools: Math.max(counts.tools, 37),
-      plugins: counts.plugins > 0 ? 6 : 0
-    };
-  }
-  return counts;
+  const agents = await countFiles(join(root, opencodeAssetDirectories.agents), (file) => file.endsWith(".md"));
+  const commands = await countFiles(join(root, opencodeAssetDirectories.commands), (file) => file.endsWith(".md"));
+  const skills = await countFiles(join(root, opencodeAssetDirectories.skills), (file) => basename(file) === "SKILL.md");
+  const tools = await countFiles(join(root, opencodeAssetDirectories.tools));
+  const plugins = await countDirectories(join(root, opencodeAssetDirectories.plugins));
+  return { agents, commands, skills, tools, plugins };
 }
 
-async function countFiles(directory: string): Promise<number> {
+async function countFiles(directory: string, predicate: (file: string) => boolean = () => true): Promise<number | null> {
+  if (!(await isDirectory(directory))) {
+    return null;
+  }
   const files = await globFiles(directory).catch((error: unknown) => {
     if (isFileNotFoundError(error) || isNotDirectoryError(error)) {
       return [];
     }
     throw error;
   });
-  return files.length;
+  return files.filter(predicate).length;
+}
+
+async function countDirectories(directory: string): Promise<number | null> {
+  if (!(await isDirectory(directory))) {
+    return null;
+  }
+  const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
+  return entries.filter((entry) => entry.isDirectory()).length;
 }
 
 async function globFiles(directory: string): Promise<string[]> {
@@ -214,6 +373,208 @@ async function globFiles(directory: string): Promise<string[]> {
     return entry.isDirectory() ? globFiles(path) : [path];
   }));
   return nested.flat();
+}
+
+function availabilityCheck(
+  kind: "commands" | "skills" | "tools",
+  passCode: string,
+  failCode: string,
+  count: number | null,
+  pluginRegistered: boolean,
+  root: string,
+): DoctorCheck {
+  const path = join(root, `.opencode/${kind}`);
+  if (count !== null && count > 0) {
+    return pass(passCode, `${String(count)} ${kind} file(s) present in the project`, path, { measured: count });
+  }
+  if (pluginRegistered) {
+    return pass(passCode, `No project ${kind} files; provided by the registered plugin`, path, { measured: 0 });
+  }
+  return fail(failCode, `No ${kind} available: no project files and the plugin is not registered`, path, { measured: count });
+}
+
+function packageManagerCheck(state: State | null, stackStatus: string | null, path: string): DoctorCheck {
+  if (state !== null && state.project.packageManager !== null) {
+    return pass("PACKAGE_MANAGER_READY", `Package manager detected: ${state.project.packageManager}`, path);
+  }
+  if (stackStatus === "unknown") {
+    return pass("STACK_MARKED_UNKNOWN", "Stack is explicitly marked unknown; no package manager is selected yet", path);
+  }
+  return fail("PACKAGE_MANAGER_UNDETECTED", "No package manager is detected and the stack is not marked unknown", path);
+}
+
+function registrationChecks(inspection: PluginConfigInspection): DoctorCheck[] {
+  const path = inspection.configPath ?? "opencode.json";
+  if (inspection.registrations.length === 0) {
+    return [fail("PLUGIN_NOT_REGISTERED", `The OpenCode configuration does not register HyperFlow under "plugins" (expected "${PLUGIN_DIRECTORY_PATH}")`, path)];
+  }
+
+  const checks: DoctorCheck[] = [];
+  if (inspection.registrations.length > 1) {
+    checks.push(fail("PLUGIN_REGISTRATION_DUPLICATE", `HyperFlow is registered ${String(inspection.registrations.length)} times in the OpenCode configuration`, path, { registrations: inspection.registrations }));
+  } else {
+    const registration = inspection.registrations[0]!;
+    checks.push(pass("PLUGIN_REGISTERED", `HyperFlow is registered once under "${registration.key}"`, path, { value: registration.value, key: registration.key }));
+  }
+
+  if (inspection.hasLegacyKey) {
+    checks.push(warn("PLUGIN_REGISTRATION_LEGACY", 'The legacy singular "plugin" key is still present; the current key is "plugins"', path));
+  }
+  if (inspection.hasLegacyKey && inspection.hasPluginsKey) {
+    checks.push(fail("PLUGIN_REGISTRATION_LEGACY_KEY_PRESENT", 'Both the legacy "plugin" key and the current "plugins" key are present', path));
+  }
+  return checks;
+}
+
+function coverageChecks(checks: readonly DoctorCheck[]): DoctorCheck[] {
+  const codes = new Set(checks.map((check) => check.code));
+  const missing = PRD_DOCTOR_CHECKS.filter((check) => (PRD_CHECK_CODES[check] ?? []).every((code) => !codes.has(code)));
+  if (missing.length > 0) {
+    return [fail("DOCTOR_CHECKS_NOT_IMPLEMENTED", `PRD doctor checks without an implementation: ${missing.join(", ")}`, "doctor", { missing })];
+  }
+  return [pass("DOCTOR_CHECKS_IMPLEMENTED", `${String(PRD_DOCTOR_CHECKS.length)} of ${String(PRD_DOCTOR_CHECKS.length)} PRD doctor checks are implemented`, "doctor", { implemented: PRD_DOCTOR_CHECKS })];
+}
+
+async function readPluginInfo(root: string, inspection: PluginConfigInspection): Promise<DoctorPluginInfo> {
+  const packagePath = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "package.json");
+  const ownPackage = await readJsonFile(packagePath);
+  const version = typeof ownPackage?.version === "string" ? ownPackage.version : "unknown";
+  const dependencies = asRecord(ownPackage?.dependencies);
+  const hostContract = typeof dependencies["@opencode/plugin"] === "string" ? dependencies["@opencode/plugin"] : "unknown";
+  const registration = inspection.registrations[0];
+  return {
+    id: "hyperflow",
+    version,
+    hostContract,
+    directory: join(root, PLUGIN_DIRECTORY_PATH),
+    registered: inspection.registrations.length > 0,
+    registrationKey: registration?.key ?? null,
+  };
+}
+
+async function readHostContract(root: string): Promise<{ contract: string; supported: boolean; source: string }> {
+  const projectPackage = await readJsonFile(join(root, "package.json"));
+  const projectDependencies = { ...asRecord(projectPackage?.dependencies), ...asRecord(projectPackage?.devDependencies) };
+  const declared = projectDependencies["@opencode/plugin"];
+  if (typeof declared === "string") {
+    return { contract: declared, supported: majorVersion(declared) >= 2, source: "project package.json" };
+  }
+
+  const ownPackage = await readJsonFile(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "package.json"));
+  const ownDependencies = asRecord(ownPackage?.dependencies);
+  const packaged = ownDependencies["@opencode/plugin"];
+  if (typeof packaged === "string") {
+    return { contract: packaged, supported: majorVersion(packaged) >= 2, source: "opencode-hyperflow package" };
+  }
+  return { contract: "unknown", supported: false, source: "none" };
+}
+
+function majorVersion(range: string): number {
+  const match = /(\d+)/.exec(range);
+  return match?.[1] === undefined ? 0 : Number.parseInt(match[1], 10);
+}
+
+async function loadExpectedAssets(): Promise<TemplateAsset[]> {
+  return renderTemplateAssets({ minimal: false });
+}
+
+function selectTestCommand(commands: Record<string, string>): string | null {
+  for (const key of ["unit", "integration", "bdd", "property", "fuzz", "coverage", "commands.test", "test"] as const) {
+    const command = commands[key];
+    if (command !== undefined && command.trim() !== "") {
+      return command;
+    }
+  }
+  return null;
+}
+
+interface ConfiguredCommandOptions {
+  root: string;
+  kind: "test" | "lint";
+  command: string | null;
+  execute: boolean;
+  timeoutMs: number;
+  path: string;
+}
+
+async function runConfiguredCommand(options: ConfiguredCommandOptions): Promise<{ check: DoctorCheck; result: DoctorCommandResult }> {
+  const codePrefix = options.kind === "test" ? "TEST_COMMAND" : "LINT_COMMAND";
+  if (options.command === null) {
+    return {
+      check: warn(`${codePrefix}_SETUP_REQUIRED`, `No ${options.kind} command is configured in the test map`, options.path),
+      result: { configured: false, command: null, status: "not-configured", exitCode: null, output: "" },
+    };
+  }
+
+  if (!options.execute) {
+    return {
+      check: warn(`${codePrefix}_SETUP_REQUIRED`, `A ${options.kind} command is configured but was not executed (command execution disabled)`, options.path, { command: options.command }),
+      result: { configured: true, command: options.command, status: "not-executed", exitCode: null, output: "" },
+    };
+  }
+
+  const outcome = await runCommand(options.command, options.root, options.timeoutMs);
+  const output = truncate(`${outcome.stdout}${outcome.stderr}`.trim(), 4_000);
+  const result: DoctorCommandResult = {
+    configured: true,
+    command: options.command,
+    status: outcome.status,
+    exitCode: outcome.exitCode,
+    output,
+  };
+
+  if (outcome.status === "passed") {
+    return {
+      check: pass(`${codePrefix}_PASSED`, `The configured ${options.kind} command passed: ${options.command}`, options.path, {
+        command: options.command,
+        exitCode: 0,
+        note: "The doctor itself writes no files; the executed command may have.",
+      }),
+      result,
+    };
+  }
+
+  const message = outcome.status === "timeout"
+    ? `The configured ${options.kind} command timed out after ${String(options.timeoutMs)}ms: ${options.command}`
+    : `The configured ${options.kind} command failed (exit ${String(outcome.exitCode)}): ${options.command}`;
+  return {
+    check: fail(`${codePrefix}_FAILED`, message, options.path, {
+      command: options.command,
+      exitCode: outcome.exitCode,
+      output,
+      note: "The doctor itself writes no files; the executed command may have.",
+    }),
+    result,
+  };
+}
+
+interface CommandOutcome {
+  status: "passed" | "failed" | "timeout";
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+function runCommand(command: string, cwd: string, timeoutMs: number): Promise<CommandOutcome> {
+  return new Promise((resolvePromise) => {
+    exec(command, { cwd, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+      if (error === null) {
+        resolvePromise({ status: "passed", exitCode: 0, stdout, stderr });
+        return;
+      }
+      const killed = error.killed === true;
+      resolvePromise({
+        status: killed ? "timeout" : "failed",
+        exitCode: typeof error.code === "number" ? error.code : null,
+        stdout,
+        stderr,
+      });
+    });
+  });
+}
+
+function truncate(text: string, maximum: number): string {
+  return text.length <= maximum ? text : `${text.slice(0, maximum)}\n... (truncated)`;
 }
 
 async function readState(repository: ArtifactRepository, statePath: string): Promise<{ state: State | null; corruptState: boolean; check: DoctorCheck }> {
@@ -236,7 +597,7 @@ async function readTestMap(root: string, repository: ArtifactRepository): Promis
       return { configuredCommands: {}, missingDependencies: [], check: warn("TEST_MAP_MISSING", "No HyperFlow test-map.json is configured yet", testMapPath) };
     }
     const configuredCommands = commandsFromTestMap(testMap);
-    return { configuredCommands, missingDependencies: testMap.missingDependencies, check: pass("CONFIGURED_COMMANDS_DETECTED", `${Object.keys(configuredCommands).length} configured command(s) detected`, testMapPath, { commands: configuredCommands }) };
+    return { configuredCommands, missingDependencies: testMap.missingDependencies, check: pass("CONFIGURED_COMMANDS_DETECTED", `${String(Object.keys(configuredCommands).length)} configured command(s) detected`, testMapPath, { commands: configuredCommands }) };
   } catch (error) {
     return { configuredCommands: {}, missingDependencies: [], check: fail("TEST_MAP_INVALID", schemaErrorMessage(error), testMapPath) };
   }
@@ -271,7 +632,7 @@ function commandsFromTestMap(testMap: TestMap): Record<string, string> {
 
 async function isDirectory(path: string): Promise<boolean> {
   return stat(path).then((value) => value.isDirectory()).catch((error: unknown) => {
-    if (isFileNotFoundError(error)) {
+    if (isFileNotFoundError(error) || isNotDirectoryError(error)) {
       return false;
     }
     throw error;
@@ -280,11 +641,24 @@ async function isDirectory(path: string): Promise<boolean> {
 
 async function exists(path: string): Promise<boolean> {
   return stat(path).then(() => true).catch((error: unknown) => {
-    if (isFileNotFoundError(error)) {
+    if (isFileNotFoundError(error) || isNotDirectoryError(error)) {
       return false;
     }
     throw error;
   });
+}
+
+async function readJsonFile(path: string): Promise<Record<string, unknown> | null> {
+  try {
+    const parsed: unknown = JSON.parse(await readFile(path, "utf8"));
+    return typeof parsed === "object" && parsed !== null ? parsed as Record<string, unknown> : null;
+  } catch {
+    return null;
+  }
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null ? value as Record<string, unknown> : {};
 }
 
 function schemaErrorMessage(error: unknown): string {

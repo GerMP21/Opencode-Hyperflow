@@ -5,7 +5,8 @@ import { homedir } from "node:os";
 import { ArtifactRepository, createBackup } from "../core/artifacts/index.js";
 import { createInitialState } from "../core/schemas/index.js";
 import { decideFileConflict, type ConflictDecision } from "./conflict-policy.js";
-import { renderTemplateAssets, TEMPLATE_VERSION, type TemplateAsset } from "./template-renderer.js";
+import { planPluginRegistration, writePluginRegistration } from "./config-merge.js";
+import { renderTemplateAssets, TEMPLATE_VERSION, withManagedMarker, type TemplateAsset } from "./template-renderer.js";
 import { PartialInstallRecovery, rollbackPartialInstall } from "./partial-recovery.js";
 
 export interface InstallHyperflowOptions {
@@ -16,7 +17,7 @@ export interface InstallHyperflowOptions {
 }
 
 export interface InstallAction {
-  type: "create" | "overwrite" | "skip" | "conflict" | "mkdir" | "create-directory" | "backup" | "rollback";
+  type: "create" | "overwrite" | "skip" | "conflict" | "mkdir" | "create-directory" | "backup" | "rollback" | "config";
   path: string;
   reason?: string;
   backupPath?: string;
@@ -30,23 +31,73 @@ export interface InstallHyperflowResult {
   errors: string[];
 }
 
-const HYPERFLOW_DIRS = [
+export const HYPERFLOW_DIRS = [
   ".hyperflow",
   ".hyperflow/prd",
   ".hyperflow/specs",
   ".hyperflow/questions",
   ".hyperflow/decisions",
   ".hyperflow/plans",
+  ".hyperflow/architecture",
+  ".hyperflow/contracts",
+  ".hyperflow/ci",
   ".hyperflow/verification",
+  ".hyperflow/telemetry",
+  ".hyperflow/scheduler",
+  ".hyperflow/ablation",
 ] as const;
 
-const OPENCODE_DIRS = [
+export const OPENCODE_DIRS = [
   ".opencode",
   ".opencode/agents",
-  ".opencode/commands",
-  ".opencode/skills",
-  ".opencode/tools",
   ".opencode/plugins",
+  ".opencode/plugins/hyperflow",
+] as const;
+
+/**
+ * Seed artifacts the PRD requires a fresh install to leave behind. The
+ * remaining `.hyperflow/` files are produced by commands as the workflow runs.
+ */
+const SEED_ASSETS = [
+  {
+    path: ".hyperflow/quality-gates.json",
+    body: `${JSON.stringify({
+      version: TEMPLATE_VERSION,
+      gates: [
+        { id: "typecheck", name: "Type check", status: "pending", command: null, required: false, lastRunAt: null, details: null },
+        { id: "lint", name: "Lint", status: "pending", command: null, required: false, lastRunAt: null, details: null },
+        { id: "unit", name: "Unit tests", status: "pending", command: null, required: true, lastRunAt: null, details: null },
+      ],
+    }, null, 2)}\n`,
+  },
+  {
+    path: ".hyperflow/handoff.md",
+    body: "# HyperFlow Handoff\n\nPhase: INITIALIZED\n\n## Next action\n\nContinue with hf-load-prd or hf-spec.\n",
+  },
+  {
+    path: ".hyperflow/release.md",
+    body: "# Release\n\nNo release has been prepared yet. The ship command writes this artifact.\n",
+  },
+  {
+    path: ".hyperflow/rollback.md",
+    body: "# Rollback\n\nNo rollback plan has been prepared yet. The ship command writes this artifact.\n",
+  },
+  {
+    path: ".hyperflow/verification/coverage.json",
+    body: `${JSON.stringify({ version: TEMPLATE_VERSION, available: false, percent: null, source: null }, null, 2)}\n`,
+  },
+  {
+    path: ".hyperflow/verification/security-review.md",
+    body: "# Security review\n\nNo security review has been run yet.\n",
+  },
+  {
+    path: ".hyperflow/verification/fuzz.log",
+    body: "",
+  },
+  {
+    path: ".hyperflow/telemetry/summary.json",
+    body: `${JSON.stringify({ version: TEMPLATE_VERSION, events: 0, metrics: {}, unavailable: [] }, null, 2)}\n`,
+  },
 ] as const;
 
 export async function installHyperflow(options: InstallHyperflowOptions): Promise<InstallHyperflowResult> {
@@ -66,25 +117,49 @@ export async function installHyperflow(options: InstallHyperflowOptions): Promis
   try {
     await checkNoSymlinkedDirs(target);
 
-    const rolledBack = await rollbackPartialInstall(target).catch(() => []);
-    for (const operation of rolledBack) {
-      result.actions.push({ type: "rollback", path: operation.path, reason: operation.type });
+    if (!dryRun) {
+      const rolledBack = await rollbackPartialInstall(target).catch(() => []);
+      for (const operation of rolledBack) {
+        result.actions.push({ type: "rollback", path: operation.path, reason: operation.type });
+      }
+    }
+
+    const plannedDirectories = new Set<string>();
+    const hyperflowDirectory = join(target, ".hyperflow");
+    if (!(await fileExists(hyperflowDirectory))) {
+      plannedDirectories.add(hyperflowDirectory);
+      result.actions.push({ type: "create-directory", path: hyperflowDirectory, reason: "missing" });
+      if (!dryRun) {
+        await mkdir(hyperflowDirectory, { recursive: true });
+      }
     }
 
     const recovery = new PartialInstallRecovery(target);
     await recovery.begin(dryRun);
+    if (!dryRun && plannedDirectories.has(hyperflowDirectory)) {
+      await recovery.recordCreatedDirectory(hyperflowDirectory, dryRun);
+    }
 
-    const assets = await renderTemplateAssets({ minimal });
+    const rendered = await renderTemplateAssets({ minimal });
+    const seeds: TemplateAsset[] = SEED_ASSETS.map((seed) => ({
+      path: seed.path,
+      content: withManagedMarker(seed.body, seed.path),
+      version: TEMPLATE_VERSION,
+      optional: false,
+      kind: "seed" as const,
+    }));
+    const assets = [...rendered, ...seeds];
 
-    for (const dir of OPENCODE_DIRS) {
+    for (const dir of [...OPENCODE_DIRS, ...HYPERFLOW_DIRS.filter((directory) => directory !== ".hyperflow")]) {
       const dirPath = join(target, dir);
-      const dirExists = await fileExists(dirPath);
-      if (!dirExists) {
-        result.actions.push({ type: "create-directory", path: dirPath, reason: "missing" });
-        if (!dryRun) {
-          await mkdir(dirPath, { recursive: true });
-          await recovery.recordCreatedDirectory(dirPath, dryRun);
-        }
+      if (await fileExists(dirPath)) {
+        continue;
+      }
+      plannedDirectories.add(dirPath);
+      result.actions.push({ type: "create-directory", path: dirPath, reason: "missing" });
+      if (!dryRun) {
+        await mkdir(dirPath, { recursive: true });
+        await recovery.recordCreatedDirectory(dirPath, dryRun);
       }
     }
 
@@ -92,13 +167,18 @@ export async function installHyperflow(options: InstallHyperflowOptions): Promis
       const absPath = join(target, asset.path);
       const dir = dirname(absPath);
 
-      if (!dryRun) {
-        const dirExists = await fileExists(dir);
-        if (!dirExists) {
-          result.actions.push({ type: "create-directory", path: dir, reason: "missing" });
+      if (!(await fileExists(dir)) && !plannedDirectories.has(dir)) {
+        plannedDirectories.add(dir);
+        result.actions.push({ type: "create-directory", path: dir, reason: "missing" });
+        if (!dryRun) {
           await mkdir(dir, { recursive: true });
           await recovery.recordCreatedDirectory(dir, dryRun);
         }
+      }
+
+      if (asset.kind === "seed" && await fileExists(absPath)) {
+        result.actions.push({ type: "skip", path: asset.path, reason: "existing-artifact" });
+        continue;
       }
 
       const decision = await decideFileConflict({
@@ -112,30 +192,42 @@ export async function installHyperflow(options: InstallHyperflowOptions): Promis
 
       if (action.type === "conflict") {
         result.conflicts.push(action);
-      } else {
-        result.actions.push(action);
-        if (!dryRun && (action.type === "create" || action.type === "overwrite")) {
-          if (action.type === "overwrite") {
-            const backupPath = await createBackup(absPath);
-            await recovery.recordBackup(absPath, backupPath, dryRun);
-            result.actions.push(action.reason === undefined ? { type: "backup", path: absPath, backupPath } : { type: "backup", path: absPath, backupPath, reason: action.reason });
-          }
-          await writeFile(absPath, asset.content, "utf8");
-          await recovery.recordCreatedFile(absPath, dryRun);
-        }
+        continue;
       }
+
+      result.actions.push(action);
+      if (dryRun || (action.type !== "create" && action.type !== "overwrite")) {
+        continue;
+      }
+      if (action.type === "overwrite") {
+        const backupPath = await createBackup(absPath);
+        await recovery.recordBackup(absPath, backupPath, dryRun);
+        result.actions.push({ type: "backup", path: absPath, backupPath, ...(action.reason === undefined ? {} : { reason: action.reason }) });
+      }
+      await writeFile(absPath, asset.content, "utf8");
+      await recovery.recordCreatedFile(absPath, dryRun);
     }
 
-    for (const dir of HYPERFLOW_DIRS) {
-      const dirPath = join(target, dir);
-      const dirExists = await fileExists(dirPath);
-      if (!dirExists) {
-        result.actions.push({ type: "create-directory", path: dirPath, reason: "missing" });
-        if (!dryRun) {
-          await mkdir(dirPath, { recursive: true });
-          await recovery.recordCreatedDirectory(dirPath, dryRun);
+    const configPlan = await planPluginRegistration(target);
+    if (configPlan.changed) {
+      result.actions.push({
+        type: "config",
+        path: configPlan.configPath,
+        reason: `plugin-registration-${configPlan.status}`,
+      });
+      if (!dryRun) {
+        if (configPlan.before !== null) {
+          const backupPath = await createBackup(configPlan.configPath);
+          await recovery.recordBackup(configPlan.configPath, backupPath, dryRun);
+          result.actions.push({ type: "backup", path: configPlan.configPath, backupPath, reason: "plugin-registration" });
         }
+        await writePluginRegistration(configPlan);
+        await recovery.recordCreatedFile(configPlan.configPath, dryRun);
+      } else if (configPlan.before !== null) {
+        result.actions.push({ type: "backup", path: configPlan.configPath, reason: "plugin-registration" });
       }
+    } else {
+      result.actions.push({ type: "skip", path: configPlan.configPath, reason: "plugin-already-registered" });
     }
 
     if (!dryRun) {
@@ -163,6 +255,23 @@ export async function installHyperflow(options: InstallHyperflowOptions): Promis
     result.ok = false;
     return result;
   }
+}
+
+/**
+ * Creates the full `.hyperflow/` directory set without touching any files.
+ * Shared by `install` and `init` so both produce the same tree.
+ */
+export async function ensureHyperflowTree(root: string): Promise<string[]> {
+  const created: string[] = [];
+  for (const dir of HYPERFLOW_DIRS) {
+    const dirPath = join(root, dir);
+    if (await fileExists(dirPath)) {
+      continue;
+    }
+    await mkdir(dirPath, { recursive: true });
+    created.push(dirPath);
+  }
+  return created;
 }
 
 async function checkNoSymlinkedDirs(target: string): Promise<void> {
@@ -197,6 +306,8 @@ export interface InstallOptions {
   target?: string;
   global?: boolean;
   dryRun?: boolean;
+  force?: boolean;
+  minimal?: boolean;
 }
 
 export interface InstallResult {
@@ -207,6 +318,7 @@ export interface InstallResult {
   filesUpdated: number;
   filesBackedUp: number;
   errors: string[];
+  actions: InstallAction[];
 }
 
 export async function install(options: InstallOptions = {}): Promise<InstallResult> {
@@ -215,22 +327,23 @@ export async function install(options: InstallOptions = {}): Promise<InstallResu
 
   const inner = await installHyperflow({
     target,
-    force: false,
+    force: options.force ?? false,
     dryRun: options.dryRun ?? false,
-    minimal: false,
+    minimal: options.minimal ?? false,
   });
 
   return {
     ok: inner.ok,
     target,
     isGlobal,
-    filesInstalled: inner.actions.filter(a => a.type === "create").length,
-    filesUpdated: inner.actions.filter(a => a.type === "overwrite").length,
-    filesBackedUp: 0,
+    filesInstalled: inner.actions.filter((action) => action.type === "create").length,
+    filesUpdated: inner.actions.filter((action) => action.type === "overwrite").length,
+    filesBackedUp: inner.actions.filter((action) => action.type === "backup").length,
     errors: [
       ...inner.errors,
-      ...inner.conflicts.map(c => "Conflict at " + c.path + ": " + (c.reason ?? "user file") + " (use --force to overwrite)"),
+      ...inner.conflicts.map((conflict) => "Conflict at " + conflict.path + ": " + (conflict.reason ?? "user file") + " (use --force to overwrite)"),
     ],
+    actions: inner.actions,
   };
 }
 

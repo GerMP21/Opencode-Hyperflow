@@ -1,499 +1,348 @@
-# Architecture Guide
+# Architecture
 
-Overview of OpenCode HyperFlow system architecture and components.
+> **Status: TARGET — HyperFlow v1.0 on OpenCode 2.**
+> This page describes the architecture HyperFlow will have once the change `v1-parity-opencode-2` is implemented.
+> It is written ahead of the code. The **Current shipped state** section at the end of this page states what the released package does today and where the gap is.
+> Plan of record: `openspec/changes/v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
 
-## System Overview
+HyperFlow is a structured workflow system for software change. It turns a PRD or a bug report into specs, questions, decisions, a plan, a task graph, tests, code, verification evidence, and release artifacts — and it refuses to let a project skip a step.
 
-HyperFlow is a structured workflow automation system built on top of OpenCode. It transforms software specifications into executable plans while enforcing quality gates and safety constraints.
+HyperFlow is not an agent runtime and not a service. The host model does the reasoning and the editing. HyperFlow supplies the deterministic tools, the prompt-configured agents, the command bodies, and the skills, and it owns the durable state those actions must agree with.
 
-```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                           OpenCode HyperFlow                                 │
-├─────────────────────────────────────────────────────────────────────────────┤
-│  CLI / Installer  │  Workflow Kernel  │  Tool Layer     │  OpenCode Assets  │
-│  (src/cli.ts,     │  (src/workflows/  │  (src/tools/,   │  (.opencode/      │
-│   src/installer/) │   src/core/)      │  src/adapters/) │   agents/         │
-│                   │                   │                 │   commands/       │
-│                   │                   │                 │   skills/tools/)  │
-├───────────────────┴───────────────────┴─────────────────┴───────────────────┤
-│                           Core Components                                    │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐    │
-│  │   Schemas    │  │   Artifact   │  │    State     │  │   Scheduler  │    │
-│  │   (Zod)      │  │  Repository  │  │   Machine    │  │              │    │
-│  └──────────────┘  └──────────────┘  └──────────────┘  └──────────────┘    │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐    │
-│  │  Permissions │  │  Checkpoints │  │   Adapters   │  │  Template    │    │
-│  │   & Gates    │  │   & Backup   │  │ (Stack/Test) │  │  Renderer    │    │
-│  └──────────────┘  └──────────────┘  └──────────────┘  └──────────────┘    │
-├─────────────────────────────────────────────────────────────────────────────┤
-│                           Durable State (.hyperflow/)                        │
-│  ┌────────────┐  ┌────────────┐  ┌────────────┐  ┌────────────┐            │
-│  │ state.json │  │  specs/    │  │ questions/ │  │ decisions/ │            │
-│  └────────────┘  └────────────┘  └────────────┘  └────────────┘            │
-│  ┌────────────┐  ┌────────────┐  ┌────────────┐  ┌────────────┐            │
-│  │   plans/   │  │ tasks.json │  │ test-map   │  │ handoff.md │            │
-│  └────────────┘  └────────────┘  └────────────┘  └────────────┘            │
-└─────────────────────────────────────────────────────────────────────────────┘
-```
+## Execution model
 
-## Module Boundaries
+The division of labour is the whole architecture in one paragraph:
 
-### CLI / Installer Layer (`src/cli.ts`, `src/installer/`)
-
-Entry point for the `npx opencode-hyperflow` command — installs, uninstalls, and diagnoses HyperFlow.
-
-**Responsibilities**:
-- Parse CLI arguments (`install`, `uninstall`, `doctor`)
-- Copy HyperFlow assets to `.opencode/` with managed-file markers
-- Register the plugin in project `opencode.json`
-- Initialize `.hyperflow/` directory structure and initial state
-- Run doctor checks reporting asset counts and state validity
-
-**Key Files**:
-- `src/cli.ts`: Main CLI entry point (compiled to `dist/cli.js`, the `bin` target)
-- `src/installer/install.ts`: `installHyperflow()` — conflict policy, managed markers, `.hyperflow/` init
-- `src/installer/doctor.ts`: `runDoctor()` — checks asset counts, state validity, stack status
-- `src/installer/template-renderer.ts`: Renders assets with `hyperflow-managed version=1` markers
-- `src/installer/conflict-policy.ts`: Determines create/skip/overwrite/conflict decision per file
-
-### Core Layer (`src/core/`)
-
-Central business logic and domain models.
-
-#### Schemas (`src/core/schemas/`)
-
-Type definitions and validation for all artifacts.
-
-**Key Schemas**:
-- `State`: Workflow state and project metadata
-- `SpecFrontmatter`: Specification metadata
-- `Task`: Task definition and status
-- `QualityGate`: Quality gate configuration
-
-**Features**:
-- Zod runtime validation
-- TypeScript type inference
-- JSON Schema generation
-- Migration support
-
-#### Artifact Repository (`src/core/artifacts/`)
-
-Durable storage for all HyperFlow artifacts.
-
-**Responsibilities**:
-- Atomic file writes
-- Deterministic ID allocation
-- Filename-ID consistency validation
-- Backup creation
-- Lock management
-
-**Key Classes**:
-- `ArtifactRepository`: Main repository interface
-- `LockManager`: File locking for concurrent access
-
-#### Workflow Kernel (`src/core/workflow/`)
-
-Central orchestrator for all workflow operations.
-
-**Responsibilities**:
-- Phase transition validation
-- Blocker resolution
-- Permission enforcement
-- Checkpoint creation
-- Audit logging
-
-**Key Classes**:
-- `WorkflowKernel`: Main orchestrator
-- `PhaseValidator`: Valid phase transitions
-- `PermissionChecker`: Approval gate logic
-
-#### State Machine (`src/core/schemas/transitions.ts`)
-
-Valid workflow phase transitions.
+- **The host orchestrates.** OpenCode 2 runs the model loop: it decides what to do next, chooses a command or a tool, and produces the text and edits. HyperFlow never runs its own agent loop, never schedules model turns, and never shells out to a second model.
+- **HyperFlow supplies determinism.** Every operation that must produce the same artifact from the same inputs is a tool. Tools read and write `.hyperflow/` through one repository layer, validate their inputs, and return evidence.
+- **HyperFlow supplies prompts as packaged content.** Agents are markdown definitions installed into the project because the host cannot add agents at runtime. Command bodies and skills are packaged with the plugin and registered from that content, so a project does not accumulate copies.
+- **HyperFlow owns the phase.** No command, tool, or model turn writes `state.phase`. The workflow kernel does, after checking that the transition is legal and the preconditions hold.
 
 ```
-EMPTY → INITIALIZED → STACK_UNKNOWN/STACK_SELECTED
-  → PRD_CAPTURED → PRD_ATOMIZED → SPEC_DRAFTED → SPEC_CONFIRMED
-  → PLAN_DRAFTED → PLAN_CONFIRMED → TASKS_READY → TEST_STRATEGY_READY
-  → IMPLEMENTING → IMPLEMENTED → VERIFYING → VERIFIED
-  → SHIP_READY → HANDOFF_READY
+┌──────────────────────────────────────────────────────────────────────────┐
+│ OpenCode 2 host                                                          │
+│  model loop · session context · permission prompts · command dispatch     │
+└───────────────┬───────────────────────────────┬──────────────────────────┘
+                │ loads at startup              │ invokes /hf-*, calls hf_*
+┌───────────────▼───────────────────────────────▼──────────────────────────┐
+│ src/plugin/ — the only host-aware layer                                   │
+│  define.ts · runtime.ts · tool-registry.ts · command-registry.ts          │
+│  skill-registry.ts · hooks.ts                                             │
+└───────────────┬──────────────────────────────────────────────────────────┘
+                │ plain function calls, no host types
+┌───────────────▼──────────────────────────────────────────────────────────┐
+│ Pure layers                                                               │
+│  src/core/      schemas · workflow kernel · artifacts · scheduler         │
+│  src/tools/     36 deterministic (options) → result functions             │
+│  src/workflows/ 21 kernel-mediated command implementations                │
+└───────────────┬──────────────────────────────────────────────────────────┘
+                │ atomic writes, locks, backups, audit
+┌───────────────▼──────────────────────────────────────────────────────────┐
+│ .hyperflow/ — committable, diffable, readable without the host            │
+└──────────────────────────────────────────────────────────────────────────┘
 ```
 
-**Illegal Transitions**:
-- Cannot jump from `SPEC_DRAFTED` to `IMPLEMENTED`
-- Cannot plan with unresolved blocking questions
-- Cannot implement without confirmed specs
+## Layering and the host seam
 
-### Workflow Layer (`src/workflows/`)
+**Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
-TypeScript implementations of every `/hf-*` workflow command.
+`src/plugin/` is the only layer permitted to import `@opencode/plugin`. Everything below it is a pure function of `(options, resolved project root)` and knows nothing about sessions, hooks, or host schemas.
 
-#### Commands (`src/workflows/commands/`)
+| Layer | Path | Imports the host SDK | Responsibility |
+|---|---|---|---|
+| Plugin entry | `src/index.ts` | No | Export the plugin definition built in `src/plugin/define.ts` — identity `hyperflow`, one `setup` function. Nothing else public. |
+| Host adapter | `src/plugin/` | **Yes — only here** | Resolve the project root, build shared repository and kernel handles, convert zod argument schemas, shape host tool and command results, register and tear down hooks. |
+| Core | `src/core/` | No | Phase table and transitions, state and artifact schemas, migrations, artifact repository, scheduler, gate aggregation. |
+| Tools | `src/tools/` | No | Deterministic operations over a project root: read, measure, generate, write through the repository. |
+| Commands | `src/workflows/commands/` | No | One implementation per `/hf-*`, each with a preflight and a kernel transition request. |
+| Installer and CLI | `src/installer/`, `src/cli.ts` | No | Filesystem installation of agents, configuration merge, doctor, init, status, export. |
+| Assets | `src/assets/` | Not applicable | Agent definitions, command prompt bodies, skill content. Content, not code. |
 
-11 command runner functions (tested — 113 tests passing):
-- `runInitCommand` — creates `.hyperflow/` structure, detects stack, writes initial state
-- `runLoadPrdCommand` — ingests PRD, creates atomic specs/questions/decisions
-- `runSpecCommand` — creates atomic specs from freeform text
-- `runStatusCommand` — reads state and reports phase, blockers, next action
-- `runResetCommand` — soft/task/full reset modes with backup
-- `runPlanCommand` — creates PLAN-*.md from confirmed specs
-- `runTasksCommand` — generates tasks.json dependency graph
-- `runTestmapCommand` — selects test framework and writes test-map.json
-- `runVerifyCommand` — runs quality gates and writes quality report
-- `runClarifyCommand` — resolves questions into decisions
-- `runReviewCommand` — structured review writing verification/review.md
+Why the rule exists:
 
-**Command Structure**:
-```typescript
-interface Command {
-  execute(options: Options): Promise<Result>;
+1. **Host churn has one blast radius.** The OpenCode API is young and partly experimental. When a host domain changes, one file changes, not thirty.
+2. **The core stays testable without a host.** The headless suite exercises phases, gates, tools, and artifacts with no OpenCode process running.
+3. **The divergence class disappears.** The V1 asset wrappers imported the package by name from a copied tree and were never compiled, which is how twenty of them came to call real functions with the wrong arguments. A registry plus one seam makes that a build error.
+
+The rule is enforced, not aspirational: a repository check fails the build when a file outside `src/plugin/` imports a host module, and a second check fails when `phase` is assigned outside `src/core/`.
+
+## Target directory layout
+
+**Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
+
+```
+src/
+├── index.ts                 # Plugin.define({ id: "hyperflow", setup }) — the only public entry
+├── plugin/                  # the ONLY layer that imports @opencode/plugin
+│   ├── define.ts            # setup(): register tools, commands, skills, hooks; return cleanup
+│   ├── runtime.ts           # root resolution, repository + kernel handles, host preferences
+│   ├── tool-registry.ts     # { name, description, args, handler } entries → host tool namespace
+│   ├── command-registry.ts  # 21 commands → host commands, each with kernel preflight
+│   ├── skill-registry.ts    # skill content → host skills
+│   └── hooks.ts             # session context banner, permission assertions, deploy guard
+├── core/                    # pure; unchanged in spirit
+│   ├── artifacts/           # repository, atomic writes, locks, backups, audit, id allocation
+│   ├── schemas/             # phases, transitions, gates, state, migrations (v1 → v2)
+│   ├── workflow/            # kernel: transitions, preconditions, approvals, gate aggregation
+│   └── scheduler.ts         # dependency + conflict aware grouping
+├── tools/                   # pure (options) → result
+├── workflows/commands/      # 21 kernel-mediated command implementations
+├── installer/               # agents-only install/uninstall, truthful doctor, conflict policy
+├── cli.ts                   # install, uninstall, doctor, init, status, export
+└── assets/
+    ├── agents/*.md          # 16 — the only files installed into a project
+    ├── commands/*.md        # 21 prompt bodies — packaged, not installed
+    └── skills/*/SKILL.md    # 34 — packaged, not installed
+```
+
+Deleted by the same change: `src/templates/` (never shipped, entirely stubbed), `src/assets/opencode/tools/` (the 37 divergent wrappers), `src/assets/opencode/plugins/` (V1 plugin stubs), `src/agents/` (duplicate of the command behaviour), and `tests/templates/inventory.test.ts` (the test that asserted the stubs).
+
+## Command execution, end to end
+
+**Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
+
+A command is not a markdown file the model interprets. It is a registered host command whose `execute` runs TypeScript before the model sees anything.
+
+```
+user types /hf-implement
+  ↓
+command-registry resolves the command
+  ↓
+preflight (no writes yet)
+  ├── phase legality: is this command legal in the current phase?
+  ├── approvals: does it need a grant that is absent?
+  └── gate state: is a required gate failing?
+  ↓ blocked ──► return { phase, blockers[], nextLegalAction } ; nothing changed
+  ↓ passes
+switch to the command's owning agent
+  ↓
+send the packaged prompt body + the current task context
+  ↓
+model works; calls hf_* tools
+  ↓
+tools validate arguments → run pure core → write artifacts via the repository
+  ↓
+command requests a kernel transition
+  ↓
+kernel re-checks preconditions, writes state.json atomically, appends the audit event
+  ↓
+result carries phase, artifacts written, evidence paths
+```
+
+Two properties follow from doing preflight in code rather than in prose:
+
+- A command that cannot legally run **cannot half-run**. A prompt can only ask the model to be careful; a preflight can return blockers and write nothing.
+- A refusal is **repeatable and inspectable**: same invocation, same blockers, project unchanged.
+
+The boundary is honest: the model still has the host's own edit and bash tools on application code. HyperFlow does not pretend to intercept them all. It makes every phase transition and every gate artifact kernel-gated, so a bypass leaves the workflow visibly stuck — the phase does not advance, and shipping stays blocked.
+
+## Tool registry model
+
+**Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
+
+All tools live in one table. Adding a source file does not add a tool; adding a registry entry does.
+
+```ts
+interface ToolEntry<A extends z.ZodType> {
+  name: string;                                  // one namespace, e.g. hf_run_tests
+  description: string;                           // what the host shows the model
+  args: A;                                       // declared once, in zod
+  handler: (args: z.infer<A>, ctx: ProjectContext) => Promise<ToolResult>;
 }
 ```
 
-Each command:
-1. Reads current state via `ArtifactRepository`
-2. Validates preconditions via workflow kernel
-3. Performs operation using `src/tools/` functions
-4. Updates state via kernel
-5. Writes artifacts to `.hyperflow/`
-6. Returns structured, typed result
+| Property | Contract |
+|---|---|
+| Count | 36 entries, matching the PRD's named tool list exactly. |
+| Registration | One host call at plugin load, under the HyperFlow namespace. No per-file wrappers, no duplicate names. |
+| Arguments | Declared once in zod; converted with `z.toJSONSchema()` for the host, so the host and the tool enforce the same schema. An undeclared or missing argument is rejected before the handler runs. |
+| Results | A stable envelope (`ok`, `tool`, `status`, `evidence`, plus tool-specific payload). A refusal uses the same outer fields as a success. |
+| Refusals | Structured, never thrown: current phase, unmet precondition, next legal action. Nothing is written. |
+| Phase writes | Tools cannot set `state.phase`. A state-writing payload containing a phase is refused and names the kernel as the required path. |
+| Evidence | Any tool that writes an artifact or runs a command reports its path, identifier, and status. A tool with no evidence says so. |
+| Lifecycle | Implementation is three deterministic tools — begin a task, record an attempt, complete a task — replacing the callback-driven `hf_implement_task`. Completion requires recorded red-phase evidence; exceeding the repair bound blocks the task. |
+| Contract test | Every entry is invoked against a fixture project root. A wrong argument shape or a wrong result field fails the build. |
 
-### Tool Layer (`src/tools/`)
+Argument validation is the reason the registry exists. The shipped V1 wrappers passed a string where an options object was expected and read fields the implementation never returned, and nothing compiled them. One declaration per tool, exercised by one contract test, removes the class rather than the instances.
 
-Deterministic utility functions.
+## Artifact repository
 
-**Tool Categories**:
-- Stack detection: `hf_detect_stack`, `hf_prompt_for_stack`
-- PRD processing: `hf_ingest_prd`, `hf_atomize_prd`
-- Spec management: `hf_write_atomic_spec`, `hf_validate_specs`
-- Planning: `hf_write_plan`, `hf_validate_plan`, `hf_activate_plan`
-- Tasks: `hf_write_tasks`, `hf_next_task`, `hf_update_task`
-- Testing: `hf_select_tests`, `hf_run_tests`, `hf_parse_failures`
-- Quality: `hf_run_lint`, `hf_run_typecheck`, `hf_run_coverage`
-- Advanced: `hf_run_fuzz`, `hf_run_ablation`, `hf_score_quality`
+`.hyperflow/` is written through one repository, not by ad-hoc `fs.writeFile` calls. The repository provides five guarantees:
 
-### Adapters (`src/adapters/`)
+| Guarantee | Behaviour |
+|---|---|
+| Atomic writes | Content is written to a temporary file in the destination directory and renamed into place. A failed write leaves the previous file intact and removes the temporary file. |
+| Validation | JSON is validated against its zod schema before it replaces anything; Markdown is validated by frontmatter schema. |
+| Backups | Overwriting an existing artifact creates a backup first. Restoring a backup is an explicit operation, not an implicit one. |
+| Locks | A PID-and-token lock file guards state mutation, with an expiry so a killed process cannot lock a project forever. |
+| Audit | Every state write and every refused destructive operation appends an event to `.hyperflow/audit.log`. The log is append-only. |
+| Deterministic IDs | Identifiers are allocated from the artifact counters and the IDs already on disk, so the same project history yields the same sequence. Filename and frontmatter ID must match. |
 
-Ecosystem-specific integrations.
+The practical consequence: `.hyperflow/` can be committed, diffed, reviewed, and read by a human without running HyperFlow. That property is a precondition for the headless test suite and a product promise, not an implementation detail.
 
-#### Stack Detection (`src/adapters/stack-detection.ts`)
+## State model and phase authority
 
-Detects project technology stack:
-- Language (TypeScript, Python, Go, Rust)
-- Framework (Express, FastAPI, React)
-- Package manager (npm, pip, cargo)
-- Testing framework (Vitest, pytest, go test)
-
-#### Test Selection (`src/adapters/test-selection.ts`)
-
-Maps detected stack to test commands:
-```typescript
-interface TestSelection {
-  unit: string | null;      // e.g., "npm test"
-  integration: string | null;
-  coverage: string | null;  // e.g., "npm run coverage"
-  lint: string | null;      // e.g., "npm run lint"
-  typecheck: string | null; // e.g., "npm run typecheck"
-}
-```
-
-### Installer (`src/installer/`)
-
-HyperFlow installation and management.
-
-#### Install (`src/installer/install.ts`)
-
-Installs OpenCode assets and initializes `.hyperflow/`.
-
-**Features**:
-- Dry-run support (`--dry-run`)
-- Conflict detection and resolution
-- Backup before overwrite
-- Partial install recovery
-
-#### Doctor (`src/installer/doctor.ts`)
-
-Diagnostics for HyperFlow installation.
-
-**Checks**:
-- OpenCode configuration
-- Installed asset counts
-- State file validity
-- Git repository status
-- Stack detection
-
-### OpenCode Assets (`src/assets/opencode/`)
-
-Source templates for all installed OpenCode assets. Copied to `.opencode/` by the installer with `hyperflow-managed version=1` markers.
-
-**Inventory**:
-- 11 agents (`src/assets/opencode/agents/`)
-- 21 commands (`src/assets/opencode/commands/`)
-- 16 skills (`src/assets/opencode/skills/`)
-- 37 tools (`src/assets/opencode/tools/`)
-- 7 plugins (`src/assets/opencode/plugins/`)
-
-## Data Flow
-
-### Initialization Flow
+State lives in `.hyperflow/state.json` and nowhere else. The host's plugin storage is opaque and uncommittable, so it holds at most two preferences (telemetry consent, last doctor run) and never workflow state.
 
 ```
-CLI: init command
-  ↓
-Install HyperFlow assets
-  ↓
-Create state.json (INITIALIZED)
-  ↓
-Detect stack
-  ↓
-Create test-map.json
-  ↓
-Create quality-gates.json
-  ↓
-Create handoff.md
-  ↓
-Generate stack question (if unknown)
-  ↓
-Return InitCommandResult
+command or tool
+  ↓ asks
+workflow kernel
+  ├── is the transition in the legal table?
+  ├── are the phase preconditions satisfied? (stack known, specs approved, plan approved,
+  │   current task set, required dependency approvals present)
+  ├── does an approval need to exist and does it?
+  ↓ all satisfied
+repository.writeState() → backup → atomic write → audit event
 ```
 
-### PRD Ingestion Flow
+Rules the kernel enforces:
+
+1. Exactly one phase value at a time, always one of the 21 phases.
+2. The kernel is the only writer of `state.phase`. A repository check fails the build on any other assignment.
+3. A transition absent from the legal table is refused. The contract names at minimum these refusals: `SPEC_DRAFTED → IMPLEMENTING`, `PLAN_DRAFTED → SHIP_READY`, `PLAN_REJECTED → TASKS_READY`, `IMPLEMENTING → SHIP_READY`, `BLOCKED → SHIP_READY`, `STACK_UNKNOWN → PLAN_DRAFTED`.
+4. A refused transition leaves the phase unchanged and is recorded with the attempted target.
+5. Blockers are returned, not thrown: the caller gets the current phase, the blocking reasons, and the next legal action.
+
+Every one of the 21 phases is reachable, including `SHIP_READY` and `HANDOFF_READY`, because `/hf-ship` and `/hf-handoff` are real commands that request those transitions. The full phase list, the approval kinds, and the state fields are specified in [Schemas](schemas.md).
+
+## Target `.hyperflow/` tree
+
+**Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
 ```
-CLI: load-prd command
-  ↓
-Read PRD markdown file
-  ↓
-Copy to .hyperflow/prd/source.md
-  ↓
-Generate section index
-  ↓
-Extract atomic specs
-  → Create .hyperflow/specs/SPEC-*.md
-  ↓
-Extract questions
-  → Create .hyperflow/questions/Q-*.md
-  ↓
-Extract decisions
-  → Create .hyperflow/decisions/DEC-*.md
-  ↓
-Update state.json (PRD_ATOMIZED)
-  ↓
-Return LoadPrdCommandResult
+.hyperflow/
+├── state.json                  # phase, workspace, approvals, counters, gates, metrics
+├── audit.log                   # append-only audit events
+├── prd/
+│   ├── source.md               # raw ingested PRD
+│   ├── index.json              # section → artifact index
+│   └── extracted-summary.md
+├── specs/SPEC-*.md
+├── questions/Q-*.md
+├── decisions/DEC-*.md
+├── plans/PLAN-*.md             # every version preserved; supersede chain in frontmatter
+├── active-plan.md              # regenerated mirror of the active plan
+├── architecture/ARCH-*.md
+├── contracts/                  # openapi.yaml, graphql.schema, protobuf/
+├── tasks.json
+├── task-dag.mmd
+├── test-map.json
+├── quality-gates.json
+├── quality-report.json
+├── verification/
+│   ├── unit.log
+│   ├── integration.log
+│   ├── bdd.log
+│   ├── fuzz.log
+│   ├── ablation.log
+│   ├── coverage.json
+│   ├── review.md
+│   └── security-review.md
+├── telemetry/                  # append-only event store + summary.json + static report
+├── scheduler/                  # one run record per parallel execution
+├── ablation/                   # one record per ablation run
+├── ci/                         # github-actions.yml, gitlab-ci.yml — generated, not deployed
+├── release.md
+├── rollback.md
+└── handoff.md
 ```
 
-### Planning Flow
+Every directory in this tree is registered in the installer's directory list and the shared bootstrap, so a fresh install produces the whole structure and a later command never has to invent a missing directory.
 
-```
-CLI: plan command
-  ↓
-Validate: no blocking questions
-  ↓
-Read confirmed specs and decisions
-  ↓
-Generate plan content
-  ↓
-Create .hyperflow/plans/PLAN-*.md
-  ↓
-Update active-plan.md mirror
-  ↓
-Update state.json activePlanId
-  ↓
-Update state.json (PLAN_CONFIRMED)
-  ↓
-Return PlanCommandResult
-```
+## Host domains the plugin uses
 
-### Implementation Flow
+**Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
-```
-CLI: implement command
-  ↓
-Validate phase (TEST_STRATEGY_READY or later)
-  ↓
-Load task context
-  ↓
-If non-scaffolding task:
-  → Write failing test
-  → Run test (expect failure)
-  ↓
-Apply implementation
-  ↓
-Run tests
-  → Success: mark task passed
-  → Failure: attempt repair (max 3)
-  → 3 failures: mark blocked
-  ↓
-Update tasks.json
-  ↓
-Update handoff.md
-  ↓
-Return ImplementCommandResult
-```
+| Domain | What HyperFlow does with it | Why |
+|---|---|---|
+| Plugin lifecycle | `Plugin.define` at load; return a cleanup function on teardown | One registration point, no duplicate hooks after a reload, no state written during teardown. |
+| Tools | Registers the 36-entry registry under one namespace | The only way the model can run deterministic HyperFlow operations. |
+| Commands | Registers all 21 `/hf-*` commands with name, description, owning agent, and an `execute` that preflights | Preconditions must be checked in code before a model turn. |
+| Skills | Registers 34 PRD skills plus 3 project extensions (`prd-atomization`, `tdd-workflow`, `workflow-gates`) from packaged content | Skills work without copying directories into the project. |
+| Agents | Reads the host's agent list; agents themselves are **installed files** | The host agent API can list, get, update, and remove agents but cannot add one. |
+| Session context | Injects current phase, active blockers, and next legal actions, plus the effective permission rules | A resumed session must start from the real state, not from the model's guess. |
+| Permissions | Asserts approval before destructive operations; denies deploy in every phase | Safety posture is enforced at the seam, in one place. |
+| Events | Subscribes to the session events it needs; releases every subscription on unload | Context injection and permission assertions follow the session. |
+| Storage | At most two preferences: telemetry consent, last doctor run | Workflow state stays in `.hyperflow/`; storage is opaque and uncommittable. |
+| Browser automation | Registers a browser automation server only when the host supports one and the project has a browser stack | Browser E2E is optional evidence; HyperFlow bundles no driver. |
 
-## Component Interactions
+### Safety posture
 
-### Workflow Kernel Interactions
+One posture in every phase:
 
-```
-Command
-  ↓
-WorkflowKernel.execute()
-  ├── Validate phase transition
-  ├── Check permissions
-  ├── Resolve blockers
-  └── Append audit event
-  ↓
-Execute command logic
-  ↓
-WorkflowKernel.updateState()
-  ├── Validate new state
-  └── Append audit event
-  ↓
-Return result
-```
+| Operation | Rule |
+|---|---|
+| Read | Allowed without a prompt. |
+| Edit | Ask. |
+| Shell command | Ask. |
+| Dependency install | Ask, and record the approval kind. |
+| File deletion | Ask, scoped to the paths the grant covers. |
+| Migration | Ask, and record the approval kind. |
+| Commit | Ask, and record the approval kind. |
+| Deploy | **Denied in every phase**, approval or not. Release produces artifacts and instructions only. |
 
-### Artifact Repository Interactions
+Phase-scoped path rules narrow this further: PRD ingestion, spec, and planning phases may write `.hyperflow/` artifacts but not application code; implementation, bugfix, and refactor phases may edit application code only after their test precondition is met. Refusals never advance the workflow — a project that cannot proceed becomes `BLOCKED` with the reason on record.
 
-```
-Command
-  ↓
-ArtifactRepository.readState()
-  ├── Read state.json
-  └── Validate against schema
-  ↓
-Command logic
-  ↓
-ArtifactRepository.writeState()
-  ├── Validate state
-  ├── Create backup
-  ├── Atomic write
-  └── Verify write
-  ↓
-Return result
-```
+## Multi-repository workspaces
 
-## Security Model
+**Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
-### Permission Gates
+Multi-repo is one project, one `.hyperflow/`, one task graph — not one workflow tree per repository with a federation layer.
 
-| Operation | Required Approval |
-|-----------|-------------------|
-| Install overwrite | `--force` flag |
-| Full reset | `--approve` flag |
-| Delete files | `delete-files` approval |
-| Migration | `migration` approval (major versions) |
-| Deploy | `deploy` approval |
-| Behavior change | `refactor-behavior-change` approval |
+- The state gains a workspace manifest: each repository has an id, a root, a role, and its own detected languages and frameworks. Exactly one repository is primary.
+- A task names its repository. The scheduler refuses a task naming a repository that is not registered, and never dispatches work into a repository the task does not name.
+- Artifacts are written in the owning repository. The primary repository holds the aggregate quality report, with per-repository gate sections.
+- Stack detection runs per repository and reports separately; it does not merge two stacks into one answer.
+- A single-repository project keeps `project.root`, gets a manifest describing that one repository as primary, and behaves exactly as before.
 
-### Safety Guarantees
+## Extension points
 
-1. **No silent overwrites**: All file writes check for conflicts
-2. **Backup before change**: Destructive operations create backups
-3. **Dry-run support**: Install and dangerous ops support preview
-4. **Immutable artifacts**: Plans and decisions are append-only
-5. **Audit trail**: Every mutation is logged
+| To add | Do this | Do not |
+|---|---|---|
+| A tool | Add one `ToolEntry` to the registry with zod arguments and a typed result; add it to the contract test's fixture exercise | Add a file to an asset tree and expect it to be exposed |
+| A command | Add one implementation in `src/workflows/commands/`, declare its owning agent, register it with a preflight, and route its phase change through the kernel | Write `state.phase` from the command |
+| An agent | Add `src/assets/agents/<name>.md` with frontmatter and substantive content | Rely on the host to add an agent at runtime |
+| A skill | Add `src/assets/skills/<name>/SKILL.md`; the skill registry resolves it by name | Install a skill directory into the project |
+| A quality gate | Add it to the gate set with its required-ness and, where it applies, a threshold or maximum; give it an evidence path and a pass/fail/setup-required fixture | Report a gate as passing because its input file exists |
+| An adapter | Add detection in `src/adapters/` and update the test-selection matrix, with a fixture | Special-case a stack inside a command |
 
-## Performance Considerations
+## What is explicitly not in the architecture
 
-### File I/O
+- **No hosted service.** Nothing leaves the project. Telemetry is a local JSONL file, a local summary, and a static HTML report.
+- **No background daemon.** HyperFlow runs inside the host's request; nothing keeps running after a command returns.
+- **No database.** `.hyperflow/` files are the store.
+- **No deployment.** HyperFlow never deploys, publishes, tags, or creates a release. It generates CI configuration, release notes, a rollback plan, and checklists; the actions remain instructions behind an explicit approval.
+- **No second agent runtime.** HyperFlow does not run model turns, schedule models, or maintain its own session store.
+- **No OpenCode 1 support.** The V1 plugin signature and V1 hook names are not implemented, not shimmed, and not detected at runtime beyond a diagnostic.
+- **No browser driver.** Browser automation is a host capability plus an optional gate; HyperFlow installs no browser stack.
+- **No CI platform.** Generated pipelines are configuration. HyperFlow does not become a pipeline runner.
 
-- Atomic writes prevent corruption
-- Lock files enable safe concurrency
-- Lazy loading of large artifacts
-- Rotatable verification logs
+## Current shipped state
 
-### State Management
+The released package is a V1-era library and installer. It contains a sound deterministic core, but almost none of it is reachable from an OpenCode 2 session.
 
-- State is read once per command
-- Incremental updates minimize writes
-- Caching at repository layer
+| Area | Released today | Target (v1.0) |
+|---|---|---|
+| Plugin loading | `src/index.ts` exports a type and re-exports tools and schemas; no plugin factory, so the registered package exposes zero hooks | `Plugin.define({ id: "hyperflow", setup })` registers tools, commands, skills, and hooks on load |
+| Host SDK | `@opencode-ai/plugin` (V1); the 7 files under `src/assets/opencode/plugins/` use the V1 signature and V1 hook names, which OpenCode 2 does not load | `@opencode/plugin` 2.x only; the V1 asset stubs are deleted |
+| Host seam | No seam — V1 wrappers import the package by name from the asset tree | `src/plugin/` is the only layer that imports the host SDK |
+| Tools | 37 wrapper files copied rather than compiled; 20 call real functions with wrong argument shapes or read fields that do not exist; none were type-checked | One 36-entry registry, arguments declared once in zod, a contract test per entry |
+| Commands | 14 command modules; commands such as `tasks`, `testmap`, `spec`, `load-prd`, and `clarify` write `state.phase` directly; `verify` fabricates a kernel result | 21 commands, registered programmatically, kernel preflight before any model turn |
+| Phase authority | The kernel exists (`src/core/workflow/`) and is called by one test; six of 21 phases are never assigned by any code path, including `SHIP_READY` and `HANDOFF_READY` | The kernel is the only writer; every phase reachable; illegal transitions refused |
+| Asset trees | Two trees: `src/assets/` (shipped) and `src/templates/` (never shipped, every file a stub, with a passing test asserting the stub markers) | One tree; `src/templates/` deleted; the inventory test fails on any scaffold marker |
+| Agents and skills | 11 agents and 16 skills shipped as copied files; commands are installed markdown | 16 agents installed as files; 34 PRD skills plus 3 extensions packaged; commands packaged |
+| State | Single-repository `state.json` at schema v1 | Schema v2 with a workspace manifest; `.hyperflow/` remains the single source of truth |
+| Gates | Gate statuses are recorded, but the file shape carries no threshold, so coverage cannot be compared against 80 | 16 gates evaluated with required-ness, optional threshold/maximum, and `setup-required` distinct from `failed` |
 
-### Task Scheduling
+## See also
 
-- Dependency graph enables parallelization
-- File overlap detection prevents conflicts
-- Priority-based task selection
-
-## Extension Points
-
-### Adding New Commands
-
-1. Create command file in `src/workflows/commands/`
-2. Define options and result interfaces
-3. Implement execute function
-4. Add CLI routing
-5. Add template in `src/templates/commands/`
-6. Register in installer
-
-### Adding New Tools
-
-1. Create tool file in `src/tools/`
-2. Export deterministic function
-3. Add template in `src/templates/tools/`
-4. Update tool index
-
-### Adding New Adapters
-
-1. Create adapter in `src/adapters/`
-2. Implement detection/selection logic
-3. Update test selection matrix
-4. Add fixture for testing
-
-## Testing Strategy
-
-### Unit Tests
-
-- Schema validation
-- Tool functions
-- Adapter logic
-
-### Integration Tests
-
-- Command workflows
-- Artifact repository
-- State transitions
-
-### Fixture Tests
-
-- Empty project
-- Existing OpenCode project
-- Conflicting install
-- Corrupt state
-- MVP workflow
-- Bugfix workflow
-- Refactor workflow
-
-## Deployment Architecture
-
-HyperFlow is distributed as an npm package. The primary usage is one-off execution via `npx` or `bunx`.
-
-```
-opencode-hyperflow/                     # npm package root
-├── dist/                               # Compiled TypeScript (tsc output)
-│   ├── cli.js                          # bin entry point
-│   ├── index.js                        # library exports
-│   ├── installer/                      # installer module
-│   ├── tools/                          # tool implementations
-│   ├── core/                           # schemas, artifacts, kernel
-│   ├── adapters/                       # stack/test detection
-│   ├── workflows/                      # workflow command runners
-│   └── assets/opencode/                # copied assets (agents/commands/skills/tools/plugins)
-├── src/                                # TypeScript source
-├── tests/                              # Vitest test suite (113 tests)
-├── docs/                               # Wiki documentation
-├── README.md
-└── package.json
-```
-
-**Installation**:
-```bash
-npx opencode-hyperflow install    # Install to current project
-bunx opencode-hyperflow install   # Same with Bun
-npx opencode-hyperflow install --global  # Install to ~/.config/opencode
-```
-
-**Runtime Requirements**:
-- Node.js 20+
-- OpenCode CLI installed
-- A project directory (git recommended)
+- [Schemas](schemas.md) — the exact field-level contract for `state.json` v2, gates, tasks, plans, and the telemetry, scheduler, and ablation records.
+- [Command Reference](commands.md) — all 21 `/hf-*` commands, their preconditions, and the artifacts each produces.
+- [Tools Reference](tools.md) — the `hf_*` surface: arguments, results, and refusal behaviour.
+- [Safety and Permission Model](safety.md) — the approval kinds, phase-scoped write rules, and the deploy denial.
+- [Agents](agents.md) — the 16 installed agents and the phase each one owns.
+- [Skills](skills.md) — the packaged skill set and when each skill is loaded.
+- [Plugins](plugins.md) — plugin registration, configuration keys, and teardown behaviour.
+- [Migration and Rollback Guide](migrations.md) — schema upgrades, including the v1 → v2 state migration and `BLOCKED` recovery.
+- [Troubleshooting](troubleshooting.md) — install, registration, and blocked-state diagnostics.

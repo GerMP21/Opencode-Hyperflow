@@ -1,0 +1,275 @@
+#!/usr/bin/env node
+
+/**
+ * Documentation consistency check.
+ *
+ * Verifies that the documentation set describes the same system the repository
+ * actually ships, and that every documentation page carries the target-state
+ * banner and the closing sections that keep the shipped state and the target
+ * state visibly distinct.
+ *
+ * Run: npm run docs:check
+ */
+
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+const BANNER = "**Status: TARGET — HyperFlow v1.0 on OpenCode 2.**";
+const REQUIRED_SECTIONS = ["## Current shipped state", "## See also"];
+
+const EXPECTED = {
+  agents: 16,
+  commands: 21,
+  skills: 37,
+};
+
+const DOCUMENTED_SKILL_EXTENSIONS = ["prd-atomization", "tdd-workflow", "workflow-gates"];
+
+const failures = [];
+
+function fail(file, message) {
+  failures.push(`${file}: ${message}`);
+}
+
+function read(file) {
+  return readFileSync(join(root, file), "utf8");
+}
+
+function listFiles(directory, extension) {
+  const absolute = join(root, directory);
+  if (!existsSync(absolute)) return [];
+  return readdirSync(absolute)
+    .map((entry) => join(directory, entry))
+    .filter((entry) => statSync(join(root, entry)).isFile() && entry.endsWith(extension));
+}
+
+function listSkillFiles(directory) {
+  const absolute = join(root, directory);
+  if (!existsSync(absolute)) return [];
+  return readdirSync(absolute)
+    .filter((entry) => statSync(join(absolute, entry)).isDirectory())
+    .map((entry) => join(directory, entry, "SKILL.md"))
+    .filter((entry) => existsSync(join(root, entry)));
+}
+
+// ---------------------------------------------------------------------------
+// 1. Documentation pages carry the banner and the closing sections.
+// ---------------------------------------------------------------------------
+
+const documentationPages = [
+  "README.md",
+  "ARCHITECTURE.md",
+  ...listFiles("docs", ".md").filter((file) => !file.includes("opencode_hyperflow_complete_prd")),
+  ...listFiles("examples", ".md"),
+];
+
+for (const page of documentationPages) {
+  const content = read(page);
+  if (!content.includes(BANNER)) {
+    fail(page, `missing the target-state banner ("${BANNER}")`);
+  }
+  for (const section of REQUIRED_SECTIONS) {
+    if (!content.includes(section)) {
+      fail(page, `missing the closing section "${section}"`);
+    }
+  }
+}
+
+// The PRD is the requirement source, not a target-state page; it carries its
+// own status note instead of the banner.
+const prd = "docs/opencode_hyperflow_complete_prd.md";
+if (!read(prd).includes("baseline contract for the v1.0 plan")) {
+  fail(prd, "missing the status note pointing at the v1.0 change");
+}
+
+// ---------------------------------------------------------------------------
+// 2. The shipped asset tree matches the documented inventory.
+// ---------------------------------------------------------------------------
+
+const agents = listFiles("src/assets/opencode/agents", ".md");
+const commands = listFiles("src/assets/opencode/commands", ".md");
+const skills = listSkillFiles("src/assets/opencode/skills");
+
+const inventory = { agents: agents.length, commands: commands.length, skills: skills.length };
+
+for (const [kind, expected] of Object.entries(EXPECTED)) {
+  if (inventory[kind] !== expected) {
+    fail(
+      "src/assets/opencode",
+      `expected ${String(expected)} ${kind}, found ${String(inventory[kind])}`,
+    );
+  }
+}
+
+// Every shipped asset carries version and status metadata, and none is a stub.
+for (const file of [...agents, ...commands, ...skills]) {
+  const content = read(file);
+  if (!/^version:\s*\S+/m.test(content)) {
+    fail(file, "missing the version metadata");
+  }
+  if (!/^status:\s*(released|v1\.0-target)$/m.test(content)) {
+    fail(file, 'missing or invalid status metadata (expected "released" or "v1.0-target")');
+  }
+  if (/status:\s*scaffolded/.test(content)) {
+    fail(file, "is still marked as a scaffold");
+  }
+  if (/Not implemented/.test(content)) {
+    fail(file, "still contains an unimplemented marker");
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 3. The documented inventories match the installed ones.
+// ---------------------------------------------------------------------------
+
+/**
+ * Counts the data rows of the first table in a document that has a header cell
+ * exactly equal to `keyword` — the quick-reference inventory table.
+ * Returns null when no such table exists.
+ */
+function countFirstTableRows(content, keyword) {
+  const lines = content.split("\n");
+  for (let index = 0; index < lines.length - 1; index += 1) {
+    const header = lines[index];
+    const separator = lines[index + 1];
+    if (!header.startsWith("|") || !/^\|[\s:|-]+\|$/.test(separator)) continue;
+    const cells = header
+      .replace(/^\|/, "")
+      .replace(/\|$/, "")
+      .split("|")
+      .map((cell) => cell.trim().toLowerCase());
+    // The quick-reference inventory is keyed either by name ("Agent | ...")
+    // or by number ("# | Skill | ..."), never by an unrelated first column.
+    const keyed = cells[0] === keyword.toLowerCase() || cells[0] === "#";
+    if (!keyed || !cells.includes(keyword.toLowerCase())) continue;
+    let rows = 0;
+    for (let cursor = index + 2; cursor < lines.length; cursor += 1) {
+      if (!lines[cursor].startsWith("|")) break;
+      rows += 1;
+    }
+    return rows;
+  }
+  return null;
+}
+
+const documentedInventories = [
+  { page: "docs/agents.md", keyword: "Agent", expected: inventory.agents },
+  { page: "docs/commands.md", keyword: "Command", expected: inventory.commands },
+  { page: "docs/skills.md", keyword: "Skill", expected: inventory.skills },
+  { page: "docs/tools.md", keyword: "Tool", expected: 36 },
+];
+
+for (const { page, keyword, expected } of documentedInventories) {
+  const rows = countFirstTableRows(read(page), keyword);
+  if (rows === null) {
+    fail(page, `no table found with "${keyword}" in its header, so the documented inventory cannot be checked`);
+  } else if (rows !== expected) {
+    fail(page, `documents ${String(rows)} ${keyword.toLowerCase()}s, but ${String(expected)} are installed`);
+  }
+}
+
+// The tool registry carries the PRD's 36 tools plus six declared additions.
+// Both halves are declared, and the total is stated.
+const toolsPage = read("docs/tools.md");
+if (!/42 entries/.test(toolsPage)) {
+  fail("docs/tools.md", "does not state the 42-entry registry total");
+}
+for (const addition of ["hf_begin_task", "hf_record_attempt", "hf_complete_task", "hf_verify_project", "hf_security_audit", "hf_write_bdd"]) {
+  if (!toolsPage.includes(addition)) {
+    fail("docs/tools.md", `does not declare the registry addition "${addition}"`);
+  }
+}
+
+// The gate table: 16 PRD gates plus the optional browser gate, of which 14 are
+// required by default. The README table is the reference.
+const readme = read("README.md");
+const readmeLines = readme.split("\n");
+let gateHeaderIndex = -1;
+for (let index = 0; index < readmeLines.length - 1; index += 1) {
+  const header = readmeLines[index];
+  if (!header.startsWith("|")) continue;
+  const cells = header
+    .replace(/^\|/, "")
+    .replace(/\|$/, "")
+    .split("|")
+    .map((cell) => cell.trim().toLowerCase());
+  if (cells.includes("gate") && cells.includes("required")) {
+    gateHeaderIndex = index;
+    break;
+  }
+}
+if (gateHeaderIndex === -1) {
+  fail("README.md", "no quality-gate table found, so gate required-ness cannot be checked");
+} else {
+  const requiredColumn = readmeLines[gateHeaderIndex]
+    .replace(/^\|/, "")
+    .replace(/\|$/, "")
+    .split("|")
+    .map((cell) => cell.trim().toLowerCase())
+    .indexOf("required");
+  let gateRows = 0;
+  let requiredGates = 0;
+  for (let cursor = gateHeaderIndex + 2; cursor < readmeLines.length; cursor += 1) {
+    if (!readmeLines[cursor].startsWith("|")) break;
+    gateRows += 1;
+    const cells = readmeLines[cursor]
+      .replace(/^\|/, "")
+      .replace(/\|$/, "")
+      .split("|")
+      .map((cell) => cell.trim().toLowerCase());
+    if (cells[requiredColumn] === "yes") requiredGates += 1;
+  }
+  if (gateRows !== 17) {
+    fail("README.md", `documents ${String(gateRows)} gates, expected 16 PRD gates plus the optional browser gate`);
+  }
+  if (requiredGates !== 14) {
+    fail("README.md", `documents ${String(requiredGates)} required gates, expected 14`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Documented extensions are declared in the skills page.
+// ---------------------------------------------------------------------------
+
+const skillsPage = read("docs/skills.md");
+for (const extension of DOCUMENTED_SKILL_EXTENSIONS) {
+  if (!skillsPage.includes(extension)) {
+    fail("docs/skills.md", `does not declare the project extension "${extension}"`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 4. The retracted completion document stays retracted.
+// ---------------------------------------------------------------------------
+
+const retraction = read("MVP_V01_COMPLETION.md");
+if (!retraction.includes("RETRACTED")) {
+  fail("MVP_V01_COMPLETION.md", "must remain a retraction record");
+}
+
+// ---------------------------------------------------------------------------
+// 5. The stub tree stays deleted. It once held a second, never-shipped copy
+//    of the inventory; a reappearance would bring the duplicate-tree failure
+//    mode back.
+// ---------------------------------------------------------------------------
+
+if (existsSync(join(root, "src", "templates"))) {
+  fail("src/templates", "the superseded stub tree was deleted and must not return; assets live in src/assets/opencode");
+}
+
+// ---------------------------------------------------------------------------
+
+if (failures.length > 0) {
+  console.error(`Documentation check failed with ${String(failures.length)} problem(s):\n`);
+  for (const failure of failures) console.error(`  - ${failure}`);
+  process.exit(1);
+}
+
+console.log(
+  `Documentation check passed: ${String(documentationPages.length)} pages, ` +
+    `${String(inventory.agents)} agents, ${String(inventory.commands)} command bodies, ` +
+    `${String(inventory.skills)} skills.`,
+);

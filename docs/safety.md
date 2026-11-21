@@ -1,375 +1,181 @@
 # Safety and Permission Model
 
-HyperFlow operates with a safety-first philosophy. This document explains the permission model, approval gates, and conflict resolution policies.
+> **Status: TARGET — HyperFlow v1.0 on OpenCode 2.**
+> This page describes the behaviour HyperFlow will have once the change `v1-parity-opencode-2` is implemented.
+> It is written ahead of the code. The **Current shipped state** section at the end of this page states what the released package does today and where the gap is.
+> Plan of record: `openspec/changes/v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
 
-## Core Safety Principles
+HyperFlow's safety model is a permission posture, a set of phase-scoped rules, ten approval kinds, and a kernel that refuses to move a project through a gate it has not passed. Reads happen without a prompt. Writes, shell commands, installs, migrations, deletions and commits ask. Deployment is denied, in every phase, always.
 
-1. **No Silent Overwrites**: HyperFlow never overwrites user files without explicit consent
-2. **Backup Before Change**: All destructive operations create backups first
-3. **Dry Run Support**: Dangerous operations support `--dry-run` for preview
-4. **Immutable Artifacts**: Plans and decisions are append-only
-5. **Explicit Approval**: Destructive actions require explicit approval
-6. **Audit Trail**: Every mutation is logged for accountability
-
-## Permission Model
-
-### Approval Kinds
-
-| Kind | Description | Triggers |
-|------|-------------|----------|
-| `specs` | Specification approval | Before planning with specs |
-| `plan` | Plan activation | Before activating new plan |
-| `dependency` | Dependency installation | Before installing packages |
-| `migration` | Schema migration | Major version migrations |
-| `security-critical-code` | Security changes | Auth, crypto, payment code |
-| `delete-files` | File deletion | Deleting existing files |
-| `commit` | Git commit | Automated commits |
-| `deploy` | Production deploy | Release deployment |
-| `refactor-behavior-change` | Behavior change | Refactor with behavior change |
-
-### Approval Record Structure
-
-```typescript
-interface ApprovalRecord {
-  id: string;
-  kind: ApprovalKind;
-  status: "pending" | "approved" | "rejected";
-  requestedAt: string;
-  resolvedAt: string | null;
-  reason: string | null;
-  relatedArtifacts: string[];
-}
-```
-
-## Conflict Resolution Policy
-
-### File Conflict Detection
-
-When installing or updating files, HyperFlow checks for conflicts:
-
-```
-IF file doesn't exist:
-  → Write file
-ELSE IF file is identical to template:
-  → No-op (no write needed)
-ELSE IF file has user modifications:
-  → CONFLICT DETECTED
-  → Refuse overwrite (default)
-  → Require --force flag
-```
-
-### Conflict Resolution Options
-
-| Scenario | Behavior |
-|----------|----------|
-| No conflict | Write file normally |
-| Identical content | Skip (idempotent) |
-| User-modified file | Refuse, report conflict |
-| With `--dry-run` | Preview, no writes |
-| With `--force` | Backup, then overwrite |
-
-### Backup Strategy
-
-When `--force` is used:
-
-1. Create backup directory: `.hyperflow/backups/YYYY-MM-DD-HH-MM-SS/`
-2. Copy original file to backup
-3. Write new content
-4. Log backup location
-
-## Command-Specific Safety
-
-### Install Command (`npx opencode-hyperflow install`)
-
-**Conflict Behavior**:
-```bash
-# Default: refuse conflicts with user-modified files
-npx opencode-hyperflow install
-# Warning: Conflicts detected — run with --force to overwrite
-
-# Preview changes without writing
-npx opencode-hyperflow install --dry-run
-
-# Force overwrite (creates backups of conflicting files first)
-npx opencode-hyperflow install --force
-
-# Check installation health
-npx opencode-hyperflow doctor
-```
-
-**Protected Files**:
-- `.opencode/**` managed assets — tracked via `hyperflow-managed version=1` markers
-- `.hyperflow/state.json` canonical state — never overwritten by installer
-- User files modified after install — refused unless `--force`
-
-### Reset Command (`/hf-reset`)
-
-**Modes and Safety** (run inside OpenCode):
-
-| Mode | Approval Required | Scope |
-|------|-------------------|-------|
-| `soft` | No | Back up and clear transient logs |
-| `task` | No | Reset only the current task state |
-| `full` | Yes (explicit user approval) | Back up state and clear everything |
-
-```
-# Inside OpenCode:
-/hf-reset             # prompted for mode
-/hf-reset soft        # safe: clears logs
-/hf-reset task        # clears current task
-/hf-reset full        # requires confirmation — backs up state first
-```
-
-### Plan Commands (`hf-plan`, `hf-replan`)
-
-**Immutable Plans**:
-- Once activated, plans cannot be modified
-- Replanning creates new version (PLAN-0002, etc.)
-- Old plans preserved for history
-
-### Implement Command (`hf-implement`)
-
-**TDD Enforcement**:
-1. Non-scaffolding tasks require failing test first
-2. Implementation only proceeds after test failure confirmed
-3. Tests must pass before task complete
-
-**Repair Cap**:
-- Maximum 3 repair attempts per task
-- After 3 failures, task marked as blocked
-- Requires manual intervention or replanning
-
-### Ship Command (`/hf-ship`)
-
-**Deployment Gate** (run inside OpenCode):
-
-```
-/hf-ship             # Generate CI/CD and release artifacts only — no deploy
-```
-
-HyperFlow never deploys to production automatically. `/hf-ship` generates CI config, release notes, and rollback checklists as files. Actual deployment is left to the user.
-
-### Bugfix Command (`hf-bugfix`)
-
-**Regression-First Safety**:
-1. Bug spec created (SPEC-BUG-NNNN)
-2. Reproduction test required before fix
-3. Fix only applied after regression test exists
-4. Regression must fail before fix, pass after
-
-### Refactor Command (`hf-refactor`)
-
-**Behavior Preservation**:
-1. Refactor spec created (SPEC-REFACTOR-NNNN)
-2. Characterization tests checked
-3. If coverage insufficient, characterization required first
-4. Behavior changes require `--behavior-change` flag and approval
-
-## Quality Gates
-
-### Required vs Optional Gates
-
-| Gate | Required | Block Ship |
-|------|----------|------------|
-| Lint | Yes | Yes |
-| Type check | Yes | Yes |
-| Unit tests | Yes | Yes |
-| Integration tests | No | No |
-| Coverage | No | No |
-| BDD | No | No |
-| Security review | Yes (critical paths) | Yes |
-| Fuzz | No | No |
-
-### Gate Status Values
-
-- `pending`: Not yet run
-- `passed`: Gate passed
-- `failed`: Gate failed (blocks if required)
-- `skipped`: Intentionally skipped
-- `setup-required`: Dependencies missing
-
-## Blocker Resolution
-
-### Automatic Blockers
-
-These conditions block workflow progression:
-
-| Blocker | Resolution |
-|---------|------------|
-| Unresolved questions | `hf-clarify` to answer |
-| Unconfirmed specs | Review and confirm specs |
-| Failed quality gates | Fix issues, `hf-verify` |
-| Missing approvals | Review and approve |
-| Repair cap reached | Manual fix or replan |
-
-### Question Blocking
-
-Questions with `blocks` field block specified artifacts:
-
-```yaml
 ---
-id: Q-0001
-title: Which database?
-status: unresolved
-blocks: [PLAN-0001, SPEC-0002]  # Blocks these artifacts
+
+## Default permission posture
+
+The same posture applies in every phase until a phase narrows it. No phase widens it.
+
+| Operation | Default | Notes |
+|---|---|---|
+| Read project files | Allowed | No prompt, when the active phase permits reading that path |
+| Edit files | Ask | Application-code edits additionally depend on the phase |
+| Run a shell command | Ask | Destructive commands are refused, not merely prompted |
+| Install a dependency | Ask | Requires the install-dependency grant |
+| Delete files | Ask | Requires the delete-files grant, scoped to the paths |
+| Run a migration | Ask | Requires the run-migration grant |
+| Commit changes | Ask | Requires the commit-changes grant |
+| Edit security-critical code | Ask | Requires the modify-security-critical-code grant |
+| Deploy | Denied | Refused even when a deploy approval is recorded |
+
+An installed agent definition that declares broader edit or shell access than this posture fails the asset check, and the broader declaration does not become the effective rule. The posture is the contract; agent files may narrow it, never widen it.
+
 ---
+
+## The ten approval kinds
+
+Exactly ten kinds are requestable. A request outside this set is refused and no grant is recorded.
+
+| Kind | Category | What a grant unblocks |
+|---|---|---|
+| Accept atomic specs | Specs | Confirming the drafted specification set |
+| Accept architecture plan | Plan | Activating the drafted plan |
+| Activate re-planned plan | Plan | Replacing the active plan with a re-planned version |
+| Install dependency | Dependency | Adding or updating a package |
+| Run migration | Migration | Applying a schema or data migration |
+| Modify security-critical code | Security-critical code | Edits to auth, crypto, payment and similar paths |
+| Delete files | Deletion | Deleting the paths the grant covers |
+| Commit changes | Commit | Creating a commit |
+| Deploy | Deploy | Nothing. The kind is requestable and recorded, and it never produces a deployment |
+| Allow behavior change during refactor | Refactor | A refactor edit that changes observable behaviour |
+
+A grant records its kind, the resources it covers, and the time it was granted. Grants live in the project's state, so they survive process restarts: a migration approved in one session is still approved when the project is reopened, and still covers the same resources.
+
+Grants are scoped. An approval for one set of paths does not authorise the same operation against a different path. There is no global "yes to everything" grant, and no approval is inherited by an operation the user did not see.
+
+Approval history is inspectable in chronological order, with kind, covered resources and timestamp for each entry.
+
+---
+
+## The phase-scoped safety table
+
+Nine phases, each with what it permits and what it refuses. A write or operation outside the active phase's declaration is refused, and the refusal names the phase, the attempted target and the rule that blocked it.
+
+| Phase | Permitted | Refused |
+|---|---|---|
+| PRD ingestion | Read the provided PRD; edit under `.hyperflow/` | Application-code edits; deploy |
+| Spec | Edit under `.hyperflow/`; read the PRD artifacts | Application-code edits; destructive shell commands; deploy |
+| Planning | Read application code; edit under `.hyperflow/` | Application-code edits; deploy |
+| Re-plan | Edit plans and decisions under `.hyperflow/`; preserve previous plans | Application-code edits; overwriting a previous plan; deploy |
+| Implementation | Edit application code; run shell commands with approval; install dependencies with approval; run migrations with approval | Deploy |
+| Bugfix | Application-code edits once a regression test reproducing the defect exists and is traceable to the bug specification | Application-code edits before that test exists; deploy |
+| Refactor | Application-code edits once characterization tests exist or are confirmed sufficient; behaviour-changing edits with the behavior-change grant | Application-code edits before characterization coverage is settled; behaviour changes without a grant; deploy |
+| Verification | Read application code, tests, gate evidence and review artifacts; run test commands with approval | Edits to application code by reviewing agents; deploy |
+| Release | Generate CI configuration and release artifacts: release notes, rollback plan, migration checklist, observability checklist | Deploy; any publish, tag or deploy action performed on the user's behalf |
+
+Three rows carry a gate, not just a permission:
+
+- **Bugfix** is regression-first. The edit is refused until a regression test exists and has been observed failing; the refusal names the missing test, and bug-specification traceability is preserved in the resulting artifact.
+- **Refactor** is characterization-first. The edit is refused until characterization tests exist or existing tests are confirmed sufficient. A change to observable behaviour needs an explicit `allow behavior change during refactor` grant, and the grant is linked to the edit it authorised.
+- **Verification** is read-only for reviewing agents. The security-review gate reads the code and writes only its review artifact; it never mutates the project it inspects.
+
+Release is the only phase that produces shipping artifacts, and it stops at artifacts. Deployment is not a permission level, it is a wall.
+
+---
+
+## Enforcement layers
+
+**Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
+
+Four layers, each doing a different job. None of them is prompt text alone.
+
+| Layer | What it does | What it guarantees |
+|---|---|---|
+| Workflow kernel | Owns the transition table and preconditions; the only writer of `state.phase` | An illegal transition is refused, and a phase never advances on unpassed gates |
+| Permission assertion API | Gates the operation itself: deletion, install, migration, commit, security-critical edit | No grant, no operation; a refusal leaves the project unchanged |
+| Session context | Puts the active phase's rules — allowed paths, approval-required operations, denied operations — into the model's context | The rules the model sees are the rules that are enforced, refreshed on phase change |
+| Audit log | Appends every transition, grant, gate evaluation and refusal | The workflow's history is inspectable, and a refusal is evidence rather than a message |
+
+Command preflight sits on top: every `/hf-*` command checks phase legality, approvals and gate state before any model turn, so a command that should not run writes nothing and reports why.
+
+### The honest boundary
+
+HyperFlow cannot prevent the model from using the host's own edit and bash capabilities on application code. The host exposes those tools, and a plugin does not own them. What HyperFlow guarantees is that every phase transition and every gate artifact is kernel-gated, so a bypass leaves the workflow visibly stuck and shipping blocked.
+
+This is a design limit, not a defect. Anyone who needs more than this needs the host to hand the plugin the edit and shell tools themselves — a change to the host, not to this plugin.
+
+---
+
+## What the audit log records
+
+The audit log is append-only at `.hyperflow/audit.log`, and it is part of the project, not a side channel. It records:
+
+| Recorded | Detail |
+|---|---|
+| Phase transitions | From, to, the command that requested it, the gates cited, the timestamp |
+| Refused transitions | Attempted from and to, the rule that refused it, the phase left unchanged |
+| Approval requests | Kind, covered resources, requesting operation, time |
+| Approvals and rejections | Kind, covered resources, decision, time — the grant record itself |
+| Refused operations | Operation, category, phase, the rule that refused it, the missing approval kind |
+| Deploy denials | The resolved action, the phase, the outcome — recorded even when every other approval exists |
+| Gate evaluations | Gate, status, evidence path, threshold where applicable |
+| Artifact writes | Artifact ID and path for created, updated and superseded artifacts |
+| Blocks and their clearing | The reason the project entered BLOCKED and what cleared it |
+| Install, migration and commit actions | The action and the approval cited for it |
+
+No secrets are written to the audit log, to state files, to artifacts or to error messages.
+
+---
+
+## What a refusal looks like
+
+A refusal names the operation, its category, the approval that would unblock it, and the next legal action. It is never reported to the model or the user as success, and the project is left unchanged:
+
+```text
+Refused:  delete files
+Phase:    spec
+Category: file deletion
+Missing:  delete-files approval covering .hyperflow/drafts/
+Rule:     spec phase writes are limited to .hyperflow/ artifacts
+Next:     request the delete-files approval, or leave the files in place
 ```
 
-Until Q-0001 is resolved:
-- `hf-plan` is blocked
-- SPEC-0002 cannot be confirmed
+Refusals are structured results, not free text, so a caller can branch on them and a test can assert them. The paths that were not deleted, the dependency that was not installed, the commit that was not created — all are listed in the refusal.
 
-## Audit Trail
+A refusal blocks rather than advances. When the refusal leaves the phase unable to proceed, or happens outside any defined phase, the project enters or stays in `BLOCKED` with a recorded reason, and the block is visible to the next session before any further action is taken.
 
-Every workflow operation is logged:
+---
 
-### Audit Log Location
+## Recovering from a blocked state
 
-`.hyperflow/audit.log`
+**Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
-### Event Types
+A blocked project is not a broken project. The recovery path is the same in every case: find the block, clear the cause, resume the command.
 
-| Event | Description |
-|-------|-------------|
-| `command:start` | Command execution started |
-| `command:end` | Command execution completed |
-| `phase:change` | Workflow phase changed |
-| `artifact:create` | New artifact created |
-| `artifact:update` | Artifact modified |
-| `approval:requested` | Approval requested |
-| `approval:resolved` | Approval granted/rejected |
-| `backup:create` | Backup created |
-| `error` | Error occurred |
+1. **Read the block.** `/hf-status` reports the phase, the blocking reasons, the refusing rule and the next legal actions. A new session sees the same block in its injected context before it does anything else.
+2. **Clear the cause.** Answer the open question, confirm the specification, fix the failing gate, add the regression test, provide the characterization tests, or request the approval kind the refusal named. Each of these is an action the workflow already defines; none requires editing state by hand.
+3. **Grant the approval if that is the cause.** Approvals are explicit and scoped. Granting `run migration` for one migration does not grant the next one.
+4. **Re-run the command.** A command refused by preflight is repeatable: after the cause is cleared, the same invocation reports the same preconditions and now proceeds. Preflight leaves state and artifacts unchanged, so repeating it is safe.
+5. **Reset only for damage.** `/hf-reset soft` clears transient logs, `/hf-reset task` resets the current task, and `/hf-reset full` backs the state up and clears everything, after explicit approval. Reset is for a corrupt or abandoned project, not for a block with an identified cause.
 
-### Audit Event Structure
+Editing `phase` in `.hyperflow/state.json` is not a recovery path. The phase value is only meaningful together with the transition record and the gate evidence behind it, and the kernel refuses transitions from a phase it never moved the project into. If the state file itself is unreadable, the project enters BLOCKED and `npx opencode-hyperflow doctor` reports what is wrong.
 
-```json
-{
-  "id": "AUD-abc123",
-  "runId": "RUN-def456",
-  "event": "artifact:create",
-  "phase": "PLAN_CONFIRMED",
-  "occurredAt": "2024-01-15T10:30:00Z",
-  "actor": "user",
-  "details": {
-    "artifactId": "SPEC-0001",
-    "path": ".hyperflow/specs/SPEC-0001.md"
-  }
-}
-```
+---
 
-## Error Handling
+## Current shipped state
 
-### Structured Errors
+| Area | Released today | Target (v1.0) |
+|---|---|---|
+| Default posture | 9 of the 11 installed agents declare `edit: allow` even though the default is ask; two declare `bash: allow` | Edit ask, bash ask; an agent declaring broader access fails the asset check |
+| Approval kinds | Nine kinds documented; `allow behavior change during refactor` is missing from the set. Grants are not recorded durably in project state | Ten requestable kinds, each grant stored with kind, resources and timestamp, surviving restarts |
+| Phase-scoped rules | The nine-row table is documentation. One row is enforced in code; the rest are prompt guidance | All nine rows enforced: permitted paths, approval-required operations, denied operations |
+| Deploy denial | A substring match on the command string (`deploy`, or `push` plus `production`), which a composed command trivially bypasses | Denial decided by the resolved action, in every phase, recorded in the audit log; a deploy approval has no deployment effect |
+| Deletion, migration, commit | Nothing asks before file deletion, migration or commit | Refused without a grant for that kind and those resources |
+| Refusals | A refused or denied command returns a message; the project is not moved to BLOCKED | Refusals are structured, recorded, and force BLOCKED when the phase cannot proceed |
+| Security review | Not enforced as read-only in code | Read-only gate that writes only its review artifact |
+| Enforcement | One runtime check plus prompt text | Four layers: kernel, permission assertion API, session context, audit log |
 
-All errors include:
-- Error code (machine-readable)
-- Human-readable message
-- Path to problematic file (if applicable)
-- Suggested next action
+## See also
 
-### Error Categories
-
-| Code | Description | Action |
-|------|-------------|--------|
-| `E_PHASE` | Illegal phase transition | Check `hf-status` |
-| `E_BLOCK` | Blocked by dependencies | Resolve blockers |
-| `E_APPROVE` | Approval required | Review and approve |
-| `E_CONFLICT` | File conflict detected | Use `--force` or resolve |
-| `E_VALIDATION` | Schema validation failed | Fix malformed data |
-| `E_LOCK` | Resource locked | Wait or clear locks |
-
-## Security Considerations
-
-### Path Traversal Prevention
-
-PRD ingestion and file operations reject path traversal:
-
-```bash
-# Blocked: path traversal attempt
-opencode-hyperflow load-prd ../../../etc/passwd
-# Error: Path outside project root
-```
-
-### Shell Injection Prevention
-
-User input is never passed directly to shell:
-
-```typescript
-// Safe: use execFile with array args
-execFile("git", ["add", filePath]);
-
-// Unsafe: string interpolation
-exec(`git add ${userInput}`);
-```
-
-### Secret Detection
-
-HyperFlow avoids storing secrets in:
-- State files
-- Artifacts
-- Audit logs
-- Error messages
-
-## Best Practices
-
-### For Users
-
-1. **Always use `--dry-run`** before `--force`
-2. **Review conflicts** before overwriting
-3. **Commit before major operations** (`hf-reset full`)
-4. **Answer questions promptly** to avoid blocking
-5. **Review plans** before activation
-
-### For Developers
-
-1. **Always validate inputs** with schemas
-2. **Create backups** before destructive operations
-3. **Log audit events** for state changes
-4. **Check permissions** before mutations
-5. **Use atomic writes** for file operations
-
-## Emergency Procedures
-
-### Recovery from Corrupt State
-
-```bash
-# Check installation health and state validity
-npx opencode-hyperflow doctor
-
-# Restore state.json from the partial-install recovery record (if present)
-# Recovery records are at .hyperflow/install-recovery.json
-# Running install again auto-rolls back any interrupted install:
-npx opencode-hyperflow install
-
-# Manual state restore: .hyperflow/state.json can be edited directly,
-# as long as the JSON matches the State schema (see docs/schemas.md).
-
-# Last resort: full reset (run inside OpenCode)
-/hf-reset full
-# Then re-initialize
-/hf-init
-```
-
-### Clearing Locks
-
-If a lock file is stale:
-
-```bash
-# The lock file is .hyperflow/.state.lock (if it exists)
-# Remove manually if the process that created it is no longer running:
-rm .hyperflow/.state.lock
-
-# Verify state
-npx opencode-hyperflow doctor
-```
-
-## Compliance
-
-HyperFlow's safety model supports:
-
-- **Audit requirements**: Complete audit trail
-- **Change management**: Approval gates and backups
-- **Quality gates**: Required checks before release
-- **Traceability**: Deterministic IDs link specs to code
-- **Reversibility**: Backups enable rollback
+- [Plugin](plugins.md) — the host integration that registers the assertions and injects the phase rules
+- [Commands Reference](commands.md) — the preflight each command performs before it does anything
+- [Architecture](architecture.md) — where the kernel, the approval records and the audit log sit
+- [Schemas](schemas.md) — the state, approval and gate shapes these rules are stored in
+- [Troubleshooting](troubleshooting.md) — installation and runtime failures, including lock and recovery cases

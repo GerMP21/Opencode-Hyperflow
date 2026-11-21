@@ -1,6 +1,8 @@
 ---
 description: Execute behavior-preserving refactor with characterization tests
 agent: hyper-conductor
+version: 1.0.0
+status: released
 ---
 
 Execute a safe refactoring workflow with behavior preservation guarantees.

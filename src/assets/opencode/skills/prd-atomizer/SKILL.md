@@ -1,6 +1,8 @@
 ---
 name: prd-atomizer
 description: Breaks complete PRD documents into atomic specs, questions, and decisions
+version: 1.0.0
+status: released
 ---
 
 ## Purpose
