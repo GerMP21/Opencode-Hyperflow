@@ -133,6 +133,20 @@ function hasWord(prompt: string, word: string): boolean {
   return new RegExp(`\\b${word}\\b`, "i").test(prompt);
 }
 
+/**
+ * `/hf-bugfix <description>` and `/hf-refactor <goal>` start a workflow;
+ * `/hf-bugfix SPEC-BUG-0001 <test>` and `/hf-refactor SPEC-REFACTOR-0001 <tests...>`
+ * resume it with the test paths whose run decides the precondition.
+ */
+function parseChangeWorkflowPrompt(prompt: string, kind: "BUG" | "REFACTOR", idKey: string, textKey: string, testsKey: string): Record<string, unknown> {
+  const tokens = prompt.trim().split(/\s+/).filter((token) => token !== "");
+  const head = tokens[0] ?? "";
+  if (!new RegExp(`^SPEC-${kind}-\\d{4}$`).test(head)) return { [textKey]: prompt };
+  const tests = tokens.slice(1);
+  if (tests.length === 0) return { [idKey]: head };
+  return { [idKey]: head, [testsKey]: kind === "BUG" ? tests[0] : tests };
+}
+
 function describe(description: string, module: CommandModuleKey, requiresPhase: readonly WorkflowPhase[], targetPhase: WorkflowPhase | null, operations: readonly WorkflowOperation[], run: (context: CommandContext) => Promise<unknown>): CommandEntry {
   return { name: `hf-${module}`, description, module, requiresPhase, targetPhase, operations, run };
 }
@@ -276,7 +290,7 @@ export function buildCommandRegistry(): readonly CommandEntry[] {
       ["STACK_SELECTED", "IMPLEMENTING", "IMPLEMENTED", "VERIFYING", "BLOCKED"],
       null,
       ["read", "edit-hyperflow"],
-      async (context) => invoke("bugfix", { target: context.root, description: context.prompt })
+      async (context) => invoke("bugfix", { target: context.root, ...parseChangeWorkflowPrompt(context.prompt, "BUG", "bugSpecId", "description", "regressionTest") })
     ),
     describe(
       "Run the characterization-first refactor workflow for a stated goal.",
@@ -284,7 +298,7 @@ export function buildCommandRegistry(): readonly CommandEntry[] {
       ["STACK_SELECTED", "IMPLEMENTING", "IMPLEMENTED", "VERIFYING", "BLOCKED"],
       null,
       ["read", "edit-hyperflow"],
-      async (context) => invoke("refactor", { target: context.root, goal: context.prompt })
+      async (context) => invoke("refactor", { target: context.root, ...parseChangeWorkflowPrompt(context.prompt, "REFACTOR", "refactorSpecId", "goal", "characterizationTests") })
     ),
     describe(
       "Run a bounded fuzz or property smoke over the project's input space.",

@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { extname, join, relative, resolve } from "node:path";
+import { dirname, extname, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import type ts from "typescript";
@@ -191,11 +191,25 @@ async function loadTypeScript(root: string): Promise<TypeScriptApi | null> {
   try {
     const requireFromTarget = createRequire(join(root, "package.json"));
     const resolved = requireFromTarget.resolve("typescript");
+    // Only accept a compiler installed in the target's own node_modules chain. Global
+    // folders (NODE_PATH, ~/.node_modules) belong to the machine, not the project, and
+    // accepting them would make the mutation mode depend on where the run happens.
+    if (!isInProjectNodeModules(root, resolved)) return null;
     const imported: unknown = await import(pathToFileURL(resolved).href);
     const candidate = typeof imported === "object" && imported !== null && "default" in imported ? (imported as { default: unknown }).default : imported;
     return isTypeScriptApi(candidate) ? candidate : null;
   } catch {
     return null;
+  }
+}
+
+function isInProjectNodeModules(root: string, resolvedPath: string): boolean {
+  let current = root;
+  for (;;) {
+    if (resolvedPath.startsWith(join(current, "node_modules") + sep)) return true;
+    const parent = dirname(current);
+    if (parent === current) return false;
+    current = parent;
   }
 }
 

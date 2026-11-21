@@ -1,7 +1,8 @@
 import { ArtifactRepository } from "../core/artifacts/index.js";
-import { evaluatePermission, type PermissionOperation, type PermissionVerdict } from "../core/permissions.js";
+import { evaluatePermission, permissionPhaseFor, type PermissionInput, type PermissionOperation, type PermissionVerdict } from "../core/permissions.js";
 import { ApprovalKindSchema, type ApprovalKind } from "../core/schemas/index.js";
 import { hf_has_approval } from "../tools/approvals.js";
+import { permissionModeFor, readActiveChangeWorkflow } from "../workflows/change-workflow.js";
 import type { PluginRuntime } from "./runtime.js";
 
 /**
@@ -207,6 +208,9 @@ export function renderPermissionRefusal(verdict: PermissionVerdict): string {
   if (verdict.approvalKind !== null) {
     lines.push(`Missing: ${verdict.approvalKind} approval covering ${verdict.target === "" ? "the operation" : verdict.target}`);
   }
+  if (verdict.missingPrecondition !== null) {
+    lines.push(`Missing precondition: ${verdict.missingPrecondition}`);
+  }
   return lines.join("\n");
 }
 
@@ -251,7 +255,17 @@ export function createToolGuard(runtime?: PluginRuntime) {
     const state = await runtime.repository().readState();
     if (state === null) return;
 
-    const verdict = evaluatePermission({ phase: state.phase, operation: resolved.operation, target: resolved.target });
+    // An active bugfix or refactor puts its own row of the permission table in
+    // force, with its precondition, unless the workflow is somewhere edits are
+    // never allowed (verification and release stay read-only; BLOCKED stays shut).
+    const mapped = permissionPhaseFor(state.phase);
+    const workflow = mapped === "VERIFICATION" || mapped === "RELEASE" || mapped === "BLOCKED"
+      ? null
+      : await readActiveChangeWorkflow(runtime.root, runtime.repository());
+    const permissionInput: PermissionInput = workflow === null
+      ? { phase: state.phase, operation: resolved.operation, target: resolved.target }
+      : { ...permissionModeFor(workflow), operation: resolved.operation, target: resolved.target };
+    const verdict = evaluatePermission(permissionInput);
     if (verdict.operation === "deploy") throw new Error(DEPLOY_REFUSAL);
     if (verdict.allowed) return;
 
