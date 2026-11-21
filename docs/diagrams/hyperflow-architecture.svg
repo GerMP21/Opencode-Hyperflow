@@ -1,0 +1,265 @@
+<svg viewBox="0 0 760 1522" width="760" height="1522" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <marker id="a-ink" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0,0 L8,4 L0,8 z" fill="#111111"/></marker>
+    <marker id="a-amber" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0,0 L8,4 L0,8 z" fill="#D97706"/></marker>
+    <marker id="a-grey" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0,0 L8,4 L0,8 z" fill="#555555"/></marker>
+  </defs>
+  <rect width="760" height="1522" fill="#F7F5F0"/>
+  <text x="40" y="30" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#111111" text-anchor="start" font-weight="700">HyperFlow · plugin, kernel and workflow, end to end</text>
+  <text x="40" y="44" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="start">as specified: OpenSpec change v1-parity-opencode-2 · 17 capabilities · OpenCode 2 host</text>
+  <rect x="40" y="66" width="150" height="34" stroke="#111111" stroke-width="1" fill="#EDEAE3" rx="1"/>
+  <text x="115.0" y="80.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#111111" text-anchor="middle" font-weight="600">Packaged assets</text>
+  <text x="115.0" y="92.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">16 agents · 21 bodies · skills</text>
+  <ellipse cx="300" cy="83" rx="78" ry="18" stroke="#D97706" stroke-width="1.5" fill="#FEF3C7"/>
+  <text x="300" y="82" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9" fill="#D97706" text-anchor="middle" font-weight="600">/hf-* command</text>
+  <text x="300" y="93" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7" fill="#555555" text-anchor="middle">21 commands · OpenCode 2</text>
+  <ellipse cx="460" cy="83" rx="78" ry="18" stroke="#D97706" stroke-width="1.5" fill="#FEF3C7"/>
+  <text x="460" y="82" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9" fill="#D97706" text-anchor="middle" font-weight="600">hf_* tool call</text>
+  <text x="460" y="93" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7" fill="#555555" text-anchor="middle">42 tools · the model</text>
+  <rect x="570" y="66" width="150" height="34" stroke="#111111" stroke-width="1" fill="#EDEAE3" rx="1"/>
+  <text x="645.0" y="80.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#111111" text-anchor="middle" font-weight="600">hyperflow CLI</text>
+  <text x="645.0" y="92.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">5 package commands</text>
+  <polyline points="300,101 300,114 380,114 380,132" stroke="#111111" stroke-width="1" fill="none" marker-end="url(#a-ink)"/>
+  <polyline points="460,101 460,114 380,114" stroke="#111111" stroke-width="1" fill="none"/>
+  <rect x="60" y="132" width="200" height="44" stroke="#111111" stroke-width="1" fill="#EDEAE3" rx="1"/>
+  <text x="160.0" y="145.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#111111" text-anchor="middle" font-weight="600">Packaged content</text>
+  <text x="160.0" y="157.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">command bodies · skills</text>
+  <text x="160.0" y="169.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">registered, never installed</text>
+  <rect x="290" y="132" width="180" height="44" stroke="#111111" stroke-width="1" fill="#EDEAE3" rx="1"/>
+  <text x="380.0" y="145.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#111111" text-anchor="middle" font-weight="600">HyperFlowPlugin.setup</text>
+  <text x="380.0" y="157.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">stable id · one host seam</text>
+  <text x="380.0" y="169.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">root from host location</text>
+  <rect x="500" y="132" width="210" height="44" stroke="#111111" stroke-width="1" fill="#EDEAE3" rx="1"/>
+  <text x="605.0" y="145.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#111111" text-anchor="middle" font-weight="600">Installer + doctor</text>
+  <text x="605.0" y="157.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">agents only · plugins entry · idempotent</text>
+  <text x="605.0" y="169.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">doctor read-only · measured counts</text>
+  <polyline points="115,100 115,132" stroke="#888888" stroke-width="1" fill="none" stroke-dasharray="3,2" marker-end="url(#a-grey)"/>
+  <polyline points="260,154 290,154" stroke="#111111" stroke-width="1" fill="none" marker-end="url(#a-ink)"/>
+  <polyline points="645,100 645,132" stroke="#111111" stroke-width="1" fill="none" marker-end="url(#a-ink)"/>
+  <rect x="30" y="196" width="700" height="104" stroke="#111111" stroke-width="1" fill="none" stroke-dasharray="5,3" rx="1"/>
+  <text x="50" y="209" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7" fill="#555555" text-anchor="start">Registration · src/plugin · the only layer that imports @opencode/plugin</text>
+  <polyline points="380,176 380,218" stroke="#111111" stroke-width="1" fill="none"/>
+  <polyline points="123,218 639,218" stroke="#111111" stroke-width="1" fill="none"/>
+  <polyline points="123,218 123,228" stroke="#111111" stroke-width="1" fill="none" marker-end="url(#a-ink)"/>
+  <polyline points="295,218 295,228" stroke="#111111" stroke-width="1" fill="none" marker-end="url(#a-ink)"/>
+  <polyline points="467,218 467,228" stroke="#111111" stroke-width="1" fill="none" marker-end="url(#a-ink)"/>
+  <polyline points="639,218 639,228" stroke="#111111" stroke-width="1" fill="none" marker-end="url(#a-ink)"/>
+  <rect x="48" y="228" width="150" height="44" stroke="#111111" stroke-width="1" fill="#EDEAE3" rx="1"/>
+  <text x="123.0" y="241.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#111111" text-anchor="middle" font-weight="600">Tool registry</text>
+  <text x="123.0" y="253.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">42 entries · one namespace</text>
+  <text x="123.0" y="265.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">zod → JSON Schema</text>
+  <rect x="220" y="228" width="150" height="44" stroke="#111111" stroke-width="1" fill="#EDEAE3" rx="1"/>
+  <text x="295.0" y="241.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#111111" text-anchor="middle" font-weight="600">Command registry</text>
+  <text x="295.0" y="253.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">21 commands</text>
+  <text x="295.0" y="265.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">preflight before effects</text>
+  <rect x="392" y="228" width="150" height="44" stroke="#111111" stroke-width="1" fill="#EDEAE3" rx="1"/>
+  <text x="467.0" y="241.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#111111" text-anchor="middle" font-weight="600">Skill registry</text>
+  <text x="467.0" y="253.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">PRD skills, packaged</text>
+  <text x="467.0" y="265.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">resolve with no install</text>
+  <rect x="564" y="228" width="150" height="44" stroke="#111111" stroke-width="1" fill="#EDEAE3" rx="1"/>
+  <text x="639.0" y="241.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#111111" text-anchor="middle" font-weight="600">Session context</text>
+  <text x="639.0" y="253.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">phase · blockers · next</text>
+  <text x="639.0" y="265.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">effective phase rules</text>
+  <text x="380" y="292" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7" fill="#555555" text-anchor="middle">teardown releases every registration · a reload registers each one once</text>
+  <polyline points="295,272 295,326" stroke="#111111" stroke-width="1" fill="none" marker-end="url(#a-ink)"/>
+  <polygon points="295,326 357,346 295,366 233,346" stroke="#D97706" stroke-width="1" fill="#FEF3C7"/>
+  <text x="295" y="349" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8" fill="#111111" text-anchor="middle" font-weight="600">Preflight ok?</text>
+  <polyline points="357,346 380,346" stroke="#888888" stroke-width="1" fill="none" stroke-dasharray="3,2" marker-end="url(#a-grey)"/>
+  <rect x="359.8" y="333" width="16.4" height="12" fill="#F7F5F0"/>
+  <text x="368" y="342" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7" fill="#555555" text-anchor="middle">no</text>
+  <rect x="380" y="328" width="140" height="36" stroke="#888888" stroke-width="1" fill="#EDEAE3" rx="1" stroke-dasharray="3,2"/>
+  <text x="450.0" y="343.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#555555" text-anchor="middle">refused</text>
+  <text x="450.0" y="355.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">blockers · nothing written</text>
+  <polyline points="295,366 295,386" stroke="#111111" stroke-width="1" fill="none" marker-end="url(#a-ink)"/>
+  <rect x="294.7" y="371" width="20.6" height="12" fill="#F7F5F0"/>
+  <text x="305" y="380" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7" fill="#555555" text-anchor="middle">yes</text>
+  <rect x="195" y="386" width="200" height="36" stroke="#111111" stroke-width="1" fill="#EDEAE3" rx="1"/>
+  <text x="295.0" y="401.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#111111" text-anchor="middle" font-weight="600">Command module</text>
+  <text x="295.0" y="413.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">21 · kernel-mediated</text>
+  <polyline points="123,272 123,450" stroke="#111111" stroke-width="1" fill="none" marker-end="url(#a-ink)"/>
+  <rect x="48" y="450" width="150" height="36" stroke="#111111" stroke-width="1" fill="#EDEAE3" rx="1"/>
+  <text x="123.0" y="465.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#111111" text-anchor="middle" font-weight="600">hf_* tool</text>
+  <text x="123.0" y="477.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">structured refusal · evidence</text>
+  <polyline points="639,272 639,318" stroke="#111111" stroke-width="1" fill="none" marker-end="url(#a-ink)"/>
+  <rect x="559" y="318" width="160" height="44" stroke="#D97706" stroke-width="1" fill="#FEF3C7" rx="1"/>
+  <text x="639.0" y="331.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#111111" text-anchor="middle" font-weight="600">Permission assertion</text>
+  <text x="639.0" y="343.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">before destructive ops</text>
+  <text x="639.0" y="355.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">deploy always denied</text>
+  <polyline points="639,362 639,378" stroke="#111111" stroke-width="1" fill="none" marker-end="url(#a-ink)"/>
+  <rect x="559" y="378" width="160" height="52" stroke="#111111" stroke-width="1" fill="#EDEAE3" rx="1"/>
+  <text x="639.0" y="389.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#111111" text-anchor="middle" font-weight="600">Phase rules + grants</text>
+  <text x="639.0" y="401.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">9 phase rows · paths, ops</text>
+  <text x="639.0" y="413.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">10 approval kinds</text>
+  <text x="639.0" y="425.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">bugfix · refactor gates</text>
+  <text x="639" y="442" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7" fill="#555555" text-anchor="middle">permitted → host edit runs</text>
+  <polyline points="639,448 639,508" stroke="#888888" stroke-width="1" fill="none" stroke-dasharray="3,2" marker-end="url(#a-grey)"/>
+  <rect x="613.55" y="471.5" width="50.9" height="11.5" fill="#F7F5F0"/>
+  <text x="639" y="480" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="6.5" fill="#555555" text-anchor="middle">reads phase</text>
+  <polyline points="295,422 295,508" stroke="#111111" stroke-width="1" fill="none" marker-end="url(#a-ink)"/>
+  <polyline points="123,486 123,508" stroke="#111111" stroke-width="1" fill="none" marker-end="url(#a-ink)"/>
+  <rect x="68.30000000000001" y="491.5" width="109.39999999999999" height="11.5" fill="#F7F5F0"/>
+  <text x="123" y="500" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="6.5" fill="#555555" text-anchor="middle">tools never move the phase</text>
+  <rect x="48" y="508" width="664" height="46" stroke="#D97706" stroke-width="1" fill="#FEF3C7" rx="1"/>
+  <text x="380.0" y="522.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9" fill="#111111" text-anchor="middle" font-weight="600">WorkflowKernel · the single phase authority</text>
+  <text x="380.0" y="534.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">legal transition table over 21 phases · illegal pairs refused · implementation entry: stack, approvals, task</text>
+  <text x="380.0" y="546.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">atomic state.json · durable approvals · audit log · blockers returned, not thrown · migrations v1 → v2</text>
+  <text x="48" y="568" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7" fill="#555555" text-anchor="start">a repository check fails the build on any phase write outside the kernel</text>
+  <rect x="30" y="586" width="700" height="706" stroke="#D97706" stroke-width="1.5" fill="none" stroke-dasharray="5,3" rx="1"/>
+  <text x="50" y="599" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7" fill="#D97706" text-anchor="start">Workflow phases · every advance a legal kernel transition</text>
+  <polyline points="380,554 380,610" stroke="#111111" stroke-width="1" fill="none" marker-end="url(#a-ink)"/>
+  <rect x="338.2" y="587" width="83.6" height="12" fill="#F7F5F0"/>
+  <text x="380" y="596" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7" fill="#555555" text-anchor="middle">every phase change</text>
+  <rect x="250" y="610" width="260" height="46" stroke="#111111" stroke-width="1" fill="#EDEAE3" rx="1"/>
+  <text x="380.0" y="624.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#111111" text-anchor="middle" font-weight="600">Intake · /hf-init · /hf-load-prd</text>
+  <text x="380.0" y="636.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">state bootstrapped · stack detected</text>
+  <text x="380.0" y="648.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">PRD → specs · questions · decisions</text>
+  <rect x="48" y="610" width="170" height="46" stroke="#111111" stroke-width="1" fill="#EDEAE3" rx="1"/>
+  <text x="133.0" y="624.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#111111" text-anchor="middle" font-weight="600">Stack per repository</text>
+  <text x="133.0" y="636.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">detected, never merged</text>
+  <text x="133.0" y="648.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">unknown → asked</text>
+  <polyline points="218,633 250,633" stroke="#111111" stroke-width="1" fill="none" marker-end="url(#a-ink)"/>
+  <rect x="542" y="610" width="170" height="46" stroke="#888888" stroke-width="1" fill="#EDEAE3" rx="1" stroke-dasharray="3,2"/>
+  <text x="627.0" y="624.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#555555" text-anchor="middle">Workspace manifest</text>
+  <text x="627.0" y="636.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">repos · roles · one primary</text>
+  <text x="627.0" y="648.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">PRD from registered only</text>
+  <polyline points="542,633 510,633" stroke="#888888" stroke-width="1" fill="none" stroke-dasharray="3,2" marker-end="url(#a-grey)"/>
+  <polyline points="380,656 380,676" stroke="#111111" stroke-width="1" fill="none" marker-end="url(#a-ink)"/>
+  <rect x="250" y="676" width="260" height="46" stroke="#111111" stroke-width="1" fill="#EDEAE3" rx="1"/>
+  <text x="380.0" y="690.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#111111" text-anchor="middle" font-weight="600">Clarify · /hf-clarify · /hf-spec</text>
+  <text x="380.0" y="702.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">blocking questions stay mandatory</text>
+  <text x="380.0" y="714.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">only low-risk ones are deferred</text>
+  <rect x="48" y="676" width="170" height="46" stroke="#111111" stroke-width="1" fill="#EDEAE3" rx="1"/>
+  <text x="133.0" y="690.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#111111" text-anchor="middle" font-weight="600">Decisions</text>
+  <text x="133.0" y="702.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">conflicts superseded,</text>
+  <text x="133.0" y="714.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">never duplicated</text>
+  <polyline points="250,699 218,699" stroke="#111111" stroke-width="1" fill="none" marker-end="url(#a-ink)"/>
+  <polyline points="380,722 380,742" stroke="#111111" stroke-width="1" fill="none" marker-end="url(#a-ink)"/>
+  <rect x="250" y="742" width="260" height="46" stroke="#111111" stroke-width="1" fill="#EDEAE3" rx="1"/>
+  <text x="380.0" y="756.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#111111" text-anchor="middle" font-weight="600">Plan · /hf-plan · /hf-replan</text>
+  <text x="380.0" y="768.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">versions form a preserved chain</text>
+  <text x="380.0" y="780.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">activation needs confirmation</text>
+  <rect x="542" y="742" width="170" height="46" stroke="#111111" stroke-width="1" fill="#EDEAE3" rx="1"/>
+  <text x="627.0" y="756.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#111111" text-anchor="middle" font-weight="600">Plan comparison</text>
+  <text x="627.0" y="768.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">assumptions · risk · coverage</text>
+  <text x="627.0" y="780.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">task graph · migration</text>
+  <polyline points="510,765 542,765" stroke="#111111" stroke-width="1" fill="none" marker-end="url(#a-ink)"/>
+  <rect x="508.35" y="751.5" width="35.3" height="11.5" fill="#F7F5F0"/>
+  <text x="526" y="760" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="6.5" fill="#555555" text-anchor="middle">re-plan</text>
+  <polyline points="380,788 380,808" stroke="#111111" stroke-width="1" fill="none" marker-end="url(#a-ink)"/>
+  <rect x="250" y="808" width="260" height="46" stroke="#111111" stroke-width="1" fill="#EDEAE3" rx="1"/>
+  <text x="380.0" y="822.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#111111" text-anchor="middle" font-weight="600">Tasks + test map</text>
+  <text x="380.0" y="834.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">graph: deps · files · repo · derived</text>
+  <text x="380.0" y="846.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">browser slot · nothing installed</text>
+  <rect x="48" y="808" width="170" height="46" stroke="#111111" stroke-width="1" fill="#EDEAE3" rx="1"/>
+  <text x="133.0" y="822.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#111111" text-anchor="middle" font-weight="600">Change workflows</text>
+  <text x="133.0" y="834.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">/hf-bugfix · /hf-refactor</text>
+  <text x="133.0" y="846.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">own spec · own task</text>
+  <polyline points="218,831 250,831" stroke="#111111" stroke-width="1" fill="none" marker-end="url(#a-ink)"/>
+  <rect x="44" y="864" width="672" height="156" stroke="#111111" stroke-width="1" fill="none" stroke-dasharray="5,3" rx="1"/>
+  <text x="64" y="877" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7" fill="#555555" text-anchor="start">Implement · /hf-implement · task lifecycle</text>
+  <polyline points="380,854 380,884 155,884 155,892" stroke="#111111" stroke-width="1" fill="none" marker-end="url(#a-ink)"/>
+  <rect x="60" y="892" width="190" height="46" stroke="#111111" stroke-width="1" fill="#EDEAE3" rx="1"/>
+  <text x="155.0" y="906.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#111111" text-anchor="middle" font-weight="600">Begin</text>
+  <text x="155.0" y="918.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">targeted test must fail</text>
+  <text x="155.0" y="930.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">refusal changes nothing</text>
+  <rect x="285" y="892" width="190" height="46" stroke="#111111" stroke-width="1" fill="#EDEAE3" rx="1"/>
+  <text x="380.0" y="906.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#111111" text-anchor="middle" font-weight="600">Record attempt</text>
+  <text x="380.0" y="918.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">red → repair · ≤ 3</text>
+  <text x="380.0" y="930.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">then blocked, summarized</text>
+  <rect x="510" y="892" width="190" height="46" stroke="#111111" stroke-width="1" fill="#EDEAE3" rx="1"/>
+  <text x="605.0" y="906.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#111111" text-anchor="middle" font-weight="600">Complete</text>
+  <text x="605.0" y="918.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">green + related suite</text>
+  <text x="605.0" y="930.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">evidence written</text>
+  <polyline points="250,915 285,915" stroke="#111111" stroke-width="1" fill="none" marker-end="url(#a-ink)"/>
+  <polyline points="475,915 510,915" stroke="#111111" stroke-width="1" fill="none" marker-end="url(#a-ink)"/>
+  <polyline points="330,938 330,950 430,950 430,938" stroke="#D97706" stroke-width="1" fill="none" marker-end="url(#a-amber)"/>
+  <rect x="364.3" y="945.5" width="31.4" height="11.5" fill="#F7F5F0"/>
+  <text x="380" y="954" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="6.5" fill="#D97706" text-anchor="middle">repair</text>
+  <rect x="60" y="966" width="190" height="46" stroke="#111111" stroke-width="1" fill="#EDEAE3" rx="1"/>
+  <text x="155.0" y="980.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#111111" text-anchor="middle" font-weight="600">/hf-loop</text>
+  <text x="155.0" y="992.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">stops at checkpoint · blocker</text>
+  <text x="155.0" y="1004.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">repair limit · names it</text>
+  <rect x="510" y="966" width="190" height="46" stroke="#111111" stroke-width="1" fill="#EDEAE3" rx="1"/>
+  <text x="605.0" y="980.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#111111" text-anchor="middle" font-weight="600">Parallel execution</text>
+  <text x="605.0" y="992.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">child sessions · isolated copies</text>
+  <text x="605.0" y="1004.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">deterministic merge · resumable</text>
+  <polyline points="155,966 155,938" stroke="#111111" stroke-width="1" fill="none" marker-end="url(#a-ink)"/>
+  <polyline points="605,966 605,938" stroke="#111111" stroke-width="1" fill="none" marker-end="url(#a-ink)"/>
+  <text x="380" y="986" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="6.5" fill="#555555" text-anchor="middle">a premature production edit</text>
+  <text x="380" y="996" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="6.5" fill="#555555" text-anchor="middle">is denied until the regression or</text>
+  <text x="380" y="1006" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="6.5" fill="#555555" text-anchor="middle">characterization precondition holds</text>
+  <polyline points="700,915 722,915 722,1031 380,1031 380,1046" stroke="#111111" stroke-width="1" fill="none" marker-end="url(#a-ink)"/>
+  <rect x="250" y="1046" width="260" height="46" stroke="#D97706" stroke-width="1" fill="#FEF3C7" rx="1"/>
+  <text x="380.0" y="1060.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#111111" text-anchor="middle" font-weight="600">Verify · /hf-verify</text>
+  <text x="380.0" y="1072.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">16 gates · thresholds · evidence each</text>
+  <text x="380.0" y="1084.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">setup-required is never failed</text>
+  <rect x="48" y="1046" width="170" height="46" stroke="#111111" stroke-width="1" fill="#EDEAE3" rx="1"/>
+  <text x="133.0" y="1060.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#111111" text-anchor="middle" font-weight="600">Advanced evidence</text>
+  <text x="133.0" y="1072.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">fuzz executed, seeded</text>
+  <text x="133.0" y="1084.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">ablation per mutant · drift</text>
+  <polyline points="218,1069 250,1069" stroke="#111111" stroke-width="1" fill="none" marker-end="url(#a-ink)"/>
+  <rect x="542" y="1046" width="170" height="46" stroke="#888888" stroke-width="1" fill="#EDEAE3" rx="1" stroke-dasharray="3,2"/>
+  <text x="627.0" y="1060.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#555555" text-anchor="middle">Browser e2e</text>
+  <text x="627.0" y="1072.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">optional gate · server only</text>
+  <text x="627.0" y="1084.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">if host + stack support it</text>
+  <polyline points="542,1069 510,1069" stroke="#888888" stroke-width="1" fill="none" stroke-dasharray="3,2" marker-end="url(#a-grey)"/>
+  <polyline points="380,1092 380,1098" stroke="#111111" stroke-width="1" fill="none" marker-end="url(#a-ink)"/>
+  <polygon points="380,1098 442,1116 380,1134 318,1116" stroke="#D97706" stroke-width="1" fill="#FEF3C7"/>
+  <text x="380" y="1119" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8" fill="#111111" text-anchor="middle" font-weight="600">Required pass?</text>
+  <polyline points="442,1116 542,1116" stroke="#888888" stroke-width="1" fill="none" stroke-dasharray="3,2" marker-end="url(#a-grey)"/>
+  <rect x="481.8" y="1103" width="16.4" height="12" fill="#F7F5F0"/>
+  <text x="490" y="1112" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7" fill="#555555" text-anchor="middle">no</text>
+  <rect x="542" y="1100" width="170" height="34" stroke="#888888" stroke-width="1" fill="#EDEAE3" rx="1" stroke-dasharray="3,2"/>
+  <text x="627.0" y="1114.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#555555" text-anchor="middle">VERIFYING</text>
+  <text x="627.0" y="1126.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">report · review · fix, rerun</text>
+  <polyline points="380,1134 380,1156" stroke="#111111" stroke-width="1" fill="none" marker-end="url(#a-ink)"/>
+  <rect x="379.7" y="1139" width="20.6" height="12" fill="#F7F5F0"/>
+  <text x="390" y="1148" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7" fill="#555555" text-anchor="middle">yes</text>
+  <rect x="250" y="1156" width="260" height="58" stroke="#D97706" stroke-width="1" fill="#FEF3C7" rx="1"/>
+  <text x="380.0" y="1170.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#111111" text-anchor="middle" font-weight="600">Ship · /hf-ship</text>
+  <text x="380.0" y="1182.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">failing required gate → refused, named</text>
+  <text x="380.0" y="1194.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">dirty tree → explicit confirmation</text>
+  <text x="380.0" y="1206.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">notes · rollback · migration · observability</text>
+  <rect x="542" y="1156" width="170" height="58" stroke="#111111" stroke-width="1" fill="#EDEAE3" rx="1"/>
+  <text x="627.0" y="1170.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#111111" text-anchor="middle" font-weight="600">CI per provider</text>
+  <text x="627.0" y="1182.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">derived: stack + gates</text>
+  <text x="627.0" y="1194.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">.hyperflow/ci/&lt;provider&gt;.yml</text>
+  <text x="627.0" y="1206.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">fuzz smoke advisory</text>
+  <polyline points="510,1185 542,1185" stroke="#111111" stroke-width="1" fill="none" marker-end="url(#a-ink)"/>
+  <rect x="48" y="1156" width="170" height="58" stroke="#888888" stroke-width="1" fill="#EDEAE3" rx="1" stroke-dasharray="3,2"/>
+  <text x="133.0" y="1170.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#555555" text-anchor="middle">Release actions</text>
+  <text x="133.0" y="1182.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">publish · tag · deploy</text>
+  <text x="133.0" y="1194.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">instructions behind approval</text>
+  <text x="133.0" y="1206.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">deploy denied, every phase</text>
+  <polyline points="250,1185 218,1185" stroke="#888888" stroke-width="1" fill="none" stroke-dasharray="3,2" marker-end="url(#a-grey)"/>
+  <polyline points="380,1214 380,1236" stroke="#111111" stroke-width="1" fill="none" marker-end="url(#a-ink)"/>
+  <rect x="250" y="1236" width="260" height="36" stroke="#111111" stroke-width="1" fill="#EDEAE3" rx="1"/>
+  <text x="380.0" y="1251.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#111111" text-anchor="middle" font-weight="600">Handoff · /hf-handoff</text>
+  <text x="380.0" y="1263.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">phase · evidence · next legal action</text>
+  <polyline points="380,1272 380,1312" stroke="#111111" stroke-width="1" fill="none" marker-end="url(#a-ink)"/>
+  <rect x="150" y="1312" width="460" height="46" stroke="#D97706" stroke-width="1" fill="#FEF3C7" rx="1"/>
+  <text x="380.0" y="1326.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#111111" text-anchor="middle" font-weight="600">.hyperflow/ · versioned, committable</text>
+  <text x="380.0" y="1338.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">state · audit · approvals · specs · plans · tasks · test map</text>
+  <text x="380.0" y="1350.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">verification/ · ci/ · drift/ · fuzz/ · ablation/ · scheduler/ · telemetry/</text>
+  <rect x="48" y="1378" width="200" height="46" stroke="#888888" stroke-width="1" fill="#EDEAE3" rx="1" stroke-dasharray="3,2"/>
+  <text x="148.0" y="1392.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#555555" text-anchor="middle">Telemetry</text>
+  <text x="148.0" y="1404.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">append-only events · local only</text>
+  <text x="148.0" y="1416.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">summary → static report</text>
+  <rect x="512" y="1378" width="200" height="46" stroke="#888888" stroke-width="1" fill="#EDEAE3" rx="1" stroke-dasharray="3,2"/>
+  <text x="612.0" y="1392.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="8.5" fill="#555555" text-anchor="middle">Per-repository artifacts</text>
+  <text x="612.0" y="1404.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">evidence in its own repo</text>
+  <text x="612.0" y="1416.0" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" fill="#555555" text-anchor="middle">aggregate in the primary</text>
+  <polyline points="200,1358 200,1378" stroke="#888888" stroke-width="1" fill="none" stroke-dasharray="3,2" marker-end="url(#a-grey)"/>
+  <polyline points="560,1358 560,1378" stroke="#888888" stroke-width="1" fill="none" stroke-dasharray="3,2" marker-end="url(#a-grey)"/>
+  <polyline points="380,1358 380,1428" stroke="#111111" stroke-width="1" fill="none" marker-end="url(#a-ink)"/>
+  <ellipse cx="380" cy="1446" rx="110" ry="18" stroke="#D97706" stroke-width="1.5" fill="#FEF3C7"/>
+  <text x="380" y="1445" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9" fill="#D97706" text-anchor="middle" font-weight="600">SHIP_READY</text>
+  <text x="380" y="1456" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7" fill="#555555" text-anchor="middle">artifacts only · deploying stays yours</text>
+  <text x="380" y="1480" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7" fill="#555555" text-anchor="middle">docs check: every documented count, command and field matches the shipped surface</text>
+  <polyline points="40,1506 70,1506" stroke="#111111" stroke-width="1" fill="none" marker-end="url(#a-ink)"/>
+  <text x="76" y="1509" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7" fill="#555555" text-anchor="start">flow</text>
+  <polyline points="122.8,1506 152.8,1506" stroke="#D97706" stroke-width="1" fill="none" marker-end="url(#a-amber)"/>
+  <text x="158.8" y="1509" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7" fill="#555555" text-anchor="start">repair loop</text>
+  <polyline points="235.0,1506 265.0,1506" stroke="#888888" stroke-width="1" fill="none" stroke-dasharray="3,2" marker-end="url(#a-grey)"/>
+  <text x="271.0" y="1509" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7" fill="#555555" text-anchor="start">control · side output</text>
+</svg>
