@@ -48,6 +48,10 @@ export interface PermissionContext {
   readonly characterizationSufficient?: boolean;
   /** Refactor gate: the edit changes observable behaviour and needs an explicit grant. */
   readonly changesBehavior?: boolean;
+  /** The bug or refactor spec the active change workflow belongs to. */
+  readonly workflowSpecId?: string;
+  /** Human-readable statement of the precondition that is still unmet. */
+  readonly missingPrecondition?: string;
 }
 
 export interface PermissionInput {
@@ -70,6 +74,8 @@ export interface PermissionVerdict {
   readonly target: string;
   /** The path/operation rule that produced the verdict. */
   readonly rule: string;
+  /** The workflow precondition that must be satisfied first, or null when none applies. */
+  readonly missingPrecondition: string | null;
 }
 
 export interface PhaseRule {
@@ -272,11 +278,22 @@ export function matchesPathGlob(glob: string, target: string): boolean {
 }
 
 function allowed(phase: PermissionPhase, operation: PermissionOperation, target: string, rule: string, reason: string, approvalKind: ApprovalKind | null = null): PermissionVerdict {
-  return { allowed: approvalKind === null, reason, approvalKind, phase, operation, target, rule };
+  return { allowed: approvalKind === null, reason, approvalKind, phase, operation, target, rule, missingPrecondition: null };
 }
 
-function refused(phase: PermissionPhase, operation: PermissionOperation, target: string, rule: string, reason: string): PermissionVerdict {
-  return { allowed: false, reason, approvalKind: null, phase, operation, target, rule };
+function refused(phase: PermissionPhase, operation: PermissionOperation, target: string, rule: string, reason: string, missingPrecondition: string | null = null): PermissionVerdict {
+  return { allowed: false, reason, approvalKind: null, phase, operation, target, rule, missingPrecondition };
+}
+
+const testPathPattern = /(^|\/)(tests?|__tests__|specs?|e2e|testdata|fixtures)(\/)|\.(test|spec)\.[cm]?[jt]sx?$|_test\.(go|py|rb)$|(^|\/)test_[^/]+\.py$|_spec\.rb$/i;
+
+/**
+ * True when a path is test code rather than production code. The bugfix and
+ * refactor preconditions gate production edits only: the regression test and
+ * the characterization tests have to be written before the gate can open.
+ */
+export function isTestPath(target: string): boolean {
+  return testPathPattern.test(target.replace(/\\/g, "/"));
 }
 
 /**
@@ -296,7 +313,7 @@ export function evaluatePermission(input: PermissionInput): PermissionVerdict {
   const target = input.target;
 
   if (operation === "read") {
-    return { allowed: true, reason: `Read is allowed in ${phase} phase.`, approvalKind: null, phase: phase === "BLOCKED" ? "SPEC" : phase, operation, target, rule: "reads are always allowed" };
+    return { allowed: true, reason: `Read is allowed in ${phase} phase.`, approvalKind: null, phase: phase === "BLOCKED" ? "SPEC" : phase, operation, target, rule: "reads are always allowed", missingPrecondition: null };
   }
 
   if (operation === "deploy") {
@@ -322,23 +339,27 @@ export function evaluatePermission(input: PermissionInput): PermissionVerdict {
     return refused(phase, operation, target, row.rule, `Refused: ${operation} is not permitted in ${phase} phase (target: ${target}). Rule: ${row.rule}.`);
   }
 
-  if (operation === "edit-app-code" && phase === "BUGFIX" && input.context?.regressionTestObserved !== true) {
+  if (operation === "edit-app-code" && phase === "BUGFIX" && input.context?.regressionTestObserved !== true && !isTestPath(target)) {
+    const precondition = input.context?.missingPrecondition ?? `a regression test${specSuffix(input.context)} observed failing against unmodified code`;
     return refused(
       phase,
       operation,
       target,
       row.rule,
-      `Refused: application-code edit in BUGFIX phase (target: ${target}) requires a regression test reproducing the defect to exist and be observed failing. Rule: ${row.rule}.`
+      `Refused: application-code edit in BUGFIX phase (target: ${target}) requires a regression test reproducing the defect to exist and be observed failing. Missing precondition: ${precondition}. Rule: ${row.rule}.`,
+      precondition
     );
   }
 
-  if (operation === "edit-app-code" && phase === "REFACTOR" && input.context?.characterizationSufficient !== true) {
+  if (operation === "edit-app-code" && phase === "REFACTOR" && input.context?.characterizationSufficient !== true && !isTestPath(target)) {
+    const precondition = input.context?.missingPrecondition ?? `characterization tests${specSuffix(input.context)} that exist and are judged sufficient`;
     return refused(
       phase,
       operation,
       target,
       row.rule,
-      `Refused: application-code edit in REFACTOR phase (target: ${target}) requires characterization tests to exist or be confirmed sufficient. Rule: ${row.rule}.`
+      `Refused: application-code edit in REFACTOR phase (target: ${target}) requires characterization tests to exist or be confirmed sufficient. Missing precondition: ${precondition}. Rule: ${row.rule}.`,
+      precondition
     );
   }
 
@@ -371,6 +392,10 @@ export function evaluatePermission(input: PermissionInput): PermissionVerdict {
   }
 
   return allowed(phase, operation, target, row.rule, `${operation} is permitted in ${phase} phase (target: ${target}).`);
+}
+
+function specSuffix(context: PermissionContext | undefined): string {
+  return context?.workflowSpecId === undefined ? "" : ` for ${context.workflowSpecId}`;
 }
 
 /** The approval kinds the permission layer can ask for. */

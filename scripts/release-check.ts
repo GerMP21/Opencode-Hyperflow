@@ -334,7 +334,8 @@ async function bugfixWorkflow(): Promise<string> {
   await initFixture(target);
   const bugfix = await load<BugfixModule>("workflows/commands/bugfix.js");
   const result = await bugfix.runBugfixCommand({ target, description: "Calling src/login.ts with an expired token returns 500 instead of 401." });
-  assert(result.ok, "Bugfix workflow did not start.");
+  assert(result.ok && "bugSpec" in result, "Bugfix workflow did not start.");
+  if (!("bugSpec" in result)) throw new Error("Bugfix workflow did not start.");
   assert(result.task.specIds.includes(result.bugSpec.id), "The fix task is not linked to the bug spec.");
   assert(!result.appCodeEditsAllowed, "Bugfix allowed application-code edits before a regression test was observed failing.");
   assert(result.blockers.some((blocker) => blocker.code === "REGRESSION_TEST_REQUIRED"), "Bugfix refusal does not name the missing regression test.");
@@ -348,6 +349,7 @@ async function refactorWorkflow(): Promise<string> {
   await initFixture(target);
   const refactor = await load<RefactorModule>("workflows/commands/refactor.js");
   const withheld = await refactor.runRefactorCommand({ target, goal: "Extract src/cart.ts pricing logic without changing API behavior." });
+  if (!("refactorSpec" in withheld)) throw new Error("Refactor workflow did not start.");
   assert(!withheld.appCodeEditsAllowed, "Refactor allowed edits before characterization tests were judged sufficient.");
   assert(withheld.blockers.some((blocker) => blocker.code === "CHARACTERIZATION_REQUIRED"), "Refactor refusal does not name the missing characterization tests.");
   await assertExists(withheld.evidencePath);

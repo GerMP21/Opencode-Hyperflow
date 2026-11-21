@@ -3,7 +3,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 
 import { ArtifactRepository, createBackup } from "../core/artifacts/index.js";
-import { createInitialState } from "../core/schemas/index.js";
+import { createInitialState, CURRENT_SCHEMA_VERSION, defaultGateSettings, gateIds, gateNames, QualityGatesSchema } from "../core/schemas/index.js";
 import { decideFileConflict, type ConflictDecision } from "./conflict-policy.js";
 import { planPluginRegistration, writePluginRegistration } from "./config-merge.js";
 import { renderTemplateAssets, TEMPLATE_VERSION, withManagedMarker, type TemplateAsset } from "./template-renderer.js";
@@ -61,14 +61,7 @@ export const OPENCODE_DIRS = [
 const SEED_ASSETS = [
   {
     path: ".hyperflow/quality-gates.json",
-    body: `${JSON.stringify({
-      version: TEMPLATE_VERSION,
-      gates: [
-        { id: "typecheck", name: "Type check", status: "pending", command: null, required: false, lastRunAt: null, details: null },
-        { id: "lint", name: "Lint", status: "pending", command: null, required: false, lastRunAt: null, details: null },
-        { id: "unit", name: "Unit tests", status: "pending", command: null, required: true, lastRunAt: null, details: null },
-      ],
-    }, null, 2)}\n`,
+    body: `${JSON.stringify(defaultQualityGates(), null, 2)}\n`,
   },
   {
     path: ".hyperflow/handoff.md",
@@ -99,6 +92,24 @@ const SEED_ASSETS = [
     body: `${JSON.stringify({ version: TEMPLATE_VERSION, events: 0, metrics: {}, unavailable: [] }, null, 2)}\n`,
   },
 ] as const;
+
+/** The sixteen gates with their default required/threshold/maximum settings, all pending. */
+function defaultQualityGates() {
+  return QualityGatesSchema.parse({
+    version: CURRENT_SCHEMA_VERSION,
+    gates: gateIds.map((id) => ({
+      id,
+      name: gateNames[id],
+      status: "pending",
+      command: null,
+      required: defaultGateSettings[id].required,
+      lastRunAt: null,
+      details: null,
+      threshold: defaultGateSettings[id].threshold,
+      maximum: defaultGateSettings[id].maximum,
+    })),
+  });
+}
 
 export async function installHyperflow(options: InstallHyperflowOptions): Promise<InstallHyperflowResult> {
   const target = resolve(options.target);
@@ -143,7 +154,9 @@ export async function installHyperflow(options: InstallHyperflowOptions): Promis
     const rendered = await renderTemplateAssets({ minimal });
     const seeds: TemplateAsset[] = SEED_ASSETS.map((seed) => ({
       path: seed.path,
-      content: withManagedMarker(seed.body, seed.path),
+      // JSON seeds stay schema-valid: a marker key would fail strict parsing,
+      // and seeds are never overwritten or removed, so they need no marker.
+      content: seed.path.endsWith(".json") ? seed.body : withManagedMarker(seed.body, seed.path),
       version: TEMPLATE_VERSION,
       optional: false,
       kind: "seed" as const,

@@ -1,5 +1,6 @@
 import { Plugin } from "@opencode/plugin";
 
+import { dispatchCommandBody, loadCommandBodies } from "./command-bodies.js";
 import { buildCommandRegistry, renderCommandBlockers, runCommandEntry } from "./command-registry.js";
 import { createContextHook, createToolGuard } from "./hooks.js";
 import { createRuntime } from "./runtime.js";
@@ -9,7 +10,9 @@ import { buildToolRegistry, TOOL_NAMESPACE, TOOL_NAMESPACE_DESCRIPTION } from ".
 /**
  * The HyperFlow plugin entry point.
  *
- * On load the plugin registers its tools, its skills and its session hooks.
+ * On load the plugin registers its tools, its commands, its skills and its
+ * session hooks. A command runs its kernel preflight and deterministic module
+ * first, and only then switches to its agent with the packaged prompt body.
  * On unload it releases every registration, so reloading the plugin never
  * leaves a duplicate tool, skill or hook behind.
  *
@@ -46,6 +49,7 @@ export const HyperFlowPlugin = Plugin.define({
     });
 
     const commands = buildCommandRegistry();
+    const commandBodies = await loadCommandBodies();
     const commandRegistration = await context.command.transform((editor) => {
       for (const command of commands) {
         editor.add({
@@ -60,6 +64,12 @@ export const HyperFlowPlugin = Plugin.define({
             if (!outcome.ok) {
               throw new Error(renderCommandBlockers(outcome));
             }
+            // Preflight and the deterministic module passed: hand the command
+            // to its agent with the packaged prompt body.
+            await dispatchCommandBody(context.session, commandBodies, outcome, {
+              sessionID: input.sessionID,
+              text: input.prompt.text,
+            });
           },
         });
       }

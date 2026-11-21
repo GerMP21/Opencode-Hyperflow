@@ -72,7 +72,7 @@ A command never claims success it cannot evidence. If a required artifact was no
 | `/hf-ship` | release-guardian | `VERIFIED` | `SHIP_READY` | `.hyperflow/ci/<provider>.yml`, `.hyperflow/release.md`, `.hyperflow/rollback.md`, migration and observability checklists |
 | `/hf-handoff` | context-steward | `SHIP_READY`, `IMPLEMENTED`, `VERIFIED` | `HANDOFF_READY` | `.hyperflow/handoff.md` |
 | `/hf-bugfix` | spec-architect, then build-engineer | `TASKS_READY`, `TEST_STRATEGY_READY`, `IMPLEMENTED`, `VERIFIED`, `HANDOFF_READY` | `IMPLEMENTING`; `IMPLEMENTED` when the fix task completes | `SPEC-BUG-*`, `Q-*`, `.hyperflow/tasks.json` |
-| `/hf-refactor` | spec-architect, then build-engineer | `TASKS_READY`, `TEST_STRATEGY_READY`, `IMPLEMENTED`, `VERIFIED`, `HANDOFF_READY` | `IMPLEMENTING`; `IMPLEMENTED` when the change task completes | `SPEC-REFACTOR-*`, `.hyperflow/tasks.json`, `.hyperflow/verification/behavior-drift.md` |
+| `/hf-refactor` | spec-architect, then build-engineer | `TASKS_READY`, `TEST_STRATEGY_READY`, `IMPLEMENTED`, `VERIFIED`, `HANDOFF_READY` | `IMPLEMENTING`; `IMPLEMENTED` when the change task completes | `SPEC-REFACTOR-*`, `.hyperflow/tasks.json`, `.hyperflow/verification/SPEC-REFACTOR-*-behaviour-drift.md` |
 
 Phase names are exactly the 21 phases of the workflow kernel; `/hf-status` always reports one of them.
 
@@ -500,7 +500,7 @@ Process gates are judged from authoritative records, not file presence: specific
 
 > **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
-### `/hf-bugfix <bug-report>`
+### `/hf-bugfix <bug-report>` · `/hf-bugfix SPEC-BUG-#### <test-path>`
 
 **Purpose.** Fix a defect with a regression test that fails first.
 
@@ -508,13 +508,15 @@ Process gates are judged from authoritative records, not file presence: specific
 
 **What it does.** Converts the report into expected behaviour; writes an atomic bug specification with a stable identifier; writes reproduction questions when the report is ambiguous; creates the regression test expectation; identifies the likely affected files; adds a fix task that links to the bug specification; then runs the implementation lifecycle — with one extra rule: **edits to application code are refused until the regression test has been observed failing.**
 
-**Writes.** `.hyperflow/specs/SPEC-BUG-*.md`, `Q-*.md`, `.hyperflow/tasks.json` with the linked fix task, test evidence under `.hyperflow/verification/`, and the phase transition.
+**Resuming.** `/hf-bugfix SPEC-BUG-#### <test-path>` names the regression test. HyperFlow runs it itself and decides from the exit status; the model cannot assert that it failed. Test files stay writable while edits are withheld, so the regression test can be written first. Completing the fix task ends the gate.
+
+**Writes.** `.hyperflow/specs/SPEC-BUG-*.md`, `Q-*.md`, `.hyperflow/tasks.json` with the linked fix task, `.hyperflow/change-workflow.json` (the active workflow and its precondition, read by the edit guard), `.hyperflow/verification/SPEC-BUG-*-regression.json` with the observed run, audit events for the start and for the granted or withheld edit permission, and the phase transition.
 
 **Refuses.** It refuses an app-code edit before a regression test exists, and refuses a regression test that omits the bug-spec identifier — the link must be checkable from spec to test and back. It refuses a test that passes against unmodified code: that means the reported behaviour was not reproduced.
 
 **How it fails.** A non-reproducing test is a blocker that says the bug was not reproduced, and leaves code untouched. Three failed repairs block the task with a compressed failure summary. Abandoning the run records the outcome as blocked and does not count as a completed bugfix.
 
-### `/hf-refactor <goal>`
+### `/hf-refactor <goal>` · `/hf-refactor SPEC-REFACTOR-#### <test-path>...`
 
 **Purpose.** Change structure without changing behaviour, and prove it.
 
@@ -522,7 +524,9 @@ Process gates are judged from authoritative records, not file presence: specific
 
 **What it does.** Writes an atomic refactor specification; marks behaviour change as forbidden unless approved; assesses the target's existing tests for sufficiency; generates characterization tests when they are insufficient; creates the refactor task graph; applies the change through the implementation lifecycle; runs behaviour-drift detection and records the comparison.
 
-**Writes.** `.hyperflow/specs/SPEC-REFACTOR-*.md`, `.hyperflow/tasks.json`, `.hyperflow/verification/behavior-drift.md`, and the phase transition.
+**Resuming.** `/hf-refactor SPEC-REFACTOR-#### <test-path>...` names the characterization tests. They are judged sufficient only when every named file exists and the run passes against the unrefactored code. Test files stay writable while edits are withheld. Completing the refactor task ends the gate.
+
+**Writes.** `.hyperflow/specs/SPEC-REFACTOR-*.md`, `.hyperflow/tasks.json`, `.hyperflow/change-workflow.json`, `.hyperflow/verification/SPEC-REFACTOR-*-behaviour-drift.md` and `SPEC-REFACTOR-*-refactor-evidence.json` on every run, `.hyperflow/drift/behavior-drift.json`, audit events for the start and the edit permission, and the phase transition.
 
 **Refuses.** It refuses an app-code edit until characterization tests exist and are judged sufficient, and refuses a behaviour change without the behaviour-change approval naming that behaviour. It refuses to complete a run whose drift no approval covers.
 

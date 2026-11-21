@@ -34,7 +34,7 @@ The V1 signature and the V1 hook names (`tool.execute.before`, `tool.execute.aft
 | Property | Value |
 |---|---|
 | Identity | `hyperflow` — stable across versions, installs and projects |
-| Install location | `.opencode/plugins/hyperflow/` (a directory, not a file) |
+| Install location | `.opencode/plugins/hyperflow/` (a directory, not a file) holding `package.json` and an `index.js` that re-exports the `opencode-hyperflow` package, which must be a project dependency |
 | Configuration key | `plugins` |
 | Host target | OpenCode 2.x; the reference host for v1.0 verification is 2.3.0 |
 | Reported by doctor | Identity, package version, host contract version |
@@ -215,7 +215,7 @@ A healthy install answers three questions without ambiguity: the plugin is regis
 
 **Cause.** The registration still uses the V1 form — a package name or a single module file. OpenCode 2 loads a plugin from a directory.
 
-**Resolution.** Re-run `npx opencode-hyperflow install` so the configuration entry becomes the directory path `.opencode/plugins/hyperflow`, and confirm the directory contains the packaged entry point. If the entry was added by hand, replace the file path with the directory path.
+**Resolution.** Re-run `npx opencode-hyperflow install` so the configuration entry becomes the directory path `.opencode/plugins/hyperflow`, and confirm the directory contains `package.json` and `index.js`, and that `opencode-hyperflow` is installed in the project (`npm install --save-dev opencode-hyperflow`) so the entry can resolve it. If the entry was added by hand, replace the file path with the directory path.
 
 ### Duplicate registration
 

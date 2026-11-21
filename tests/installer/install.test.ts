@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { QualityGatesSchema } from "../../src/core/schemas/index.js";
 import { installHyperflow } from "../../src/installer/install.js";
 
 const tempRoots: string[] = [];
@@ -38,20 +39,27 @@ describe("installHyperflow", () => {
     await expect(stat(join(root, ".opencode", "skills"))).rejects.toMatchObject({ code: "ENOENT" });
     await expect(stat(join(root, ".opencode", "tools"))).rejects.toMatchObject({ code: "ENOENT" });
 
+    // The plugin directory is a two-file shim; commands, skills and tools come
+    // from the packaged plugin and are never copied into the project.
     const pluginDirectory = join(root, ".opencode", "plugins", "hyperflow");
-    const manifest = await readFile(join(pluginDirectory, "package.json"), "utf8");
-    expect(manifest).toContain("hyperflow-managed");
-    expect(manifest).toContain("@opencode-hyperflow/plugin");
-    expect(await readdir(join(pluginDirectory, "commands"))).toHaveLength(21);
-    const skills = await readdir(join(pluginDirectory, "skills"), { withFileTypes: true });
-    expect(skills.filter((entry) => entry.isDirectory())).toHaveLength(37);
-    await expect(readFile(join(pluginDirectory, "skills", "tdd-workflow", "SKILL.md"), "utf8")).resolves.toContain("hyperflow-managed version=1");
+    expect((await readdir(pluginDirectory)).sort()).toEqual(["index.js", "package.json"]);
+    const manifest = JSON.parse(await readFile(join(pluginDirectory, "package.json"), "utf8")) as { main?: string; dependencies?: Record<string, string> };
+    expect(manifest.main).toBe("./index.js");
+    expect(Object.keys(manifest.dependencies ?? {})).toEqual(["opencode-hyperflow"]);
+    await expect(readFile(join(pluginDirectory, "index.js"), "utf8")).resolves.toContain('export { default, HyperFlowPlugin } from "opencode-hyperflow";');
+    const installed = await relativeFiles(join(root, ".opencode"));
+    expect(installed.filter((path) => !path.startsWith("agents/") && !path.startsWith("plugins/hyperflow/"))).toEqual([]);
+    expect(installed.filter((path) => /(^|\/)(commands|skills|tools)\//.test(path))).toEqual([]);
 
     for (const directory of ["prd", "specs", "questions", "decisions", "plans", "architecture", "contracts", "ci", "verification", "telemetry", "scheduler", "ablation"]) {
       await expect(stat(join(root, ".hyperflow", directory))).resolves.toMatchObject({});
     }
     await expect(readFile(join(root, ".hyperflow", "state.json"), "utf8")).resolves.toContain("INITIALIZED");
-    await expect(readFile(join(root, ".hyperflow", "quality-gates.json"), "utf8")).resolves.toContain("hyperflow-managed");
+    const gates = QualityGatesSchema.parse(JSON.parse(await readFile(join(root, ".hyperflow", "quality-gates.json"), "utf8")));
+    expect(gates.gates).toHaveLength(16);
+    for (const path of ["handoff.md", "release.md", "rollback.md", "verification/coverage.json", "verification/security-review.md", "verification/fuzz.log", "telemetry/summary.json"]) {
+      await expect(stat(join(root, ".hyperflow", path)), path).resolves.toMatchObject({});
+    }
     await expect(readFile(join(root, ".hyperflow", "release.md"), "utf8")).resolves.toContain("# Release");
     await expect(stat(join(root, ".hyperflow", "install-recovery.json"))).rejects.toMatchObject({ code: "ENOENT" });
 
@@ -123,15 +131,15 @@ describe("installHyperflow", () => {
     expect(executed).toEqual(planned);
   });
 
-  it("minimal mode skips optional skill content while keeping required assets", async () => {
-    const root = await tempProject("minimal");
+  it("minimal mode is accepted and installs the same agents-only set", async () => {
+    const full = await tempProject("minimal-full");
+    const minimal = await tempProject("minimal");
 
-    const result = await installHyperflow({ target: root, minimal: true });
+    await installHyperflow({ target: full });
+    const result = await installHyperflow({ target: minimal, minimal: true });
 
     expect(result.ok).toBe(true);
-    await expect(stat(join(root, ".opencode", "plugins", "hyperflow", "skills"))).rejects.toMatchObject({ code: "ENOENT" });
-    expect(await readdir(join(root, ".opencode", "plugins", "hyperflow", "commands"))).toHaveLength(21);
-    await expect(readFile(join(root, ".opencode", "agents", "ablation-analyst.md"), "utf8")).resolves.toContain("Ablation");
+    expect(await relativeFiles(join(minimal, ".opencode"))).toEqual(await relativeFiles(join(full, ".opencode")));
   });
 
   it("rolls back a persisted partial install record before retrying", async () => {
@@ -182,4 +190,12 @@ async function listFiles(directory: string): Promise<string[]> {
     return entry.isDirectory() ? listFiles(path) : [path];
   }));
   return nested.flat();
+}
+
+async function relativeFiles(directory: string, prefix = ""): Promise<string[]> {
+  const entries = await readdir(directory, { withFileTypes: true });
+  const nested = await Promise.all(entries.map(async (entry) => entry.isDirectory()
+    ? relativeFiles(join(directory, entry.name), `${prefix}${entry.name}/`)
+    : [`${prefix}${entry.name}`]));
+  return nested.flat().sort();
 }
