@@ -4,8 +4,10 @@ import { homedir } from "node:os";
 
 import { ArtifactRepository, createBackup } from "../core/artifacts/index.js";
 import { createInitialState } from "../core/schemas/index.js";
+import { AGENT_MODELS_PATH, planAgentModelMerge, writeAgentModelRecord } from "./agent-models.js";
 import { decideFileConflict, type ConflictDecision } from "./conflict-policy.js";
-import { planPluginRegistration, writePluginRegistration } from "./config-merge.js";
+import { planPluginRegistration, writePluginRegistration, writeAgentModels } from "./config-merge.js";
+import { DEFAULT_PRESET, loadPreset } from "./presets.js";
 import { renderPluginEntryAsset, renderPluginManifestAsset, renderTemplateAssets, TEMPLATE_VERSION, withManagedMarker, type TemplateAsset } from "./template-renderer.js";
 import { PartialInstallRecovery, rollbackPartialInstall } from "./partial-recovery.js";
 
@@ -14,18 +16,22 @@ export interface InstallHyperflowOptions {
   force?: boolean;
   dryRun?: boolean;
   minimal?: boolean;
+  preset?: string;
 }
 
 export interface InstallAction {
-  type: "create" | "overwrite" | "skip" | "conflict" | "mkdir" | "create-directory" | "backup" | "rollback" | "config";
+  type: "create" | "overwrite" | "skip" | "conflict" | "edited" | "mkdir" | "create-directory" | "backup" | "rollback" | "config";
   path: string;
   reason?: string;
   backupPath?: string;
+  stagedPath?: string;
 }
 
 export interface InstallHyperflowResult {
   ok: boolean;
   target: string;
+  preset: string;
+  agentModels: Record<string, string>;
   actions: InstallAction[];
   conflicts: InstallAction[];
   errors: string[];
@@ -105,16 +111,23 @@ export async function installHyperflow(options: InstallHyperflowOptions): Promis
   const force = options.force ?? false;
   const dryRun = options.dryRun ?? false;
   const minimal = options.minimal ?? false;
+  const presetName = options.preset ?? DEFAULT_PRESET;
 
   const result: InstallHyperflowResult = {
     ok: true,
     target,
+    preset: presetName,
+    agentModels: {},
     actions: [],
     conflicts: [],
     errors: [],
   };
 
   try {
+    const rendered = await renderTemplateAssets({ minimal });
+    const agentNames = rendered.map((asset) => basename(asset.path, ".md"));
+    const preset = await loadPreset(presetName, agentNames);
+
     await checkNoSymlinkedDirs(target);
 
     if (!dryRun) {
@@ -140,7 +153,6 @@ export async function installHyperflow(options: InstallHyperflowOptions): Promis
       await recovery.recordCreatedDirectory(hyperflowDirectory, dryRun);
     }
 
-    const rendered = await renderTemplateAssets({ minimal });
     const manifest = await renderPluginManifestAsset();
     const entry = await renderPluginEntryAsset();
     const seeds: TemplateAsset[] = SEED_ASSETS.map((seed) => ({
@@ -198,7 +210,16 @@ export async function installHyperflow(options: InstallHyperflowOptions): Promis
       }
 
       result.actions.push(action);
-      if (dryRun || (action.type !== "create" && action.type !== "overwrite")) {
+      if (dryRun) {
+        continue;
+      }
+      if (action.type === "edited") {
+        const stagedPath = `${absPath}.new`;
+        await writeFile(stagedPath, asset.content, "utf8");
+        await recovery.recordCreatedFile(stagedPath, dryRun);
+        continue;
+      }
+      if (action.type !== "create" && action.type !== "overwrite") {
         continue;
       }
       if (action.type === "overwrite") {
@@ -211,6 +232,7 @@ export async function installHyperflow(options: InstallHyperflowOptions): Promis
     }
 
     const configPlan = await planPluginRegistration(target);
+    const configWasAbsent = configPlan.before === null;
     if (configPlan.changed) {
       result.actions.push({
         type: "config",
@@ -230,6 +252,33 @@ export async function installHyperflow(options: InstallHyperflowOptions): Promis
       }
     } else {
       result.actions.push({ type: "skip", path: configPlan.configPath, reason: "plugin-already-registered" });
+    }
+
+    const modelMerge = await planAgentModelMerge({ root: target, preset, presetName, agentNames });
+    result.agentModels = modelMerge.effective;
+    if (modelMerge.configPlan.changed) {
+      result.actions.push({ type: "config", path: modelMerge.configPlan.configPath, reason: "agent-models" });
+      if (!dryRun) {
+        if (modelMerge.configPlan.before !== null && !configWasAbsent) {
+          const backupPath = await createBackup(modelMerge.configPlan.configPath);
+          await recovery.recordBackup(modelMerge.configPlan.configPath, backupPath, dryRun);
+          result.actions.push({ type: "backup", path: modelMerge.configPlan.configPath, backupPath, reason: "agent-models" });
+        }
+        await writeAgentModels(modelMerge.configPlan);
+        await recovery.recordCreatedFile(modelMerge.configPlan.configPath, dryRun);
+      } else if (modelMerge.configPlan.before !== null && !configWasAbsent) {
+        result.actions.push({ type: "backup", path: modelMerge.configPlan.configPath, reason: "agent-models" });
+      }
+    } else {
+      result.actions.push({ type: "skip", path: modelMerge.configPlan.configPath, reason: "agent-models-unchanged" });
+    }
+
+    if (modelMerge.recordChanged) {
+      result.actions.push({ type: "config", path: AGENT_MODELS_PATH, reason: "agent-models-record" });
+      if (!dryRun) {
+        await writeAgentModelRecord(target, modelMerge.nextRecord);
+        await recovery.recordCreatedFile(join(target, AGENT_MODELS_PATH), dryRun);
+      }
     }
 
     if (!dryRun) {
@@ -295,6 +344,8 @@ function decisionToAction(decision: ConflictDecision, asset: TemplateAsset): Ins
       return { type: "overwrite", path: asset.path, reason: decision.reason };
     case "skip":
       return { type: "skip", path: asset.path, reason: decision.reason };
+    case "edited":
+      return { type: "edited", path: asset.path, reason: "edited-managed", stagedPath: `${asset.path}.new` };
     case "conflict":
       return { type: "conflict", path: asset.path, reason: decision.reason };
   }
@@ -310,6 +361,7 @@ export interface InstallOptions {
   dryRun?: boolean;
   force?: boolean;
   minimal?: boolean;
+  preset?: string;
 }
 
 export interface InstallResult {
@@ -332,6 +384,7 @@ export async function install(options: InstallOptions = {}): Promise<InstallResu
     force: options.force ?? false,
     dryRun: options.dryRun ?? false,
     minimal: options.minimal ?? false,
+    ...(options.preset === undefined ? {} : { preset: options.preset }),
   });
 
   return {

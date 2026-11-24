@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { z } from "zod";
 
-import { MANAGED_MARKER } from "./template-renderer.js";
+import { MANAGED_MARKER, digestManagedContent } from "./template-renderer.js";
 
 export const ConflictPolicyInputSchema = z.object({
   path: z.string().min(1),
@@ -15,7 +15,8 @@ export type ConflictPolicyInput = z.infer<typeof ConflictPolicyInputSchema>;
 export type ConflictDecision =
   | { action: "create"; path: string; reason: "missing" }
   | { action: "skip"; path: string; reason: "identical" | "managed-newer" }
-  | { action: "overwrite"; path: string; reason: "managed-older" | "forced-managed-same-version" | "forced-user-file" }
+  | { action: "overwrite"; path: string; reason: "managed-older" | "forced-managed-same-version" | "forced-user-file" | "forced-edited-file" }
+  | { action: "edited"; path: string; reason: "edited-managed"; existingVersion: number | null; desiredVersion: number }
   | { action: "conflict"; path: string; reason: "managed-same-or-newer" | "user-file"; existingVersion: number | null; desiredVersion: number };
 
 export async function decideFileConflict(input: ConflictPolicyInput): Promise<ConflictDecision> {
@@ -43,6 +44,15 @@ export async function decideFileConflict(input: ConflictPolicyInput): Promise<Co
     }
 
     return { action: "conflict", path: parsed.path, reason: "user-file", existingVersion, desiredVersion: parsed.desiredVersion };
+  }
+
+  const existingHash = managedHash(existingContent);
+  if (existingHash !== null && existingHash !== digestManagedContent(existingContent)) {
+    if (parsed.force) {
+      return { action: "overwrite", path: parsed.path, reason: "forced-edited-file" };
+    }
+
+    return { action: "edited", path: parsed.path, reason: "edited-managed", existingVersion, desiredVersion: parsed.desiredVersion };
   }
 
   if (existingVersion < parsed.desiredVersion) {
@@ -77,6 +87,11 @@ export function managedVersion(content: string): number | null {
   }
 
   return null;
+}
+
+export function managedHash(content: string): string | null {
+  const markerMatch = new RegExp(`${MANAGED_MARKER}[^\\n]*?hash=([0-9a-f]+)`).exec(content);
+  return markerMatch?.[1] ?? null;
 }
 
 function isFileNotFoundError(error: unknown): boolean {

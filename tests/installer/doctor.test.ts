@@ -305,6 +305,37 @@ describe("runDoctor", () => {
 		expect(output).toContain("⚠️");
 		expect(output).toContain("❌");
 	});
+
+	it("reports effective agent models and flags edited files", async () => {
+		const root = await installedProject("models", { unit: null, lint: null });
+
+		const before = await runDoctor({ target: root, executeCommands: false });
+		const build = before.agentModels.find((entry) => entry.agent === "build-engineer");
+		expect(build).toMatchObject({
+			model: "opencode-go/deepseek-v4.1-flash#high",
+			source: "preset",
+			edited: false,
+		});
+		expect(before.agentModels).toHaveLength(16);
+
+		const configPath = join(root, "opencode.json");
+		const config = JSON.parse(await readFile(configPath, "utf8")) as { agents: Record<string, { model: string }> };
+		config.agents["build-engineer"]!.model = "opencode-go/kimi-k3.1-pro";
+		await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
+
+		const overridden = await runDoctor({ target: root, executeCommands: false });
+		expect(overridden.agentModels.find((entry) => entry.agent === "build-engineer")).toMatchObject({
+			model: "opencode-go/kimi-k3.1-pro",
+			source: "override",
+		});
+
+		const agentPath = join(root, ".opencode", "agents", "build-engineer.md");
+		await writeFile(agentPath, `${await readFile(agentPath, "utf8")}\nnote\n`, "utf8");
+
+		const after = await runDoctor({ target: root, executeCommands: false });
+		expect(after.agentModels.find((entry) => entry.agent === "build-engineer")?.edited).toBe(true);
+		expect(after.checks).toContainEqual(expect.objectContaining({ code: "AGENT_MODEL_EDITED", severity: "warn" }));
+	});
 });
 
 async function snapshotFiles(root: string): Promise<Record<string, string>> {

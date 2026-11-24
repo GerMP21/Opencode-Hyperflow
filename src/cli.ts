@@ -7,24 +7,11 @@ import { runDoctor } from "./installer/doctor.js";
 import { installHyperflow, type InstallHyperflowResult } from "./installer/install.js";
 import { uninstall } from "./installer/uninstall.js";
 import { writeDoctorText } from "./cli/commands/doctor.js";
+import { COMMANDS, parseArguments, type Options } from "./cli/parse.js";
 import { runExportCli } from "./cli/commands/export.js";
 import { runInitCli } from "./cli/commands/init.js";
 import { runMetricsCli } from "./cli/commands/metrics.js";
 import { runStatusCli } from "./cli/commands/status.js";
-
-const COMMANDS = ["install", "uninstall", "doctor", "init", "status", "export", "metrics"] as const;
-const ALIASES: Record<string, (typeof COMMANDS)[number]> = {
-  "hf-init": "init",
-  "hf-status": "status",
-  "hf-export": "export",
-  "hf-metrics": "metrics",
-};
-
-const FLAG_OPTIONS = new Set(["global", "dry-run", "json", "force", "minimal", "remove-backups", "html", "help"]);
-const VALUE_OPTIONS = new Set(["target", "output"]);
-
-type OptionValue = string | boolean;
-type Options = Record<string, OptionValue>;
 
 const G = "\x1b[32m";
 const B = "\x1b[34m";
@@ -66,6 +53,7 @@ Options:
   --dry-run             Report every path that would change, and write nothing
   --force               Overwrite user-modified managed files, keeping a backup
   --minimal             Install required assets only; skip optional skill content
+  --preset <name>       Model preset for installed agents (default: opencode-go)
   --remove-backups      Delete retained backup files during uninstall
   --json                Emit machine-readable JSON
   -h, --help            Show this help
@@ -88,52 +76,6 @@ Examples:
 `);
 }
 
-function parseArguments(argv: readonly string[]): { command: string; options: Options } {
-  const positionals: string[] = [];
-  const options: Options = {};
-
-  for (let index = 0; index < argv.length; index += 1) {
-    const argument = argv[index];
-    if (argument === undefined) {
-      continue;
-    }
-    if (argument === "-h") {
-      options.help = true;
-      continue;
-    }
-    if (argument === "-g") {
-      options.global = true;
-      continue;
-    }
-    if (argument.startsWith("--")) {
-      const separator = argument.indexOf("=");
-      const name = separator === -1 ? argument.slice(2) : argument.slice(2, separator);
-      const inline = separator === -1 ? undefined : argument.slice(separator + 1);
-      if (VALUE_OPTIONS.has(name)) {
-        const value = inline ?? argv[index + 1];
-        if (value === undefined) {
-          throw new Error(`Option --${name} requires a value`);
-        }
-        if (inline === undefined) {
-          index += 1;
-        }
-        options[name] = value;
-        continue;
-      }
-      if (!FLAG_OPTIONS.has(name)) {
-        throw new Error(`Unknown option: --${name}`);
-      }
-      options[name] = inline === undefined ? true : inline;
-      continue;
-    }
-    positionals.push(argument);
-  }
-
-  const requested = positionals[0] ?? "install";
-  const command = ALIASES[requested] ?? requested;
-  return { command, options };
-}
-
 function targetFrom(options: Options): string {
   const explicit = options.target;
   if (typeof explicit === "string") {
@@ -152,6 +94,7 @@ async function runInstallCommand(options: Options): Promise<number> {
     ...(options.force === true ? { force: true } : {}),
     ...(options["dry-run"] === true ? { dryRun: true } : {}),
     ...(options.minimal === true ? { minimal: true } : {}),
+    ...(typeof options.preset === "string" ? { preset: options.preset } : {}),
   });
 
   if (wantsJson(options)) {
@@ -168,16 +111,22 @@ function printInstallResult(result: InstallHyperflowResult, dryRun: boolean): vo
   console.log(`${BOLD}OpenCode HyperFlow Install${RESET}`);
   console.log("=".repeat(30));
   console.log(`Target: ${D}${result.target}${RESET}`);
+  console.log(`Preset: ${D}${result.preset}${RESET}`);
   console.log();
 
   if (dryRun) {
     info("Dry run — no file was written.");
+    for (const [agent, model] of Object.entries(result.agentModels)) {
+      console.log(`  ${agent.padEnd(20)} ${model}`);
+    }
+    console.log();
   }
 
   for (const action of result.actions) {
     const suffix = action.reason === undefined ? "" : ` (${action.reason})`;
     const backup = action.backupPath === undefined ? "" : ` → backup ${action.backupPath}`;
-    console.log(`  ${action.type.padEnd(16)} ${action.path}${suffix}${backup}`);
+    const staged = action.stagedPath === undefined ? "" : ` → ${action.stagedPath}`;
+    console.log(`  ${action.type.padEnd(16)} ${action.path}${suffix}${backup}${staged}`);
   }
 
   for (const conflict of result.conflicts) {
