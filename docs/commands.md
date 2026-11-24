@@ -390,7 +390,7 @@ The agent performs the edits between tool calls. The tools own the state transit
 
 **Preconditions.** The phase is `TASKS_READY`, `TEST_STRATEGY_READY`, or `IMPLEMENTING`; at least one task is eligible.
 
-**What it does.** Determines the next legal action, executes it, updates the handoff after each major step, and repeats. It stops at a checkpoint, a blocker, or the repair limit, **even when more tasks are ready**. In v1.0 it also runs in parallel mode; see [The loop and parallel execution](#the-loop-and-parallel-execution).
+**What it does.** Determines the next legal action, executes it, updates the handoff after each major step, and repeats. It stops at a checkpoint, a blocker, or the repair limit, **even when more tasks are ready**. `--parallel N` (1–16, default 1) schedules ready tasks through the scheduler instead of one at a time; see [The loop and parallel execution](#the-loop-and-parallel-execution).
 
 **Writes.** The per-task artifacts of each step, `.hyperflow/handoff.md` after each major step, and scheduler results for parallel runs.
 
@@ -526,7 +526,7 @@ Process gates are judged from authoritative records, not file presence: specific
 
 `/hf-loop` is the only command that advances more than one task per invocation. Its contract is the same in serial and parallel mode: it stops at a checkpoint, a blocker, or the repair limit, even when more tasks are ready, and reports which boundary stopped it plus the next legal action.
 
-**Parallel mode.** When parallel execution is enabled, `/hf-loop` schedules tasks concurrently under five rules:
+**Parallel mode.** `/hf-loop --parallel N` schedules tasks concurrently, where `N` is between 1 and 16 and defaults to 1. With `N` of 1 (or no flag) the loop is sequential, as before. With a larger value it runs tasks through the scheduler under five rules:
 
 - **Dependency-aware scheduling.** A task starts only when every task in its declared dependency set is complete and successful. A pending, running, or blocked prerequisite holds the dependent task, whatever file group it belongs to.
 - **Conflict-aware grouping.** Two tasks whose expected file sets overlap never run concurrently, even when their dependencies allow both to start. The run reports the pairing that forced serialization. A task's stored `parallelizable` flag cannot override either rule; scheduling is derived at run time from dependencies and file overlap.
@@ -539,6 +539,8 @@ Process gates are judged from authoritative records, not file presence: specific
 **Accounting.** Every task the run selected appears exactly once in the results artifact with its final state — completed, failed, or blocked — and its reason, and the project's metrics reflect those outcomes. No task disappears from the record.
 
 **Plan-only fallback.** Parallel execution is the one v1.0 feature the plan treats as probe-first: if the run probe fails, `/hf-loop` keeps the dependency- and conflict-aware plan, executes serially, and reports the mode it used. The workflow is fully usable either way, because parallel execution is not among the PRD's acceptance criteria.
+
+**Who drives a parallel run.** A concurrent task is implemented by a child session bound to the task's isolated copy: the plugin creates the session in that directory, sends it the task instruction, and waits for it to go idle. That driver is supplied by the host, so the command refuses with `EXECUTOR_REQUIRED` when no driver is available instead of scheduling work nobody will perform. Two further conditions are reported, not hidden: a concurrency outside 1–16 is refused with `CONCURRENCY_INVALID`, and a task graph where **no task declares a dependency** is serialised with a recorded warning, because an undeclared graph is not evidence of independence — parallel execution needs a graph whose dependencies are populated.
 
 ## The ship boundary
 

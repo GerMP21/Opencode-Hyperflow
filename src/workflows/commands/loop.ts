@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { ArtifactRepository } from "../../core/artifacts/index.js";
+import { resolveConcurrency, runParallelScheduler, type SchedulerExecutor, type SchedulerRunResult } from "../../core/scheduler.js";
 import { checkPhaseTransition } from "../../core/workflow/command-transition.js";
 import { type WorkflowBlocker } from "../../core/workflow/index.js";
 import { REPAIR_ATTEMPT_LIMIT } from "../../tools/implementation.js";
@@ -10,6 +11,32 @@ import { hf_next_task } from "../../tools/tasks.js";
 import { rootOf } from "./shared.js";
 
 export type LoopStopReason = "completed" | "checkpoint" | "blocker" | "repair-limit" | "no-task" | "max-iterations";
+
+export interface LoopCommandOptions {
+  target: string;
+  taskId?: string;
+  maxIterations?: number;
+  json?: boolean;
+  /**
+   * Tasks to execute at once. Absent or 1 keeps the sequential loop; a larger
+   * value schedules ready tasks through the parallel scheduler, which needs an
+   * executor to implement each task in the working directory it hands over.
+   */
+  parallel?: number | undefined;
+  executor?: SchedulerExecutor | undefined;
+}
+
+/** A parallel run's result as the loop reports it. */
+export interface LoopParallelRun {
+  concurrency: number;
+  baseRevision: string;
+  mergeOrder: string[];
+  results: SchedulerRunResult["results"];
+  waits: SchedulerRunResult["waits"];
+  /** Conditions the run reported rather than resolved, such as serialising a graph with no dependency data. */
+  warnings: string[];
+  artifactPath: string;
+}
 
 const implementationPhases = new Set(["TEST_STRATEGY_READY", "IMPLEMENTING", "IMPLEMENTED"]);
 
@@ -23,8 +50,10 @@ const implementationPhases = new Set(["TEST_STRATEGY_READY", "IMPLEMENTING", "IM
  * ready tasks it left unstarted, and the next legal action, so the user can
  * decide rather than discover what the loop skipped.
  */
-export async function runLoopCommand(options: { target: string; taskId?: string; maxIterations?: number; json?: boolean }) {
+export async function runLoopCommand(options: LoopCommandOptions) {
   const root = rootOf(options.target);
+  const parallel = options.parallel ?? 1;
+  if (parallel !== 1) return runParallelLoop(root, parallel, options);
   const repository = new ArtifactRepository(root);
   const maxIterations = options.maxIterations ?? 3;
   let stopReason: LoopStopReason = "max-iterations";
@@ -115,6 +144,7 @@ export async function runLoopCommand(options: { target: string; taskId?: string;
   return {
     ok: stopReason === "completed" || stopReason === "checkpoint",
     command: "hf-loop" as const,
+    mode: "sequential" as const,
     stopped: true,
     stopReason,
     task,
@@ -122,7 +152,92 @@ export async function runLoopCommand(options: { target: string; taskId?: string;
     blockers,
     /** Ready tasks the loop left unstarted because a boundary stopped it. */
     remainingReady,
+    run: null,
     nextAction: nextActionFor(stopReason, task?.id ?? null, blockers)
+  };
+}
+
+/**
+ * The parallel branch of `/hf-loop`.
+ *
+ * The scheduler owns the ordering, the isolation and the merge; this branch
+ * only validates the request, supplies the executor the caller handed over,
+ * and reports the run. Without an executor it refuses: a command module cannot
+ * implement a task by itself, so a parallel run with nobody to drive the child
+ * sessions would be a request the product cannot honour.
+ */
+async function runParallelLoop(root: string, requested: number, options: LoopCommandOptions) {
+  const repository = new ArtifactRepository(root);
+  const refuse = (stopReason: LoopStopReason, blockers: WorkflowBlocker[], nextAction: string) => ({
+    ok: false,
+    command: "hf-loop" as const,
+    mode: "parallel" as const,
+    stopped: true,
+    stopReason,
+    task: null,
+    iterations: [] as Array<{ taskId: string; started: boolean; message: string }>,
+    blockers,
+    remainingReady: [] as string[],
+    run: null,
+    nextAction
+  });
+
+  let concurrency: number;
+  try {
+    concurrency = resolveConcurrency(requested);
+  } catch (error) {
+    return refuse("blocker", [{ code: "CONCURRENCY_INVALID", message: error instanceof Error ? error.message : String(error) }], "Use a concurrency between 1 and 16, or omit --parallel for sequential execution.");
+  }
+
+  const state = await repository.readState();
+  if (state === null) {
+    return refuse("blocker", [{ code: "STATE_MISSING", message: "HyperFlow is not initialized: missing .hyperflow/state.json." }], "Run /hf-init first.");
+  }
+  if (!implementationPhases.has(state.phase)) {
+    return refuse("checkpoint", [{ code: "PHASE_CHECKPOINT", message: `Loop stopped in ${state.phase}: implementation is not the current action.` }], "Run the command for the current phase (see /hf-status); the loop only runs during implementation.");
+  }
+  if (options.executor === undefined) {
+    return refuse(
+      "blocker",
+      [{ code: "EXECUTOR_REQUIRED", message: "Parallel execution needs a session driver: the executor that implements one task in the working directory the scheduler hands it. Run the loop from the plugin, which supplies one, or run without --parallel." }],
+      "Run /hf-loop without --parallel for sequential execution."
+    );
+  }
+
+  const run = await runParallelScheduler(root, { repository, concurrency, executor: options.executor });
+  const iterations = run.results.map((result) => ({
+    taskId: result.taskId,
+    started: result.status !== "skipped",
+    message: result.reason === null ? result.status : `${result.status}: ${result.reason}`
+  }));
+  const failed = run.results.filter((result) => result.status === "failed" || result.status === "blocked");
+  const stopReason: LoopStopReason = failed.length > 0 ? "blocker" : "completed";
+  const blockers: WorkflowBlocker[] = failed.map((result) => ({
+    code: result.status === "failed" ? "TASK_FAILED" : "TASK_BLOCKED",
+    message: `${result.taskId} ${result.status}${result.reason === null ? "" : `: ${result.reason}`}`
+  }));
+  const parallelRun: LoopParallelRun = {
+    concurrency: run.concurrency,
+    baseRevision: run.baseRevision,
+    mergeOrder: run.mergeOrder,
+    results: run.results,
+    waits: run.waits,
+    warnings: run.warnings,
+    artifactPath: run.artifactPath
+  };
+
+  return {
+    ok: stopReason === "completed",
+    command: "hf-loop" as const,
+    mode: "parallel" as const,
+    stopped: true,
+    stopReason,
+    task: null,
+    iterations,
+    blockers,
+    remainingReady: [] as string[],
+    run: parallelRun,
+    nextAction: stopReason === "completed" ? "Run /hf-verify." : nextActionFor(stopReason, failed[0]?.taskId ?? null, blockers)
   };
 }
 

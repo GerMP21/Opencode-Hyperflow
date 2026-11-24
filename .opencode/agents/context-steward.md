@@ -2,7 +2,7 @@
 ---
 name: context-steward
 description: Maintains compact HyperFlow project memory, context packs, indexes, and handoff state across phases and sessions.
-mode: background
+mode: subagent
 temperature: 0.2
 permission:
   edit: allow

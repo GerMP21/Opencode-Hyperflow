@@ -15,10 +15,10 @@ Installed into the project as files under `.opencode/agents/`, because the host'
 
 | Agent | Mode | Purpose |
 |---|---|---|
-| `ablation-analyst` | background | Verifies test sensitivity by temporarily removing or disabling critical behavior, confirming tests fail, then restoring original code. |
+| `ablation-analyst` | subagent | Verifies test sensitivity by temporarily removing or disabling critical behavior, confirming tests fail, then restoring original code. |
 | `bdd-writer` | subagent | Focused agent for turning user-observable acceptance criteria into implementation-agnostic Gherkin scenarios. |
 | `build-engineer` | subagent | Specialized agent for test-driven implementation. Follows TDD red-green-refactor cycle with minimal changes and repair cap enforcement. |
-| `context-steward` | background | Maintains compact HyperFlow project memory, context packs, indexes, and handoff state across phases and sessions. |
+| `context-steward` | subagent | Maintains compact HyperFlow project memory, context packs, indexes, and handoff state across phases and sessions. |
 | `docs-librarian` | subagent | Focused agent for locating and condensing the documentation a task actually needs with minimal token cost. |
 | `fuzz-smith` | subagent | Focused agent for property and fuzz tests that prove resilience across invalid, boundary, and malformed input. |
 | `hyper-conductor` | primary | Main orchestration agent for HyperFlow workflow management. Coordinates the entire development lifecycle from PRD to deployment. |
@@ -129,7 +129,7 @@ The package ships the inventory described above. This table states what is insta
 | Skills | 37 packaged with the plugin and registered from packaged content; never copied |
 | Tools | 42 registry entries with declared arguments and stable results; never copied |
 | Registry | One table; a file added to the source tree does not become a tool |
-| Installed structure | The installer writes the 16 agent files, the full `.hyperflow/` artifact tree, and the plugin manifest `.opencode/plugins/hyperflow/package.json`; it creates no `.opencode/commands/`, `.opencode/skills/`, or `.opencode/tools/` |
+| Installed structure | The installer writes the 16 agent files, the full `.hyperflow/` artifact tree, and the plugin directory `.opencode/plugins/hyperflow/` holding the manifest `package.json` and the entry point `index.js` the host loads; it creates no `.opencode/commands/`, `.opencode/skills/`, or `.opencode/tools/` |
 
 ## See also
 

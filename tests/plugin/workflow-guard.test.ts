@@ -149,3 +149,37 @@ describe("dependency installation during an active change", () => {
     await expect(guard({ tool: "bash", input: { command: "npm install left-pad" } })).rejects.toThrow(/dependency/);
   });
 });
+
+describe("HyperFlow's own tools", () => {
+  it("does not treat an artifact-writing tool as an application-code edit", async () => {
+    const root = await project(undefined, "PLAN_CONFIRMED");
+    const guard = createToolGuard(createRuntime(root));
+
+    // The planning phase refuses application-code edits. A tool that writes a
+    // `.hyperflow/` artifact is the plugin's own surface and must still run,
+    // otherwise the workflow cannot advance.
+    await expect(guard({ tool: "hyperflow_hf_write_state", input: { targetDir: root, activePlanId: "PLAN-0001" } })).resolves.toBeUndefined();
+    await expect(guard({ tool: "hf_write_plan", input: { targetDir: root, title: "A plan" } })).resolves.toBeUndefined();
+  });
+
+  it("judges a tool that carries a command as the shell operation it is", async () => {
+    const planning = await project(undefined, "PLAN_CONFIRMED");
+    await expect(
+      createToolGuard(createRuntime(planning))({ tool: "hyperflow_hf_run_tests", input: { targetDir: planning, command: "npm test" } }),
+    ).rejects.toThrow(/Phase: PLANNING/);
+
+    const implementing = await project(undefined, "IMPLEMENTING");
+    await expect(
+      createToolGuard(createRuntime(implementing))({ tool: "hyperflow_hf_run_tests", input: { targetDir: implementing, command: "npm test" } }),
+    ).resolves.toBeUndefined();
+  });
+
+  it("refuses a HyperFlow tool that carries a deployment command in every phase", async () => {
+    const implementing = await project(undefined, "IMPLEMENTING");
+    const guard = createToolGuard(createRuntime(implementing));
+
+    await expect(
+      guard({ tool: "hyperflow_hf_run_tests", input: { targetDir: implementing, command: "npm publish --access public" } }),
+    ).rejects.toThrow(/deploy/i);
+  });
+});

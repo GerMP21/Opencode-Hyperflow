@@ -50,6 +50,22 @@ describe("task tools", () => {
     expect(result.blocked.map((candidate) => candidate.id)).toEqual(["TASK-0002"]);
   });
 
+  it("names the files the detected stack uses, not a fixed TypeScript layout", async () => {
+    const python = await projectWithPlan("python-task-files");
+    await writeFile(join(python, "pyproject.toml"), "[project]\nname = \"python-fixture\"\ndependencies = [\"pytest\"]\n", "utf8");
+
+    const pythonTasks = await hf_write_tasks({ targetDir: python });
+
+    for (const generated of pythonTasks.tasks) {
+      expect(generated.filesLikelyTouched.every((file) => file.endsWith(".py"))).toBe(true);
+      expect(generated.filesLikelyTouched.some((file) => file.endsWith(".ts"))).toBe(false);
+    }
+
+    const typescript = await projectWithPlan("typescript-task-files");
+    const typescriptTasks = await hf_write_tasks({ targetDir: typescript });
+    expect(typescriptTasks.tasks.every((generated) => generated.filesLikelyTouched.every((file) => file.endsWith(".ts")))).toBe(true);
+  });
+
   it("compacts context by excluding logs, unrelated specs, and completed tasks", async () => {
     const root = await projectWithPlan("compact-context");
     const repository = new ArtifactRepository(root);

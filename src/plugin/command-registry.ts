@@ -92,12 +92,28 @@ export const commandModuleExports: Record<CommandModuleKey, CommandModule> = {
   verify: runVerifyCommand
 };
 
+/**
+ * The slice of the host's session API a command needs to drive child sessions.
+ *
+ * It is narrow on purpose: a command can ask for a session bound to a working
+ * directory, send it one prompt, and wait for it to go idle. Nothing else
+ * about the host leaks into a command module.
+ */
+export interface CommandSessionDriver {
+  /** Creates a session in `directory`, sends it `prompt`, and returns its id. */
+  open(input: { directory: string; title: string; prompt: string }): Promise<string>;
+  /** Resolves when the session has finished its turn and gone idle. */
+  wait(sessionID: string): Promise<void>;
+}
+
 export interface CommandContext {
   /** The project root every command operates on. */
   readonly root: string;
   /** The raw text the user typed after the command name. */
   readonly prompt: string;
   readonly sessionID?: string;
+  /** The host's session API, when the plugin is running inside a host. */
+  readonly sessions?: CommandSessionDriver;
 }
 
 export interface CommandEntry {
@@ -148,6 +164,25 @@ function invoke(key: CommandModuleKey, options: Record<string, unknown>): Promis
 function parseTaskId(prompt: string): string | null {
   const match = /\bTASK-\d{4}\b/.exec(prompt);
   return match === null ? null : match[0];
+}
+
+/** Reads `--parallel N` from the command text, or null when it is absent. */
+export function parseParallel(prompt: string): number | null {
+  const match = /--parallel(?:[=\s]+)(\d+)/.exec(prompt);
+  if (match === null) return null;
+  const value = Number.parseInt(match[1] ?? "", 10);
+  return Number.isFinite(value) ? value : null;
+}
+
+/** The instruction a child session receives for one scheduled task. */
+function implementationPrompt(task: { id: string; title: string; description: string }): string {
+  return [
+    `Implement ${task.id}: ${task.title}.`,
+    "",
+    task.description,
+    "",
+    "Use the HyperFlow tools: hf_begin_task first, write the failing test, implement the change, record each attempt with hf_record_attempt, and finish with hf_complete_task. Do not modify files outside this task."
+  ].join("\n");
 }
 
 function firstToken(prompt: string): string {
@@ -260,7 +295,27 @@ export function buildCommandRegistry(): readonly CommandEntry[] {
       ["read", "edit-app-code"],
       async (context) => {
         const taskId = parseTaskId(context.prompt);
-        return invoke("loop", { target: context.root, ...(taskId === null ? {} : { taskId }) });
+        const parallel = parseParallel(context.prompt);
+        const driver = context.sessions;
+        // `--parallel N` runs ready tasks through the scheduler, each in its own
+        // isolated copy, driven by a child session bound to that copy. Without
+        // the host's session API the command refuses rather than pretending.
+        const executor = parallel === null || driver === undefined
+          ? undefined
+          : async (task: { id: string; title: string; description: string }, work: { workingDirectory: string }) => {
+              const sessionID = await driver.open({
+                directory: work.workingDirectory,
+                title: `${task.id}: ${task.title}`,
+                prompt: implementationPrompt(task)
+              });
+              await driver.wait(sessionID);
+            };
+        return invoke("loop", {
+          target: context.root,
+          ...(taskId === null ? {} : { taskId }),
+          ...(parallel === null ? {} : { parallel }),
+          ...(executor === undefined ? {} : { executor })
+        });
       }
     ),
     describe(

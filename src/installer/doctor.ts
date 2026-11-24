@@ -224,6 +224,17 @@ export async function runDoctor(options: Partial<DoctorOptions> = {}): Promise<D
     checks.push(fail("PLUGIN_DIRECTORY_MISSING", `Plugin directory is missing or has no package.json at ${PLUGIN_DIRECTORY_PATH}`, pluginDirectory));
   }
 
+  // The host loads a plugin from the directory named in the configuration, and
+  // it needs an entry file there. A directory with a manifest and no entry
+  // point is registered but never loaded: the host reports "Plugin entrypoint
+  // not found" and the project silently has no tools.
+  const entryPath = join(pluginDirectory, "index.js");
+  if (await exists(entryPath)) {
+    checks.push(pass("PLUGIN_ENTRY_PRESENT", `Plugin entry point installed at ${PLUGIN_DIRECTORY_PATH}/index.js`, entryPath));
+  } else {
+    checks.push(fail("PLUGIN_ENTRY_MISSING", `The plugin directory has no entry point at ${PLUGIN_DIRECTORY_PATH}/index.js, so the host cannot load HyperFlow`, entryPath));
+  }
+
   checks.push(pass("PLUGIN_IDENTITY", `Plugin identity ${plugin.id} (version ${plugin.version}, host ${plugin.hostContract})`, repoRoot, {
     id: plugin.id,
     version: plugin.version,

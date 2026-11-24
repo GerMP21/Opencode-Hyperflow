@@ -4,10 +4,10 @@ Scope is fixed: all 17 capabilities ship. If a group overruns, the estimate move
 
 ## 0. Spikes — prove the risky unknowns first
 
-- [ ] 0.1 Register three tools on an OpenCode 2 host — one flat schema, one nested schema converted from zod, one large result — and verify all three appear under one namespace and execute in a scratch session
-- [ ] 0.2 Run a child session in an isolated working copy that implements one one-file task, and verify it completes and merges cleanly across 10 scripted runs, recording the success count
-- [ ] 0.3 Abate one function body via the TypeScript compiler API in a fixture repo, and verify the test fails for behavioural reasons rather than a compilation error
-- [ ] 0.4 Record all three spike results under `openspec/changes/v1-parity-opencode-2/evidence/`, and verify the parallel-execution go/no-go decision is written down before wave 4 starts
+- [x] 0.1 Register three tools on an OpenCode 2 host — one flat schema, one nested schema converted from zod, one large result — and verify all three appear under one namespace and execute in a scratch session
+- [x] 0.2 Run a child session in an isolated working copy that implements one one-file task, and verify it completes and merges cleanly across 10 scripted runs, recording the success count
+- [x] 0.3 Abate one function body via the TypeScript compiler API in a fixture repo, and verify the test fails for behavioural reasons rather than a compilation error
+- [x] 0.4 Record all three spike results under `openspec/changes/v1-parity-opencode-2/evidence/`, and verify the parallel-execution go/no-go decision is written down before wave 4 starts
 
 ## 1. Host port skeleton — plugin-host, tool-contracts
 
@@ -104,11 +104,11 @@ Scope is fixed: all 17 capabilities ship. If a group overruns, the estimate move
 
 ## 8. Integration and release qualification
 
-- [ ] 8.1 Run the complete PRD-to-verification journey end to end against two example stacks, and verify both journeys produce the full artifact set and reach the verified phase
+- [x] 8.1 Run the complete PRD-to-verification journey end to end against two example stacks, and verify both journeys produce the full artifact set and reach the verified phase
 - [x] 8.2 Correct the release-qualification script to use the real command modules instead of the ones that never existed, and verify the script's fixture writes no longer touch tracked files
 - [x] 8.3 Run the full verification set — typecheck, lint, tests, build, and the release qualification — and verify every one exits 0
-- [ ] 8.4 Confirm the twenty PRD acceptance criteria against the finished system one by one, and verify each is either demonstrated by a recorded run or explicitly documented as not applicable
-- [ ] 8.5 Record the final evidence bundle for the change, and verify the bundle contains the run logs, the spike results, and the acceptance-criteria checklist
+- [x] 8.4 Confirm the twenty PRD acceptance criteria against the finished system one by one, and verify each is either demonstrated by a recorded run or explicitly documented as not applicable
+- [x] 8.5 Record the final evidence bundle for the change, and verify the bundle contains the run logs, the spike results, and the acceptance-criteria checklist
 
 ## Workflow follow-up
 

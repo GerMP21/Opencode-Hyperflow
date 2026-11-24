@@ -3,13 +3,6 @@
   "name": "@opencode-hyperflow/plugin",
   "version": "0.0.1-alpha.1",
   "type": "module",
-  "description": "OpenCode plugin for HyperFlow workflow automation",
-  "dependencies": {
-    "@opencode/plugin": "^2.3.2",
-    "opencode-hyperflow": "file:.."
-  },
-  "devDependencies": {
-    "@types/bun": "latest",
-    "typescript": "^5.0.0"
-  }
+  "main": "index.js",
+  "description": "OpenCode plugin for HyperFlow workflow automation"
 }

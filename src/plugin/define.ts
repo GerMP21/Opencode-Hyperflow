@@ -1,6 +1,6 @@
 import { Plugin } from "@opencode/plugin";
 
-import { buildCommandRegistryWithPrompts, renderCommandBlockers, runCommandEntry } from "./command-registry.js";
+import { buildCommandRegistryWithPrompts, renderCommandBlockers, runCommandEntry, type CommandSessionDriver } from "./command-registry.js";
 import { createContextHook, createToolGuard } from "./hooks.js";
 import { createRuntime } from "./runtime.js";
 import { addSkillsToEditor, loadSkillDefinitions } from "./skill-registry.js";
@@ -46,6 +46,18 @@ export const HyperFlowPlugin = Plugin.define({
     });
 
     const commands = await buildCommandRegistryWithPrompts();
+    // The host's session API, narrowed to what a command may drive: a child
+    // session bound to a working directory, one prompt, and a wait.
+    const sessions: CommandSessionDriver = {
+      open: async ({ directory, title, prompt }) => {
+        const session = await context.session.create({ title, location: { directory } });
+        await context.session.prompt({ sessionID: session.id, text: prompt });
+        return session.id;
+      },
+      wait: async (sessionID) => {
+        await context.session.wait({ sessionID });
+      },
+    };
     const commandRegistration = await context.command.transform((editor) => {
       for (const command of commands) {
         editor.add({
@@ -56,6 +68,7 @@ export const HyperFlowPlugin = Plugin.define({
               root: runtime.root,
               prompt: input.prompt.text,
               sessionID: input.sessionID,
+              sessions,
             });
             if (!outcome.ok) {
               throw new Error(renderCommandBlockers(outcome));

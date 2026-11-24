@@ -180,6 +180,17 @@ export function resolveToolOperation(tool: string, input: unknown): { operation:
   const path = pathOf(input);
   const target = path ?? command ?? "";
 
+  // HyperFlow's own tools are the plugin's surface, not the model's: each one
+  // writes only under `.hyperflow/` (or the release artifacts the release row
+  // allows) and enforces its own preconditions through the kernel. The table
+  // governs what the model may do to the project directly, so these tools are
+  // not application-code edits — except when they carry a command, which is a
+  // shell operation and is judged as one.
+  if (isHyperflowTool(name)) {
+    if (command !== null) return { operation: resolveShellOperation(command), target };
+    return { operation: "read", target };
+  }
+
   if (command !== null && /bash|shell|exec|command|terminal/.test(name)) {
     return { operation: resolveShellOperation(command), target };
   }
@@ -193,6 +204,11 @@ export function resolveToolOperation(tool: string, input: unknown): { operation:
     return { operation: path.replace(/\\/g, "/").includes(".hyperflow/") ? "edit-hyperflow" : "edit-app-code", target };
   }
   return null;
+}
+
+/** True when the call names a tool of the HyperFlow plugin namespace. */
+function isHyperflowTool(name: string): boolean {
+  return name.startsWith("hyperflow_") || name.startsWith("hf_");
 }
 
 /** Renders a structured refusal that names the phase, target and blocking rule. */

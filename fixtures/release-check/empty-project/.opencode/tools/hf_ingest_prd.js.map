@@ -1,2 +1,0 @@
-<!-- hyperflow-managed version=1 -->
-{"version":3,"file":"hf_ingest_prd.js","sourceRoot":"","sources":["../../../src/templates/tools/hf_ingest_prd.ts"],"names":[],"mappings":"AAAA;;;;;;;;;;;;;;;;;;;;;GAqBG;AAWH,MAAM,CAAC,KAAK,UAAU,SAAS,CAAC,QAAgB,EAAE,YAAoB;IACpE,gCAAgC;IAChC,mBAAmB;IACnB,sCAAsC;IACtC,uBAAuB;IACvB,yCAAyC;IACzC,mBAAmB;IAEnB,MAAM,IAAI,KAAK,CAAC,4BAA4B,CAAC,CAAC;AAChD,CAAC"}

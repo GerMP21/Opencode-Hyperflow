@@ -6,7 +6,7 @@ import { ArtifactRepository, createBackup } from "../core/artifacts/index.js";
 import { createInitialState } from "../core/schemas/index.js";
 import { decideFileConflict, type ConflictDecision } from "./conflict-policy.js";
 import { planPluginRegistration, writePluginRegistration } from "./config-merge.js";
-import { renderPluginManifestAsset, renderTemplateAssets, TEMPLATE_VERSION, withManagedMarker, type TemplateAsset } from "./template-renderer.js";
+import { renderPluginEntryAsset, renderPluginManifestAsset, renderTemplateAssets, TEMPLATE_VERSION, withManagedMarker, type TemplateAsset } from "./template-renderer.js";
 import { PartialInstallRecovery, rollbackPartialInstall } from "./partial-recovery.js";
 
 export interface InstallHyperflowOptions {
@@ -142,6 +142,7 @@ export async function installHyperflow(options: InstallHyperflowOptions): Promis
 
     const rendered = await renderTemplateAssets({ minimal });
     const manifest = await renderPluginManifestAsset();
+    const entry = await renderPluginEntryAsset();
     const seeds: TemplateAsset[] = SEED_ASSETS.map((seed) => ({
       path: seed.path,
       content: withManagedMarker(seed.body, seed.path),
@@ -149,7 +150,7 @@ export async function installHyperflow(options: InstallHyperflowOptions): Promis
       optional: false,
       kind: "seed" as const,
     }));
-    const assets = [...rendered, manifest, ...seeds];
+    const assets = [...rendered, manifest, entry, ...seeds];
 
     for (const dir of [...OPENCODE_DIRS, ...HYPERFLOW_DIRS.filter((directory) => directory !== ".hyperflow")]) {
       const dirPath = join(target, dir);

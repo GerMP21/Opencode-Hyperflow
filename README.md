@@ -234,7 +234,7 @@ The package ships HyperFlow v1.0 on OpenCode 2. There is no remaining target gap
 | Quality gates | All 16, with thresholds and setup-required distinct from failure |
 | Safety | Ten approval kinds, phase-scoped rules, deploy denied outright |
 | Doctor | Reports measured counts |
-| Installed structure | The installer writes the 16 agent files, the full `.hyperflow/` artifact tree, and the plugin manifest `.opencode/plugins/hyperflow/package.json`; it creates no `.opencode/commands/`, `.opencode/skills/`, or `.opencode/tools/` |
+| Installed structure | The installer writes the 16 agent files, the full `.hyperflow/` artifact tree, and the plugin directory `.opencode/plugins/hyperflow/` holding the manifest `package.json` and the entry point `index.js` the host loads; it creates no `.opencode/commands/`, `.opencode/skills/`, or `.opencode/tools/` |
 | BUGFIX and REFACTOR | Permission-table rows, not state phases; the active change is tracked in `state.activeChange` |
 | Documentation | Counts and claims match the shipped surface, enforced by `npm run docs:check` |
 

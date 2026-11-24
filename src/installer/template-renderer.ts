@@ -71,6 +71,27 @@ export async function renderPluginManifestAsset(): Promise<TemplateAsset> {
 }
 
 /**
+ * Renders the plugin entry point the installer writes to
+ * `.opencode/plugins/hyperflow/index.js`.
+ *
+ * The host loads a plugin from the directory named in `opencode.json`, and it
+ * needs an entry file there: a directory with a manifest and no entry point is
+ * a plugin the host cannot load, which it reports as "Plugin entrypoint not
+ * found". The entry file re-exports the installed package's default export, so
+ * the project holds no second copy of the implementation.
+ */
+export async function renderPluginEntryAsset(): Promise<TemplateAsset> {
+  const entry = await readFile(join(assetsRoot(), "index.js"), "utf8");
+  return {
+    path: normalizeRelativePath(`${PLUGIN_DIRECTORY}/index.js`),
+    content: withManagedMarker(entry, "index.js"),
+    version: TEMPLATE_VERSION,
+    optional: false,
+    kind: "plugin-manifest",
+  };
+}
+
+/**
  * Inserts the managed marker while keeping YAML frontmatter at the top of the
  * file. Agents and commands are frontmatter-delimited, so a marker placed
  * before the opening `---` would break the host's frontmatter parser.
@@ -85,6 +106,12 @@ export function withManagedMarker(body: string, path: string): string {
     } catch {
       return `// ${marker}\n${body}`;
     }
+  }
+
+  // A JavaScript module cannot carry an HTML comment: `<!--` is a syntax error
+  // in a module, and the plugin entry file is one.
+  if (path.endsWith(".js") || path.endsWith(".mjs")) {
+    return `// ${marker}\n${body}`;
   }
 
   if (body.startsWith("---\n")) {

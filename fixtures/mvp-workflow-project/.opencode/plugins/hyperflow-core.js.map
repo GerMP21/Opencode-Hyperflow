@@ -1,2 +1,0 @@
-<!-- hyperflow-managed version=1 -->
-{"version":3,"file":"hyperflow-core.js","sourceRoot":"","sources":["../../../src/templates/plugins/hyperflow-core.ts"],"names":[],"mappings":"AAAA;;;;;;GAMG;AAEH,eAAe;IACb,IAAI,EAAE,gBAAgB;IACtB,OAAO,EAAE,OAAO;IAEhB,UAAU;QACR,+BAA+B;IACjC,CAAC;IAED,KAAK,EAAE;QACL,gBAAgB,EAAE,GAAG,EAAE,GAAE,CAAC;QAC1B,cAAc,EAAE,GAAG,EAAE,GAAE,CAAC;QACxB,cAAc,EAAE,GAAG,EAAE,GAAE,CAAC;KACzB;CACF,CAAC"}

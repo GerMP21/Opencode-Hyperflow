@@ -42,9 +42,13 @@ describe("installHyperflow", () => {
     const manifest = await readFile(join(pluginDirectory, "package.json"), "utf8");
     expect(manifest).toContain("hyperflow-managed");
     expect(manifest).toContain("@opencode-hyperflow/plugin");
-    // The plugin directory carries the manifest only: commands and skills are
-    // packaged inside the plugin, not copied into the project.
-    expect(await readdir(pluginDirectory)).toEqual(["package.json"]);
+    // The plugin directory carries the manifest and the entry point the host
+    // loads, and nothing else: commands and skills are packaged inside the
+    // plugin, not copied into the project.
+    expect((await readdir(pluginDirectory)).sort()).toEqual(["index.js", "package.json"]);
+    const entry = await readFile(join(pluginDirectory, "index.js"), "utf8");
+    expect(entry).toContain("hyperflow-managed version=1");
+    expect(entry).toContain("opencode-hyperflow");
     await expect(stat(join(pluginDirectory, "commands"))).rejects.toMatchObject({ code: "ENOENT" });
     await expect(stat(join(pluginDirectory, "skills"))).rejects.toMatchObject({ code: "ENOENT" });
 
@@ -131,7 +135,7 @@ describe("installHyperflow", () => {
 
     expect(result.ok).toBe(true);
     expect(await readdir(join(root, ".opencode", "agents"))).toHaveLength(16);
-    expect(await readdir(join(root, ".opencode", "plugins", "hyperflow"))).toEqual(["package.json"]);
+    expect((await readdir(join(root, ".opencode", "plugins", "hyperflow"))).sort()).toEqual(["index.js", "package.json"]);
     await expect(stat(join(root, ".opencode", "plugins", "hyperflow", "skills"))).rejects.toMatchObject({ code: "ENOENT" });
     await expect(stat(join(root, ".opencode", "plugins", "hyperflow", "commands"))).rejects.toMatchObject({ code: "ENOENT" });
     await expect(readFile(join(root, ".opencode", "agents", "ablation-analyst.md"), "utf8")).resolves.toContain("Ablation");

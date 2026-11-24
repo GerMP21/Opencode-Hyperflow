@@ -105,6 +105,128 @@ describe("runLoopCommand", () => {
   });
 });
 
+describe("runLoopCommand --parallel", () => {
+  it("refuses a parallel run with no executor instead of pretending to schedule", async () => {
+    const root = await project("parallel-no-executor", { approvals: true });
+
+    const result = await runLoopCommand({ target: root, parallel: 2 });
+
+    expect(result.mode).toBe("parallel");
+    expect(result.ok).toBe(false);
+    expect(result.blockers.map((blocker) => blocker.code)).toContain("EXECUTOR_REQUIRED");
+    expect(result.run).toBeNull();
+    expect(result.iterations).toEqual([]);
+  });
+
+  it("refuses a concurrency outside the permitted range", async () => {
+    const root = await project("parallel-range", { approvals: true });
+
+    const result = await runLoopCommand({ target: root, parallel: 99, executor: () => undefined });
+
+    expect(result.blockers.map((blocker) => blocker.code)).toContain("CONCURRENCY_INVALID");
+    expect(result.blockers[0]?.message).toContain("1");
+  });
+
+  it("schedules disjoint ready tasks together and merges them in a deterministic order", async () => {
+    const root = await projectWith("parallel-run", [
+      task({ id: "TASK-0000", status: "completed", filesLikelyTouched: ["src/zero.ts"] }),
+      task({ id: "TASK-0001", dependencies: ["TASK-0000"], depends_on: ["TASK-0000"], filesLikelyTouched: ["src/one.ts"] }),
+      task({ id: "TASK-0002", dependencies: ["TASK-0000"], depends_on: ["TASK-0000"], filesLikelyTouched: ["src/two.ts"] })
+    ]);
+    const observed: string[] = [];
+    const result = await runLoopCommand({
+      target: root,
+      parallel: 2,
+      executor: async (scheduled, work) => {
+        observed.push(`${scheduled.id}@${work.workingDirectory === root ? "root" : "copy"}`);
+        await writeFile(join(work.workingDirectory, "src", `${scheduled.id}.txt`), scheduled.id, "utf8").catch(async () => {
+          await mkdir(join(work.workingDirectory, "src"), { recursive: true });
+          await writeFile(join(work.workingDirectory, "src", `${scheduled.id}.txt`), scheduled.id, "utf8");
+        });
+      }
+    });
+
+    expect(result.mode).toBe("parallel");
+    expect(result.ok).toBe(true);
+    expect(result.stopReason).toBe("completed");
+    expect(result.run?.concurrency).toBe(2);
+    expect(result.run?.mergeOrder).toEqual(["TASK-0001", "TASK-0002"]);
+    expect(result.iterations.map((iteration) => iteration.taskId)).toEqual(["TASK-0001", "TASK-0002"]);
+    // Each task ran in its own copy, not the project tree.
+    expect(observed.every((entry) => entry.endsWith("@copy"))).toBe(true);
+    for (const id of ["TASK-0001", "TASK-0002"]) {
+      await expect(readFile(join(root, "src", `${id}.txt`), "utf8")).resolves.toBe(id);
+    }
+  });
+
+  it("serialises a graph with no dependency data and says so", async () => {
+    const root = await projectWith("parallel-no-deps", [
+      task({ id: "TASK-0001", filesLikelyTouched: ["src/one.ts"] }),
+      task({ id: "TASK-0002", filesLikelyTouched: ["src/two.ts"] })
+    ]);
+
+    const result = await runLoopCommand({ target: root, parallel: 4, executor: () => undefined });
+
+    expect(result.run?.concurrency).toBe(1);
+    expect(result.run?.warnings.join(" ")).toContain("No task declares a dependency");
+  });
+
+  it("serialises two tasks that declare the same file", async () => {
+    const root = await projectWith("parallel-same-file", [
+      task({ id: "TASK-0000", status: "completed", filesLikelyTouched: ["src/zero.ts"] }),
+      task({ id: "TASK-0001", dependencies: ["TASK-0000"], depends_on: ["TASK-0000"], filesLikelyTouched: ["src/shared.ts"] }),
+      task({ id: "TASK-0002", dependencies: ["TASK-0000"], depends_on: ["TASK-0000"], filesLikelyTouched: ["src/shared.ts"] })
+    ]);
+    const starts: number[] = [];
+    let active = 0;
+    let peak = 0;
+    const result = await runLoopCommand({
+      target: root,
+      parallel: 2,
+      executor: (scheduled) => {
+        active += 1;
+        peak = Math.max(peak, active);
+        starts.push(active);
+        active -= 1;
+        void scheduled;
+      }
+    });
+
+    expect(result.ok).toBe(true);
+    expect(peak).toBe(1);
+    expect(result.run?.waits.some((wait) => wait.kind === "file-lock")).toBe(true);
+  });
+
+  it("stops at a blocker when a scheduled task fails, naming it", async () => {
+    const root = await projectWith("parallel-failure", [
+      task({ id: "TASK-0000", status: "completed", filesLikelyTouched: ["src/zero.ts"] }),
+      task({ id: "TASK-0001", dependencies: ["TASK-0000"], depends_on: ["TASK-0000"], filesLikelyTouched: ["src/one.ts"] }),
+      task({ id: "TASK-0002", dependencies: ["TASK-0000"], depends_on: ["TASK-0000"], filesLikelyTouched: ["src/two.ts"] })
+    ]);
+
+    const result = await runLoopCommand({
+      target: root,
+      parallel: 2,
+      executor: (scheduled) => {
+        if (scheduled.id === "TASK-0001") throw new Error("the child session failed");
+      }
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.stopReason).toBe("blocker");
+    expect(result.blockers.some((blocker) => blocker.code === "TASK_FAILED" && blocker.message.includes("TASK-0001"))).toBe(true);
+  });
+
+  it("keeps the sequential path when --parallel is 1", async () => {
+    const root = await project("parallel-one", { approvals: true });
+
+    const result = await runLoopCommand({ target: root, parallel: 1 });
+
+    expect(result.mode).toBe("sequential");
+    expect(result.run).toBeNull();
+  });
+});
+
 async function projectWith(name: string, tasks: Task[], blocked: string[] = []): Promise<string> {
   const root = await project(name, { approvals: true });
   await new ArtifactRepository(root).writeTasks({ version: 1, tasks, blocked, completed: [] });

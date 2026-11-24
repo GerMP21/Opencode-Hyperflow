@@ -2,7 +2,7 @@
 ---
 name: ablation-analyst
 description: Verifies test sensitivity by temporarily removing or disabling critical behavior, confirming tests fail, then restoring original code.
-mode: background
+mode: subagent
 temperature: 0.2
 permission:
   edit: allow

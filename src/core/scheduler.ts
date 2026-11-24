@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { copyFile, cp, mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { access, copyFile, cp, mkdir, mkdtemp, readFile, readdir, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -188,8 +188,33 @@ interface RunningTask {
 
 const defaultExecutor: SchedulerExecutor = () => undefined;
 
-/** Directories that are never copied into a working copy and never diffed, at any depth. */
-const EXCLUDED_DIRECTORIES = new Set([".git", "node_modules", ".sisyphus"]);
+/**
+ * Directories that are never copied into a working copy and never diffed, at
+ * any depth.
+ *
+ * They are the tooling's caches and output trees, not project source: a task
+ * that runs the tests writes them, so copying them would make two independent
+ * tasks collide on the same generated file at merge-back. The Python entries
+ * were added after a parallel probe blocked a clean task on a shared
+ * `.pytest_cache/v/cache/lastfailed` and a `.pyc` file.
+ */
+const EXCLUDED_DIRECTORIES = new Set([
+  ".git",
+  "node_modules",
+  ".sisyphus",
+  "__pycache__",
+  ".pytest_cache",
+  ".mypy_cache",
+  ".ruff_cache",
+  ".tox",
+  ".venv",
+  "venv",
+  ".coverage",
+  "coverage",
+  "target",
+  "dist",
+  "build",
+]);
 
 /**
  * Directories that are copied, so a task can read them, but never diffed or
@@ -870,7 +895,33 @@ async function createWorkingCopy(repoDir: string, taskId: string): Promise<{ dir
   const parent = await mkdtemp(join(tmpdir(), "hyperflow-task-"));
   const dir = join(parent, taskId);
   await cp(repoDir, dir, { recursive: true, filter: (source) => !isExcluded(source, repoDir) });
+  // A task needs the project's dependencies to run anything, but copying
+  // `node_modules` for every task would dwarf the work. The copy borrows the
+  // original tree read-only instead: a symlink resolves exactly as the real
+  // directory would, and the merge-back never diffs it.
+  for (const dependency of DEPENDENCY_DIRECTORIES) {
+    const source = join(repoDir, dependency);
+    if (await exists(source)) {
+      await symlink(source, join(dir, dependency), "dir").catch(() => undefined);
+    }
+  }
   return { dir, parent };
+}
+
+/**
+ * Excluded from the copy, but linked back in: a task that cannot resolve its
+ * own package cannot load the project-local plugin or run the project's tools,
+ * and the isolated copy would be a worse environment than the real project.
+ */
+const DEPENDENCY_DIRECTORIES = ["node_modules"] as const;
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await access(path);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function isExcluded(source: string, rootDir: string): boolean {

@@ -134,7 +134,9 @@ describe("shipped asset inventory", () => {
       expect(fields, `${agent} has frontmatter`).not.toBe("");
       expect(fields, `${agent} names itself`).toMatch(/^name:\s*\S+/m);
       expect(fields, `${agent} describes itself`).toMatch(/^description:\s*\S+/m);
-      expect(fields, `${agent} declares a mode`).toMatch(/^mode:\s*(primary|subagent|background|all)/m);
+      // The OpenCode 2 host accepts only these three mode values and skips an
+      // agent file whose frontmatter declares anything else.
+      expect(fields, `${agent} declares a mode`).toMatch(/^mode:\s*(primary|subagent|all)\s*$/m);
     }
   });
 

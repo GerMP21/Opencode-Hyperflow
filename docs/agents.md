@@ -36,7 +36,7 @@ The frontmatter contract is fixed:
 |---|---|---|
 | `name` | Identifier the commands and the inventory check refer to | Matches the file name and the name in the PRD |
 | `description` | One line stating the agent's job | Names the responsibility, not the persona |
-| `mode` | How the host may engage the agent: `primary`, `subagent`, or `background` | Primary for orchestration and planning; subagent for specialists; background for maintenance work |
+| `mode` | How the host may engage the agent: `primary` or `subagent` | Primary for orchestration and planning; subagent for specialists. These are the only two values the OpenCode 2 host accepts; an agent that declares anything else is skipped at load time |
 | `temperature` | How much latitude the model has | Low for analysis and review, higher for drafting |
 | `permission` | Tool, edit and shell authority for the agent | Read allowed; edit and shell behind approval; never wider than the default posture |
 | `status` | Release status of the asset | Any value except `scaffolded`; a scaffold marker fails the inventory check |
@@ -594,7 +594,7 @@ A new agent is a prompt asset with a contract, not a free-form document. Adding 
 
 **1. Write the file.** Create `.md` in the agents asset tree — the single source that `install` copies into `.opencode/agents/`. The file name and the `name` field are the identifier used by commands and by the inventory check.
 
-**2. Satisfy the frontmatter contract.** `name`, `description`, `mode`, `temperature`, `permission`, and a `status` other than `scaffolded`. The description states the responsibility in one line. The mode says how the host may engage it: `primary` if it talks to the user and drives a phase, `subagent` if it takes a bounded delegated job, `background` if it maintains state without a conversation. Temperature is a judgement call — low for analysis and review, higher for drafting.
+**2. Satisfy the frontmatter contract.** `name`, `description`, `mode`, `temperature`, `permission`, and a `status` other than `scaffolded`. The description states the responsibility in one line. The mode says how the host may engage it: `primary` if it talks to the user and drives a phase, `subagent` if it takes a bounded delegated job. The host accepts no other value and skips an agent file whose frontmatter declares one. Temperature is a judgement call — low for analysis and review, higher for drafting.
 
 **3. Use the default permission posture.** `read: allow`, `edit: ask`, `bash: ask`. Narrow it when the agent's job requires it: a reviewer denies edits outright. Never widen it. An agent that asks for `edit: allow` or `bash: allow` fails the asset check, because the effective rule is the posture, and an installed file cannot grant more than the posture allows.
 
