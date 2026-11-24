@@ -50,6 +50,30 @@ export const DecisionIdSchema = z.string().regex(idPatterns.decision);
 export const PlanIdSchema = z.string().regex(idPatterns.plan);
 export const TaskIdSchema = z.string().regex(idPatterns.task);
 
+/**
+ * The evidence gate a bugfix or refactor workflow is currently enforcing.
+ *
+ * The bugfix command records whether a regression test was observed failing;
+ * the refactor command records whether characterization tests exist and are
+ * sufficient, plus the behaviour-drift picture that decides whether an
+ * approval is still required. Optional so existing state files validate.
+ */
+export const ActiveChangePreconditionSchema = z.object({
+  regressionTestObserved: z.boolean().optional(),
+  characterizationSufficient: z.boolean().optional(),
+  changesBehavior: z.boolean().optional(),
+  approvedBehaviors: z.array(z.string().min(1)).optional(),
+  unapprovedBehaviors: z.array(z.string().min(1)).optional()
+}).strict();
+
+export const ActiveChangeSchema = z.object({
+  mode: z.enum(["bugfix", "refactor"]),
+  specId: SpecIdSchema,
+  taskId: TaskIdSchema,
+  precondition: ActiveChangePreconditionSchema
+}).strict();
+export type ActiveChange = z.infer<typeof ActiveChangeSchema>;
+
 const artifactRefSchema = z.union([
   SpecIdSchema,
   QuestionIdSchema,
@@ -203,6 +227,11 @@ export const StateSchema = z.object({
   }).strict(),
   activePlanId: PlanIdSchema.nullable(),
   currentTaskId: TaskIdSchema.nullable(),
+  /**
+   * The bugfix or refactor workflow currently in progress, when one is active.
+   * Optional so state files written before these workflows existed still load.
+   */
+  activeChange: ActiveChangeSchema.optional(),
   approvals: StateApprovalsSchema,
   artifactCounters: z.object({
     spec: z.number().int().min(0),
@@ -217,6 +246,10 @@ export const StateSchema = z.object({
     tasksFailed: z.number().int().min(0).optional(),
     /** Tasks that ended blocked, for example by an unreconciled merge conflict. */
     tasksBlocked: z.number().int().min(0).optional(),
+    /** Bugfix workflows that completed, counted apart from ordinary tasks. */
+    bugfixesCompleted: z.number().int().min(0).optional(),
+    /** Refactor workflows that completed, counted apart from ordinary tasks. */
+    refactorsCompleted: z.number().int().min(0).optional(),
     repairLoops: z.number().int().min(0),
     fuzzRuns: z.number().int().min(0),
     ablationRuns: z.number().int().min(0),

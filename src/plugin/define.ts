@@ -1,7 +1,6 @@
 import { Plugin } from "@opencode/plugin";
 
-import { dispatchCommandBody, loadCommandBodies } from "./command-bodies.js";
-import { buildCommandRegistry, renderCommandBlockers, runCommandEntry } from "./command-registry.js";
+import { buildCommandRegistryWithPrompts, renderCommandBlockers, runCommandEntry, type CommandSessionDriver } from "./command-registry.js";
 import { createContextHook, createToolGuard } from "./hooks.js";
 import { createRuntime } from "./runtime.js";
 import { addSkillsToEditor, loadSkillDefinitions } from "./skill-registry.js";
@@ -10,9 +9,7 @@ import { buildToolRegistry, TOOL_NAMESPACE, TOOL_NAMESPACE_DESCRIPTION } from ".
 /**
  * The HyperFlow plugin entry point.
  *
- * On load the plugin registers its tools, its commands, its skills and its
- * session hooks. A command runs its kernel preflight and deterministic module
- * first, and only then switches to its agent with the packaged prompt body.
+ * On load the plugin registers its tools, its skills and its session hooks.
  * On unload it releases every registration, so reloading the plugin never
  * leaves a duplicate tool, skill or hook behind.
  *
@@ -48,8 +45,19 @@ export const HyperFlowPlugin = Plugin.define({
       await toolRegistration.dispose();
     });
 
-    const commands = buildCommandRegistry();
-    const commandBodies = await loadCommandBodies();
+    const commands = await buildCommandRegistryWithPrompts();
+    // The host's session API, narrowed to what a command may drive: a child
+    // session bound to a working directory, one prompt, and a wait.
+    const sessions: CommandSessionDriver = {
+      open: async ({ directory, title, prompt }) => {
+        const session = await context.session.create({ title, location: { directory } });
+        await context.session.prompt({ sessionID: session.id, text: prompt });
+        return session.id;
+      },
+      wait: async (sessionID) => {
+        await context.session.wait({ sessionID });
+      },
+    };
     const commandRegistration = await context.command.transform((editor) => {
       for (const command of commands) {
         editor.add({
@@ -60,16 +68,20 @@ export const HyperFlowPlugin = Plugin.define({
               root: runtime.root,
               prompt: input.prompt.text,
               sessionID: input.sessionID,
+              sessions,
             });
             if (!outcome.ok) {
               throw new Error(renderCommandBlockers(outcome));
             }
-            // Preflight and the deterministic module passed: hand the command
-            // to its agent with the packaged prompt body.
-            await dispatchCommandBody(context.session, commandBodies, outcome, {
-              sessionID: input.sessionID,
-              text: input.prompt.text,
-            });
+            // The host's command API has no prompt/template field in 2.3.x:
+            // a command is a name, a description and an execute callback. The
+            // closest equivalent is to deliver the packaged prompt body to the
+            // session ourselves, after preflight has passed and only then.
+            if (command.promptBody !== undefined) {
+              const request = input.prompt.text.trim();
+              const text = request === "" ? command.promptBody : `${command.promptBody}\n\nUser request: ${request}`;
+              await context.session.prompt({ sessionID: input.sessionID, text });
+            }
           },
         });
       }
@@ -104,8 +116,8 @@ export const HyperFlowPlugin = Plugin.define({
 });
 
 export { createRuntime } from "./runtime.js";
-export { buildCommandRegistry, commandModuleExports, findCommandEntry, preflightCommand, runCommandEntry } from "./command-registry.js";
-export type { CommandContext, CommandEntry, CommandModuleKey, CommandOutcome } from "./command-registry.js";
+export { buildCommandRegistry, buildCommandRegistryWithPrompts, commandModuleExports, findCommandEntry, loadCommandPromptBodies, packagedCommandsDirectory, preflightCommand, runCommandEntry } from "./command-registry.js";
+export type { CommandContext, CommandEntry, CommandModuleKey, CommandOutcome, CommandPromptBody } from "./command-registry.js";
 export { buildToolRegistry, findToolEntry } from "./tool-registry.js";
 export type { ToolEntry, ToolExecutionContext } from "./tool-registry.js";
 export { loadSkillDefinitions, packagedSkillsDirectory } from "./skill-registry.js";

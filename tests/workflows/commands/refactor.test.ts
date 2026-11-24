@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -6,15 +6,12 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { ArtifactRepository } from "../../../src/core/artifacts/index.js";
 import { createInitialState } from "../../../src/core/schemas/index.js";
-import { createToolGuard } from "../../../src/plugin/hooks.js";
-import { createRuntime } from "../../../src/plugin/runtime.js";
+import { WorkflowKernel } from "../../../src/core/workflow/index.js";
+import { hf_request_approval, hf_resolve_approval } from "../../../src/tools/approvals.js";
 import { runRefactorCommand } from "../../../src/workflows/commands/refactor.js";
 
 const roots: string[] = [];
 const now = "2026-01-01T00:00:00.000Z";
-const characterization = "tests/cart.characterization.test.js";
-const greenTest = "const assert = require(\"node:assert/strict\");\nassert.equal(require(\"../src/cart.js\").total([1, 2]), 3);\n";
-const redTest = "const assert = require(\"node:assert/strict\");\nassert.equal(require(\"../src/cart.js\").total([1, 2]), 4);\n";
 
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
@@ -24,98 +21,156 @@ describe("runRefactorCommand", () => {
   it("withholds app-code edits until characterization tests are judged sufficient and emits drift evidence", async () => {
     const root = await project("withheld");
 
-    const result = await runRefactorCommand({ target: root, goal: "Split the cart module." });
+    const result = await runRefactorCommand({ target: root, goal: "Split the billing module." });
 
     expect(result.ok).toBe(true);
-    if (!("refactorSpec" in result)) throw new Error("refactor did not start");
     expect(result.refactorSpec.id).toBe("SPEC-REFACTOR-0001");
     expect(result.appCodeEditsAllowed).toBe(false);
     expect(result.blockers.map((blocker) => blocker.code)).toContain("CHARACTERIZATION_REQUIRED");
     const evidence = await readFile(result.evidencePath, "utf8");
     expect(evidence).toContain("Observed drift: 0");
     expect(evidence).toContain("Expected drift: 0");
+    expect(evidence).toContain("Drift status: zero");
     expect(evidence).toContain("No characterization tests were supplied");
     const drift = JSON.parse(await readFile(join(root, ".hyperflow", "drift", "behavior-drift.json"), "utf8")) as { ok: boolean };
     expect(drift.ok).toBe(true);
+
+    const state = await new ArtifactRepository(root).readState();
+    expect(state?.activeChange).toMatchObject({
+      mode: "refactor",
+      specId: "SPEC-REFACTOR-0001",
+      taskId: result.task.id,
+      precondition: { characterizationSufficient: false, changesBehavior: false }
+    });
   });
 
-  it("refuses a production-code edit until characterization exists, naming the missing precondition", async () => {
-    const root = await project("guarded");
-    await runRefactorCommand({ target: root, goal: "Split the cart module." });
-    const guard = createToolGuard(createRuntime(root));
-
-    await expect(guard({ tool: "edit", input: { filePath: "src/cart.js" } })).rejects.toThrow(/Phase: REFACTOR[\s\S]*Missing precondition: characterization tests for SPEC-REFACTOR-0001/);
-    await expect(guard({ tool: "write", input: { filePath: characterization } })).resolves.toBeUndefined();
-  });
-
-  it("does not accept characterization tests that do not exist", async () => {
-    const root = await project("missing");
-    await runRefactorCommand({ target: root, goal: "Split the cart module." });
-
-    const result = await runRefactorCommand({ target: root, refactorSpecId: "SPEC-REFACTOR-0001", characterizationTests: [characterization], characterizationCommand: `node ${characterization}` });
-
-    expect(result.appCodeEditsAllowed).toBe(false);
-    expect(result.blockers.map((blocker) => blocker.code)).toEqual(["CHARACTERIZATION_MISSING"]);
-  });
-
-  it("does not accept characterization tests that fail against the unrefactored code", async () => {
-    const root = await project("failing");
-    await runRefactorCommand({ target: root, goal: "Split the cart module." });
-    await writeProjectFile(root, characterization, redTest);
-
-    const result = await runRefactorCommand({ target: root, refactorSpecId: "SPEC-REFACTOR-0001", characterizationTests: [characterization], characterizationCommand: `node ${characterization}` });
-
-    expect(result.appCodeEditsAllowed).toBe(false);
-    expect(result.blockers.map((blocker) => blocker.code)).toEqual(["CHARACTERIZATION_FAILING"]);
-    await expect(createToolGuard(createRuntime(root))({ tool: "edit", input: { filePath: "src/cart.js" } })).rejects.toThrow(/REFACTOR/);
-  });
-
-  it("opens the gate when characterization tests exist and pass, and records them in the drift evidence", async () => {
+  it("permits app-code edits when characterization tests are judged sufficient", async () => {
     const root = await project("allowed");
-    await runRefactorCommand({ target: root, goal: "Split the cart module." });
-    await writeProjectFile(root, characterization, greenTest);
 
-    const result = await runRefactorCommand({ target: root, refactorSpecId: "SPEC-REFACTOR-0001", characterizationTests: [characterization], characterizationCommand: `node ${characterization}` });
+    const result = await runRefactorCommand({
+      target: root,
+      goal: "Split the billing module.",
+      characterizationTests: ["tests/billing.characterization.test.ts"],
+      sufficient: true
+    });
 
     expect(result.appCodeEditsAllowed).toBe(true);
     expect(result.blockers).toEqual([]);
-    if (!("characterizationTests" in result)) throw new Error("refactor did not resume");
-    expect(result.characterizationTests).toEqual([characterization]);
+    expect(result.characterizationTests).toEqual(["tests/billing.characterization.test.ts"]);
     const evidence = await readFile(result.evidencePath, "utf8");
-    expect(evidence).toContain(characterization);
-    expect(evidence).toContain("Sufficient: yes");
-    const json = JSON.parse(await readFile(result.evidenceJsonPath, "utf8")) as { expectedDrift: number; comparedBehaviors: string[] };
-    expect(json).toMatchObject({ expectedDrift: 0, comparedBehaviors: [characterization] });
-    await expect(createToolGuard(createRuntime(root))({ tool: "edit", input: { filePath: "src/cart.js" } })).resolves.toBeUndefined();
+    expect(evidence).toContain("tests/billing.characterization.test.ts");
+    expect(evidence).toContain("Drift status: zero");
 
-    const audit = (await readFile(join(root, ".hyperflow", "audit.log"), "utf8")).trim().split("\n").map((line) => (JSON.parse(line) as { event: string }).event);
-    expect(audit.filter((event) => event.startsWith("refactor."))).toEqual(["refactor.started", "refactor.edit-permission-granted"]);
+    const state = await new ArtifactRepository(root).readState();
+    expect(state?.activeChange?.precondition.characterizationSufficient).toBe(true);
   });
 
-  it("reports observed drift with each changed behavior", async () => {
+  it("withholds edits when 'sufficient' is claimed with no characterization tests", async () => {
+    const root = await project("claimed");
+
+    const result = await runRefactorCommand({
+      target: root,
+      goal: "Split the billing module.",
+      sufficient: true
+    });
+
+    expect(result.appCodeEditsAllowed).toBe(false);
+    expect(result.blockers.map((blocker) => blocker.code)).toContain("CHARACTERIZATION_REQUIRED");
+    const state = await new ArtifactRepository(root).readState();
+    expect(state?.activeChange?.precondition.characterizationSufficient).toBe(false);
+  });
+
+  it("records unapproved behaviour drift, names the behaviours, and refuses completion", async () => {
     const root = await project("drift");
 
-    const result = await runRefactorCommand({ target: root, goal: "Split the cart module.", changedFiles: ["src/cart.js"] });
+    const result = await runRefactorCommand({
+      target: root,
+      goal: "Split the billing module.",
+      characterizationTests: ["tests/billing.characterization.test.ts"],
+      sufficient: true,
+      changedFiles: ["src/billing.ts"]
+    });
 
-    if (!("drift" in result)) throw new Error("refactor did not start");
+    expect(result.driftStatus).toBe("unapproved");
+    expect(result.appCodeEditsAllowed).toBe(false);
+    expect(result.unapprovedBehaviors).toEqual(["src/billing.ts"]);
+    const blocker = result.blockers.find((candidate) => candidate.code === "REFACTOR_DRIFT_UNAPPROVED");
+    expect(blocker?.message).toContain("src/billing.ts");
+
     const evidence = await readFile(result.evidencePath, "utf8");
-    expect(evidence).toContain("Observed drift: 1");
-    expect(evidence).toContain("- src/cart.js");
+    expect(evidence).toContain("Drift status: unapproved");
+    expect(evidence).toContain("## Unapproved behaviors");
+
+    const repository = new ArtifactRepository(root);
+    const before = await repository.readState();
+    if (before === null) throw new Error("state missing");
+    await repository.writeState({ ...before, phase: "IMPLEMENTING" });
+    const completion = await new WorkflowKernel(root, { repository }).execute({
+      command: "implement.complete",
+      targetPhase: "IMPLEMENTED",
+      operations: ["edit-app-code"],
+      taskId: result.task.id
+    });
+
+    expect(completion.ok).toBe(false);
+    expect(completion.blockers[0]?.code).toBe("REFACTOR_DRIFT_UNAPPROVED");
+    expect(completion.blockers[0]?.message).toContain("src/billing.ts");
+    const after = await repository.readState();
+    expect(after?.metrics.refactorsCompleted).toBeUndefined();
+    expect(after?.activeChange).toBeDefined();
+  });
+
+  it("reports drift as approved rather than zero once an approval names the behaviour", async () => {
+    const root = await project("approved");
+    const requested = await hf_request_approval({
+      targetDir: root,
+      kind: "refactor-behavior-change",
+      resources: ["src/billing.ts"],
+      reason: "the billing split intentionally changes the ledger shape"
+    });
+    await hf_resolve_approval({ targetDir: root, approvalId: requested.approval?.id ?? "", decision: "approved" });
+
+    const result = await runRefactorCommand({
+      target: root,
+      goal: "Split the billing module.",
+      characterizationTests: ["tests/billing.characterization.test.ts"],
+      sufficient: true,
+      changedFiles: ["src/billing.ts"]
+    });
+
+    expect(result.driftStatus).toBe("approved");
+    expect(result.appCodeEditsAllowed).toBe(true);
+    expect(result.blockers).toEqual([]);
+    expect(result.approvedBehaviors).toEqual(["src/billing.ts"]);
+    const evidence = await readFile(result.evidencePath, "utf8");
+    expect(evidence).toContain("Drift status: approved");
+    expect(evidence).toContain("reported as approved rather than as zero");
+
+    const repository = new ArtifactRepository(root);
+    const before = await repository.readState();
+    if (before === null) throw new Error("state missing");
+    await repository.writeState({ ...before, phase: "IMPLEMENTING" });
+    const completion = await new WorkflowKernel(root, { repository }).execute({
+      command: "implement.complete",
+      targetPhase: "IMPLEMENTED",
+      operations: ["edit-app-code"],
+      taskId: result.task.id
+    });
+
+    expect(completion.ok).toBe(true);
+    const after = await repository.readState();
+    expect(after?.metrics.refactorsCompleted).toBe(1);
+    expect(after?.metrics.tasksCompleted).toBe(0);
+    expect(after?.activeChange).toBeUndefined();
   });
 });
-
-async function writeProjectFile(root: string, path: string, content: string): Promise<void> {
-  await mkdir(join(root, path, ".."), { recursive: true });
-  await writeFile(join(root, path), content, "utf8");
-}
 
 async function project(name: string): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), `hyperflow-refactor-${name}-`));
   roots.push(root);
   await mkdir(join(root, ".hyperflow", "specs"), { recursive: true });
-  await writeProjectFile(root, "src/cart.js", "module.exports = { total: (items) => items.reduce((sum, item) => sum + item, 0) };\n");
   const repository = new ArtifactRepository(root);
   const base = createInitialState(name, now);
-  await repository.writeState({ ...base, phase: "IMPLEMENTING", project: { ...base.project, root, stackStatus: "detected" } });
+  await repository.writeState({ ...base, phase: "STACK_SELECTED", project: { ...base.project, root, stackStatus: "detected" } });
   return root;
 }

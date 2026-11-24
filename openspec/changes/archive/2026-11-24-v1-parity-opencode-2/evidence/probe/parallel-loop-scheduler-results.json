@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "finished": true,
+  "startedAt": "2026-11-24T14:59:38.241Z",
+  "endedAt": "2026-11-24T15:00:56.525Z",
+  "durationMs": 78284,
+  "groups": [
+    {
+      "id": "GROUP-0001",
+      "taskIds": [
+        "TASK-0001"
+      ],
+      "files": [
+        "src/a.py",
+        "tests/test_a.py"
+      ],
+      "serialized": false,
+      "conflicts": []
+    },
+    {
+      "id": "GROUP-0002",
+      "taskIds": [
+        "TASK-0002"
+      ],
+      "files": [
+        "src/b.py",
+        "tests/test_b.py"
+      ],
+      "serialized": false,
+      "conflicts": []
+    }
+  ],
+  "results": [
+    {
+      "taskId": "TASK-0001",
+      "groupId": "GROUP-0001",
+      "repository": "root",
+      "durationMs": 68550,
+      "executionOrder": 1,
+      "batch": 1,
+      "filesLocked": [
+        "src/a.py",
+        "tests/test_a.py"
+      ],
+      "conflictsWith": [],
+      "error": null,
+      "reason": null,
+      "changedFiles": [
+        "src/a.py"
+      ],
+      "blockedBy": null,
+      "preservedCopy": null,
+      "status": "completed",
+      "startedAt": "2026-11-24T14:59:38.292Z",
+      "endedAt": "2026-11-24T15:00:46.842Z"
+    },
+    {
+      "taskId": "TASK-0002",
+      "groupId": "GROUP-0002",
+      "repository": "root",
+      "durationMs": 78205,
+      "executionOrder": 2,
+      "batch": 1,
+      "filesLocked": [
+        "src/b.py",
+        "tests/test_b.py"
+      ],
+      "conflictsWith": [],
+      "error": null,
+      "reason": null,
+      "changedFiles": [
+        "src/b.py"
+      ],
+      "blockedBy": null,
+      "preservedCopy": null,
+      "status": "completed",
+      "startedAt": "2026-11-24T14:59:38.304Z",
+      "endedAt": "2026-11-24T15:00:56.509Z"
+    }
+  ],
+  "artifactPath": "/tmp/opencode/spike03loop/project/.hyperflow/scheduler-results.json",
+  "concurrency": 2,
+  "baseRevision": "99bf580f1db155bce04eeb98c878ea4e55225e0861e0ed6a5b951a221344fb71",
+  "waits": [],
+  "warnings": [],
+  "mergeOrder": [
+    "TASK-0001",
+    "TASK-0002"
+  ]
+}

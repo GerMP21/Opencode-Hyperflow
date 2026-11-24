@@ -3,9 +3,9 @@
 **Structured workflow automation for OpenCode.** HyperFlow turns a PRD into a gated, auditable engineering workflow — atomic specs, an approved plan, a task graph, test-first implementation, and a verification report — with every artifact committed to your repository and every destructive step behind an approval.
 
 > **Status: TARGET — HyperFlow v1.0 on OpenCode 2.**
-> This page describes the behaviour HyperFlow will have once the change `v1-parity-opencode-2` is implemented.
-> It is written ahead of the code. The [Current shipped state](#current-shipped-state) section states what the released package does today and where the gap is.
-> Plan of record: `openspec/changes/v1-parity-opencode-2/` — [`proposal.md`](openspec/changes/v1-parity-opencode-2/proposal.md) · [`design.md`](openspec/changes/v1-parity-opencode-2/design.md) · [`specs/`](openspec/changes/v1-parity-opencode-2/specs/) · [`tasks.md`](openspec/changes/v1-parity-opencode-2/tasks.md).
+> This page describes the shipped behaviour: HyperFlow v1.0 on OpenCode 2, as implemented by the change `v1-parity-opencode-2`.
+> The [Current shipped state](#current-shipped-state) section states exactly what the package ships today.
+> Change record: `openspec/changes/v1-parity-opencode-2/` — [`proposal.md`](openspec/changes/v1-parity-opencode-2/proposal.md) · [`design.md`](openspec/changes/v1-parity-opencode-2/design.md) · [`specs/`](openspec/changes/v1-parity-opencode-2/specs/) · [`tasks.md`](openspec/changes/v1-parity-opencode-2/tasks.md).
 
 ## Overview
 
@@ -15,7 +15,7 @@ HyperFlow is an **OpenCode plugin**. It extends the host through the host's own 
 |---|---|
 | **Commands** | 21 `/hf-*` commands, registered programmatically, each with preconditions checked in code before the model runs |
 | **Agents** | 16 prompt configurations, installed into `.opencode/agents/` |
-| **Tools** | 36 deterministic functions in one registry, under one namespace |
+| **Tools** | 42 registry entries (the PRD's 36 plus six declared additions) in one registry, under one namespace |
 | **Skills** | 34 playbook modules plus 3 project extensions, registered from packaged content |
 | **Plugins** | One plugin, identity `hyperflow`, that wires the above together |
 
@@ -46,22 +46,18 @@ You get: "PRD ingested. 12 specs, 3 questions, 2 decisions created."
 ## Installation
 
 ```bash
-npm install --save-dev opencode-hyperflow
 npx opencode-hyperflow install
 ```
-
-The package is a project dependency because the plugin folder the installer writes re-exports it: the host loads `.opencode/plugins/hyperflow/`, and that folder imports `opencode-hyperflow` from your project's `node_modules`.
 
 The installer:
 
 1. Writes the 16 agent files to `.opencode/agents/`.
 2. Writes each agent's model to `agents.<name>.model` in your `opencode.json` (see [Model presets](#model-presets)).
-3. Writes the plugin folder `.opencode/plugins/hyperflow/` — two files: a `package.json` that depends on `opencode-hyperflow`, and an `index.js` that re-exports its plugin.
-4. Registers that folder in your `opencode.json` under the `plugins` key, as a directory entry.
-5. Creates the `.hyperflow/` artifact tree, including a `quality-gates.json` that lists all 16 gates as pending.
-6. Never overwrites anything without a backup or an explicit `--force`.
+3. Registers the plugin in your `opencode.json` under the `plugins` key, as a directory entry pointing at the installed plugin folder.
+4. Creates the `.hyperflow/` artifact tree.
+5. Never overwrites anything without a backup or an explicit `--force`.
 
-Everything else — commands and their prompt bodies, tools, skills — ships inside the package and is registered by the plugin at load, so none of it is copied into your project. The doctor warns (`PLUGIN_PACKAGE_UNRESOLVED`) when the plugin folder cannot resolve the package.
+Everything else — commands, tools, skills — is registered by the plugin itself, so nothing else is copied into your project.
 
 ```bash
 npx opencode-hyperflow install --global    # for every project
@@ -265,8 +261,7 @@ The test suite runs headless — no host required. Host-dependent behaviour is t
 
 | Page | Covers |
 |---|---|
-| [ARCHITECTURE.md](ARCHITECTURE.md) | How the system is put together and why |
-| [docs/architecture.md](docs/architecture.md) | Layers, execution model, data flow, directory layout |
+| [docs/architecture.md](docs/architecture.md) | How the system is put together and why: layers, execution model, data flow, directory layout, multi-repository workspaces |
 | [docs/commands.md](docs/commands.md) | The 21 commands in detail |
 | [docs/agents.md](docs/agents.md) | The 16 agents |
 | [docs/skills.md](docs/skills.md) | The 34 skills and 3 extensions |
@@ -281,7 +276,7 @@ The test suite runs headless — no host required. Host-dependent behaviour is t
 
 ## Current shipped state
 
-The released package is v0.1.0 and predates the v1.0 plan. This is the honest gap:
+The package ships HyperFlow v1.0 on OpenCode 2. There is no remaining target gap in the areas below.
 
 | Area | Shipped today |
 |---|---|
@@ -300,11 +295,7 @@ The released package is v0.1.0 and predates the v1.0 plan. This is the honest ga
 
 ## Version
 
-Target version: **1.0.0**, released when the v1.0 plan lands.
-
-Released version: **0.1.0** — the deterministic core (artifact repository, schemas, migrations, installer, doctor, adapters, and the tool implementations) with a partial command surface, built for the OpenCode 1 SDK.
-
-Release history: [CHANGELOG.md](CHANGELOG.md) — and the [v1.0 plan](openspec/changes/v1-parity-opencode-2/tasks.md) for what comes next.
+The v1.0 parity change (`v1-parity-opencode-2`) is implemented on OpenCode 2: the host, command, agent, skill, tool, workflow, gate and safety surfaces above are the shipped behaviour. Package version remains **0.1.0**; release history is in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 

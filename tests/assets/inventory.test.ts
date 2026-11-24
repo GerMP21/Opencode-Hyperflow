@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { buildToolRegistry } from "../../src/plugin/tool-registry.js";
+import { loadCommandPromptBodies, packagedCommandsDirectory } from "../../src/plugin/command-registry.js";
+import { loadSkillDefinitions, packagedSkillsDirectory } from "../../src/plugin/skill-registry.js";
 
 /**
  * The shipped asset inventory.
@@ -132,7 +134,9 @@ describe("shipped asset inventory", () => {
       expect(fields, `${agent} has frontmatter`).not.toBe("");
       expect(fields, `${agent} names itself`).toMatch(/^name:\s*\S+/m);
       expect(fields, `${agent} describes itself`).toMatch(/^description:\s*\S+/m);
-      expect(fields, `${agent} declares a mode`).toMatch(/^mode:\s*(primary|subagent|background|all)/m);
+      // The OpenCode 2 host accepts only these three mode values and skips an
+      // agent file whose frontmatter declares anything else.
+      expect(fields, `${agent} declares a mode`).toMatch(/^mode:\s*(primary|subagent|all)\s*$/m);
     }
   });
 
@@ -224,6 +228,39 @@ describe("shipped asset inventory", () => {
     expect(registry.length).toBe(42);
     for (const tool of registry) {
       expect(tool.name, "tool names are namespaced by prefix").toMatch(/^hf_/);
+    }
+  });
+});
+
+describe("packaged content resolves from the package", () => {
+  it("resolves the command and skill directories relative to the module", () => {
+    expect(packagedCommandsDirectory().endsWith("assets/opencode/commands/")).toBe(true);
+    expect(packagedSkillsDirectory().endsWith("assets/opencode/skills/")).toBe(true);
+  });
+
+  it("loads all 21 command prompt bodies with valid frontmatter", async () => {
+    const commands = await loadCommandPromptBodies();
+
+    expect(commands).toHaveLength(21);
+    for (const command of commands) {
+      expect(command.name).toMatch(/^hf-[a-z0-9-]+$/);
+      expect(command.name, `${command.path} has frontmatter`).toBe(command.path.split("/").pop()?.replace(/\.md$/, ""));
+      expect(command.description, `${command.name} has a description`).toBeTruthy();
+      expect(command.agent, `${command.name} names an agent`).toBeTruthy();
+      expect(command.body.trim().length, `${command.name} has a prompt body`).toBeGreaterThan(40);
+      expect(command.content.startsWith("---\n"), `${command.name} carries frontmatter`).toBe(true);
+    }
+  });
+
+  it("loads all 37 skills with valid frontmatter", async () => {
+    const skills = await loadSkillDefinitions();
+
+    expect(skills).toHaveLength(37);
+    for (const skill of skills) {
+      expect(skill.name.length).toBeGreaterThan(0);
+      expect(skill.description.length).toBeGreaterThan(0);
+      expect(skill.content.startsWith("---\n"), `${skill.name} carries frontmatter`).toBe(true);
+      expect(skill.content).toContain(`name: ${skill.name}`);
     }
   });
 });

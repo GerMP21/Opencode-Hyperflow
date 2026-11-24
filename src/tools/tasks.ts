@@ -2,6 +2,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 import { ArtifactRepository, atomicWriteFile } from "../core/artifacts/index.js";
+import { detectStack } from "../adapters/stack-detection.js";
 import { CURRENT_SCHEMA_VERSION, DecisionFrontmatterSchema, SpecFrontmatterSchema, TasksFileSchema, type PlanFrontmatter, type SpecFrontmatter, type Task, type TasksFile } from "../core/schemas/index.js";
 
 export interface WriteTasksOptions {
@@ -52,11 +53,12 @@ export async function hf_write_tasks(options: WriteTasksOptions): Promise<WriteT
 
   const specs = await readMarkdownArtifacts(root, "specs", SpecFrontmatterSchema);
   if (specs.length === 0) throw new Error("Cannot write tasks: no atomic specs found in .hyperflow/specs.");
+  const languages = await detectStack(root).then((stack) => stack.languages).catch(() => [] as string[]);
   const decisions = await readMarkdownArtifacts(root, "decisions", DecisionFrontmatterSchema);
   const planSpecIds = new Set(plan.frontmatter.related_specs);
   const relevantSpecs = specs.filter((spec) => planSpecIds.size === 0 || planSpecIds.has(spec.frontmatter.id));
   const relatedDecisionIds = new Set([...plan.frontmatter.related_decisions, ...decisions.flatMap((decision) => decision.frontmatter.related_specs.some((id) => planSpecIds.has(id)) ? [decision.frontmatter.id] : [])]);
-  const tasks = relevantSpecs.map((spec, index) => taskFromSpec(spec, plan.frontmatter, [...relatedDecisionIds], index));
+  const tasks = relevantSpecs.map((spec, index) => taskFromSpec(spec, plan.frontmatter, [...relatedDecisionIds], index, languages));
   const tasksFile = TasksFileSchema.parse({ version: CURRENT_SCHEMA_VERSION, tasks, blocked: [], completed: [] });
   const validation = validateTasks(tasksFile, specs.map((spec) => spec.frontmatter.id));
   if (!validation.ok) throw new Error(`Task validation failed: ${validation.errors.join("; ")}`);
@@ -85,14 +87,14 @@ export function hf_validate_tasks(tasksFile: TasksFile, knownSpecIds: readonly s
   return validateTasks(tasksFile, knownSpecIds);
 }
 
-function taskFromSpec(spec: ArtifactWithPath<SpecFrontmatter>, plan: PlanFrontmatter, decisionIds: string[], index: number): Task {
+function taskFromSpec(spec: ArtifactWithPath<SpecFrontmatter>, plan: PlanFrontmatter, decisionIds: string[], index: number, languages: readonly string[] = []): Task {
   const id = `TASK-${String(index + 1).padStart(4, "0")}`;
   const risk = riskForSpec(spec.frontmatter);
   const specIds = [spec.frontmatter.id];
   const relevantDecisionIds = unique([...spec.frontmatter.related_decisions, ...decisionIds]).filter((id) => /^DEC-\d{4}$/.test(id));
   const expectedTests = expectedTestsForSpec(spec.frontmatter);
   const acceptanceCriteria = spec.frontmatter.acceptance_criteria.length > 0 ? spec.frontmatter.acceptance_criteria : [`${spec.frontmatter.title} is implemented and reviewable.`];
-  const filesLikelyTouched = inferFiles(spec.frontmatter);
+  const filesLikelyTouched = inferFiles(spec.frontmatter, languages);
   return {
     id,
     title: spec.frontmatter.title,
@@ -195,8 +197,25 @@ function riskForSpec(spec: SpecFrontmatter): "low" | "medium" | "high" {
   return "low";
 }
 
-function inferFiles(spec: SpecFrontmatter): string[] {
+/**
+ * The files a task is expected to touch, derived from the spec and the
+ * project's stack.
+ *
+ * The paths have to match the language the project actually uses: a Python
+ * project is not served by a task that names a `.ts` file, and the generated
+ * test command is built from these paths.
+ */
+export function inferFiles(spec: SpecFrontmatter, languages: readonly string[] = []): string[] {
   const slug = spec.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || spec.id.toLowerCase();
+  if (languages.includes("Python")) {
+    return spec.type === "quality" ? [`tests/test_${slug}.py`] : [`src/${slug}.py`, `tests/test_${slug}.py`];
+  }
+  if (languages.includes("Go")) {
+    return spec.type === "quality" ? [`${slug}_test.go`] : [`${slug}.go`, `${slug}_test.go`];
+  }
+  if (languages.includes("Rust")) {
+    return spec.type === "quality" ? [`tests/${slug}.rs`] : [`src/${slug}.rs`, `tests/${slug}.rs`];
+  }
   return spec.type === "quality" ? [`tests/${slug}.test.ts`] : [`src/${slug}.ts`, `tests/${slug}.test.ts`];
 }
 

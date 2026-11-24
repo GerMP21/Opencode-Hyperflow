@@ -1,0 +1,114 @@
+# docs-truth Specification
+
+## Purpose
+
+Defines the truthfulness contract for the project's documentation: what the README, guides, and release history are allowed to claim about the shipped system, and how a false claim is caught and retired. Docs are treated as part of the product surface, not as commentary.
+
+## Requirements
+
+### Requirement: Counts match the installed set
+Every document that states an asset count — agents, commands, skills, tools, or plugins — SHALL state the number the shipped installer actually installs. A count that diverges from the installed set MUST fail the repository's documentation check rather than pass silently.
+
+#### Scenario: Agent count is exactly what installs
+- **WHEN** the shipped installer installs a number of agents
+- **THEN** the README and every guide that names an agent count state that same number
+
+#### Scenario: Drift is caught
+- **WHEN** a document states a command, skill, tool, or plugin count that differs from the installed set
+- **THEN** the documentation check fails and names the document, the claimed value, and the measured value
+
+### Requirement: No phantom artifacts or fields
+No document SHALL describe a command, tool, agent, skill, task field, script, file, or configuration path that the shipped system does not provide. A claim about a field that no schema contains, a file no code creates, or a script no manifest defines MUST be removed or corrected.
+
+#### Scenario: Undefined script referenced
+- **WHEN** a document tells the reader to run a package script that the package manifest does not define
+- **THEN** the documentation check fails and reports the missing script
+
+#### Scenario: Schema field invented
+- **WHEN** a document describes a task field that appears in no schema
+- **THEN** the documentation check fails and names the document and the absent field
+
+#### Scenario: Missing referenced files
+- **WHEN** a document links to a license or changelog file that does not exist
+- **THEN** the check fails, and the link is removed or the file is created
+
+### Requirement: Documented behavior matches shipped behavior
+Documentation SHALL attribute each command to the agent that actually serves it and SHALL describe only behavior the implementation provides, including supported integrations and release-notes sources.
+
+#### Scenario: Ship command ownership
+- **WHEN** the command reference describes the ship command
+- **THEN** it names the release-guardian agent as the owner rather than the reviewer agent
+
+#### Scenario: Unsupported integration removed
+- **WHEN** a document advertises a CI provider or a release-notes source the implementation does not support
+- **THEN** that claim is removed or marked unsupported rather than presented as available
+
+### Requirement: False completion claims are retracted
+A document that asserted completion of work that was never implemented MUST be retracted rather than quietly corrected. Retraction SHALL mark the document as historical or superseded and SHALL name the claims that are not true.
+
+#### Scenario: Completion document withdrawn
+- **WHEN** a document states that the project is complete and claims files that do not exist
+- **THEN** it is stamped as retracted, names the nonexistent files and the unsupported test count, and is no longer presented as current status
+
+#### Scenario: History is not rewritten
+- **WHEN** a false claim is retracted
+- **THEN** the original claim remains visible in the retracted record together with the correction, rather than being deleted without trace
+
+### Requirement: Release history maintained
+The repository SHALL maintain a release history that records each shipped version, its date, and the changes it contains, and each release MUST add its entry before the version is published.
+
+#### Scenario: Current version is recorded
+- **WHEN** the release history is read
+- **THEN** it contains an entry for the version in the package manifest, with a date and the changes shipped in it
+
+#### Scenario: Unrecorded release blocks publication
+- **WHEN** the package version has no matching release-history entry
+- **THEN** the release check fails and names the missing version
+
+### Requirement: Documented install path is executable
+Installation, upgrade, and troubleshooting instructions SHALL match what the installer and the host actually do. Every documented command, flag, and resulting path MUST be reproducible as written, and instructions for behavior the installer does not perform MUST be removed.
+
+#### Scenario: Following the README reproduces the documented tree
+- **WHEN** a reader follows the documented install steps in a clean repository
+- **THEN** the resulting files and directories are the ones the documentation lists, with none extra and none missing
+
+#### Scenario: Documented path is never created
+- **WHEN** a document claims the installer creates a specific package file inside the OpenCode directory
+- **THEN** that claim is removed or corrected, because no install path creates it
+
+### Requirement: Documented configuration is the written configuration
+Documentation SHALL show the configuration the installer writes and the host reads, including the plugin key and the local plugin path form. Where the supported host version changes either, the documentation MUST state the supported form and label the older form as legacy.
+
+#### Scenario: Plugin key shown correctly
+- **WHEN** the configuration section is read
+- **THEN** it shows the current plugin key with a directory path value, matching the file the installer writes
+
+#### Scenario: Legacy form is labelled
+- **WHEN** documentation mentions the older singular plugin key
+- **THEN** it labels it as legacy and states that the current host requires the newer form
+
+### Requirement: Minimum supported host version stated
+Documentation SHALL state the minimum OpenCode host version the release supports and that earlier major versions are unsupported, both in the installation instructions and in user-visible package metadata.
+
+#### Scenario: Minimum version is discoverable
+- **WHEN** a user reads the installation instructions or the package metadata
+- **THEN** the minimum supported host version is stated and earlier major versions are marked unsupported
+
+#### Scenario: Unsupported host is told
+- **WHEN** the plugin is used on a host older than the stated minimum
+- **THEN** the user receives a message naming the minimum supported version and that the older host is not supported
+
+### Requirement: Supported and unsupported are distinguished
+Documentation SHALL distinguish features that are fully supported, features that are optional and need extra setup, and features that are scaffolded or unsupported. An unsupported or scaffolded feature MUST NOT be presented as working.
+
+#### Scenario: Optional feature labelled
+- **WHEN** a document describes browser end-to-end testing
+- **THEN** it states that the feature is optional, requires an external browser tool to be registered, and gates its evidence rather than running it by default
+
+#### Scenario: Out-of-scope format labelled
+- **WHEN** a document covers PRD ingestion
+- **THEN** it states that non-markdown sources are out of scope for this release rather than implying they are supported
+
+#### Scenario: Scaffolded work is marked
+- **WHEN** an artifact ships as a stub or placeholder
+- **THEN** the documentation marks it as scaffolded and does not count it toward a supported capability

@@ -1,0 +1,147 @@
+# installer-cli Specification
+
+## Purpose
+
+Defines the package's command-line surface and the installation contract: which commands exist, what they write, how they treat an existing project, and what the doctor is allowed to report. It is the contract that makes an installed HyperFlow project match the PRD's file structure exactly.
+
+## Requirements
+
+### Requirement: Five package commands
+The package's command-line entry point SHALL expose the five PRD commands — install, doctor, init, status, and export — and each MUST be reachable from the published package, listed in help output, and exit non-zero when it fails.
+
+#### Scenario: Every command is invocable
+- **WHEN** the installed package's help output is read
+- **THEN** install, doctor, init, status, and export are each listed with their supported options
+
+#### Scenario: Unknown command
+- **WHEN** the entry point is invoked with a command name outside the five
+- **THEN** it reports the unknown command, lists the available commands, and exits non-zero
+
+### Requirement: Idempotent installation
+Repeating installation in an unchanged project SHALL leave the project byte-identical. The installer MUST NOT overwrite an existing file the user has modified unless it first writes a backup or the user explicitly passes force, and it SHALL report each skipped, backed-up, or overwritten path.
+
+#### Scenario: Second install changes nothing
+- **WHEN** install runs twice with no project changes between runs
+- **THEN** the second run writes no file, reports nothing newly created, and the project tree is unchanged
+
+#### Scenario: User-modified file preserved
+- **WHEN** install runs without force over an agent file the user has edited
+- **THEN** the file is left as the user wrote it and the run reports the path, the skip, and the backup location if one was made
+
+#### Scenario: Force overwrites with backup
+- **WHEN** install runs with force over a user-modified file
+- **THEN** the file is replaced and a backup of the previous contents is retained and reported
+
+### Requirement: Safe configuration merge
+Configuration merging MUST preserve unrelated keys, formatting, comments, and existing plugin entries in the project configuration. The installer MUST NOT re-serialize the file in a way that discards comments, and MUST NOT leave a duplicate registration of the same plugin.
+
+#### Scenario: Comments and custom keys survive
+- **WHEN** install merges into a configuration file that contains comments and unrelated settings
+- **THEN** the comments and unrelated settings remain, and only the plugin registration is added or updated
+
+#### Scenario: No duplicate registration
+- **WHEN** install runs on a project whose configuration already registers HyperFlow
+- **THEN** exactly one registration remains and the run reports that it was already present
+
+### Requirement: Host-correct plugin registration
+The installer SHALL register the installed plugin under the configuration key and path form the targeted host version requires, using a directory path under `plugins` for OpenCode 2. A project that still uses the legacy singular key MUST be read without producing a state where both keys are present.
+
+#### Scenario: OpenCode 2 registration
+- **WHEN** install targets an OpenCode 2 project
+- **THEN** the configuration contains a `plugins` entry whose value is the plugin directory, and the plugin loads from that directory
+
+#### Scenario: Legacy key project
+- **WHEN** install runs on a project whose configuration uses the legacy singular key
+- **THEN** the existing registration is recognised, the entry is carried over to the current key, and the legacy key is not left alongside it
+
+### Requirement: Installed artifact set and tree
+Installation SHALL write the agent definitions and the HyperFlow state tree the PRD specifies, including the architecture, contracts, ci, and verification locations plus quality and release artifacts. Command, tool, and skill assets MUST be provided by the registered plugin rather than copied into the project.
+
+#### Scenario: Fresh install produces the PRD tree
+- **WHEN** install runs in a repository with no HyperFlow files
+- **THEN** the agent files and the `.hyperflow/` tree exist with the directories and seed artifacts the PRD requires, including the verification and release artifact locations
+
+#### Scenario: Assets are not duplicated on disk
+- **WHEN** a fresh install completes
+- **THEN** no command, tool, or skill asset files are copied into the project, because the plugin registers those itself
+
+### Requirement: Doctor reports measured counts
+The doctor SHALL report counts measured from the files actually present in the project. It MUST NOT substitute a minimum, floor, or expected value for a measurement, and a measured count of zero MUST be reported as zero.
+
+#### Scenario: Installed agent count is truthful
+- **WHEN** doctor runs on a project where eleven agents are installed
+- **THEN** it reports eleven agents, not a higher expected minimum
+
+#### Scenario: Missing assets report zero
+- **WHEN** doctor runs on a project where no tools are present
+- **THEN** it reports zero tools rather than the number a full install would contain
+
+### Requirement: Doctor covers every check
+The doctor SHALL perform each check the PRD lists, including reading plugin registration from the project configuration and running the configured test and lint commands. A check that is not implemented MUST be reported explicitly as not implemented and MUST NOT be reported as passing.
+
+#### Scenario: Plugin registration is read from config
+- **WHEN** the project configuration does not register the plugin
+- **THEN** the doctor fails a plugin-registration check by reading the actual configuration, and names the file and the expected registration
+
+#### Scenario: Configured commands are executed
+- **WHEN** the project configures a lint command that fails
+- **THEN** the doctor runs it, reports the failure with its output, and does not report the check as passing
+
+#### Scenario: Unimplemented check is disclosed
+- **WHEN** a PRD check has no implementation
+- **THEN** the doctor output marks it as not implemented rather than as a pass
+
+### Requirement: Doctor is read-only
+The doctor MUST NOT create, modify, or delete any file in the project it inspects, including state, logs, caches, and configuration.
+
+#### Scenario: Inspection leaves the project untouched
+- **WHEN** doctor runs against a project whose file contents are recorded beforehand
+- **THEN** every recorded file is unchanged afterwards and no new file exists in the project
+
+### Requirement: Dry run writes nothing
+A dry run SHALL report every path that would be created, overwritten, skipped, or backed up, and MUST write nothing. The reported plan MUST match what a real run with the same options then does.
+
+#### Scenario: Dry run on a clean project
+- **WHEN** install runs in dry-run mode against a repository with no HyperFlow files
+- **THEN** it lists the files and directories it would write and the repository still contains none of them
+
+#### Scenario: Plan matches execution
+- **WHEN** a dry run is followed by a real run with identical options
+- **THEN** the set of paths written, skipped, and backed up equals the set the dry run reported
+
+### Requirement: Project initialization
+The init command SHALL create the HyperFlow state file, atomic artifact folders, and default quality gates, detect the stack and conventions when code exists, and ask for the main stack when none is detectable. It MUST be idempotent and MUST NOT overwrite existing HyperFlow artifacts without approval.
+
+#### Scenario: Initialize an existing codebase
+- **WHEN** init runs in a repository with detectable code
+- **THEN** state, quality gates, and artifact folders are created and the detected stack and conventions are reported
+
+#### Scenario: Unidentifiable stack
+- **WHEN** init runs where no stack can be identified
+- **THEN** it asks for the main stack and records the stack as unknown until an answer is given
+
+#### Scenario: Init twice
+- **WHEN** init runs twice in a row
+- **THEN** the second run leaves existing artifacts and state untouched and reports that initialization already completed
+
+### Requirement: Status reporting
+The status command SHALL report the current phase, the active plan and current task, outstanding blockers, and installation health, and MUST exit non-zero when the project cannot proceed.
+
+#### Scenario: Blocked project status
+- **WHEN** status runs on a project in the blocked phase
+- **THEN** it names the blocking reasons and the next legal action, and exits non-zero
+
+#### Scenario: Uninstalled project status
+- **WHEN** status runs in a repository where HyperFlow is not installed
+- **THEN** it reports the missing installation and the install command to run, and exits non-zero
+
+### Requirement: Artifact export
+The export command SHALL produce a portable bundle of the workflow artifacts — state, specs, plans, tasks, quality reports, and handoff — without modifying the project, and MUST fail clearly when a required artifact is missing.
+
+#### Scenario: Export a project
+- **WHEN** export runs on a project with complete artifacts
+- **THEN** a bundle containing those artifacts is written to the requested destination and the project tree is unchanged
+
+#### Scenario: Export with missing artifacts
+- **WHEN** export runs on a project with no state file
+- **THEN** it names the missing artifact, writes no partial bundle, and exits non-zero

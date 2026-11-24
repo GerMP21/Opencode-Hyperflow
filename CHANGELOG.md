@@ -59,7 +59,7 @@ First published line. The deterministic core, built for the OpenCode 1 SDK.
 - Deploy denial is a substring match on a command; nothing asks before file deletion, migration or commit.
 - The doctor fabricates asset counts, and the documentation describes a system larger than the one that ships.
 
-The full account of these gaps is in [`MVP_V01_COMPLETION.md`](MVP_V01_COMPLETION.md), a retraction record.
+The full account of these gaps is in [`docs/history/mvp-v01-retraction.md`](docs/history/mvp-v01-retraction.md), a retraction record.
 
 [Unreleased]: https://github.com/anomalyco/opencode-hyperflow/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/anomalyco/opencode-hyperflow/releases/tag/v0.1.0

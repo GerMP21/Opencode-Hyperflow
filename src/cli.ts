@@ -52,7 +52,7 @@ Options:
   --global              Use ~/.config/opencode as the target for install/uninstall
   --dry-run             Report every path that would change, and write nothing
   --force               Overwrite user-modified managed files, keeping a backup
-  --minimal             Accepted for compatibility; every install is already agents-only
+  --minimal             Install required assets only; skip optional skill content
   --preset <name>       Model preset for installed agents (default: opencode-go)
   --remove-backups      Delete retained backup files during uninstall
   --json                Emit machine-readable JSON

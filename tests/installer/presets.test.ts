@@ -6,9 +6,7 @@ import { composeModelReference, listPresetNames, loadPreset } from "../../src/in
 import { renderTemplateAssets } from "../../src/installer/template-renderer.js";
 
 async function agentNames(): Promise<string[]> {
-  return (await renderTemplateAssets({ minimal: false }))
-    .filter((asset) => asset.kind === "agent")
-    .map((asset) => basename(asset.path, ".md"));
+  return (await renderTemplateAssets({ minimal: false })).map((asset) => basename(asset.path, ".md"));
 }
 
 describe("presets", () => {

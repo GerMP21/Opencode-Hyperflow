@@ -1,9 +1,9 @@
 # HyperFlow Tool Reference
 
 > **Status: TARGET — HyperFlow v1.0 on OpenCode 2.**
-> This page describes the tool surface HyperFlow will have once the change `v1-parity-opencode-2` is implemented.
-> It is written ahead of the code. The **Current shipped state** section at the end of this page states what the released package does today and where the gap is.
-> Plan of record: `openspec/changes/v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
+> This page describes the shipped tool surface: HyperFlow v1.0 on OpenCode 2, as implemented by the change `v1-parity-opencode-2`.
+> The **Current shipped state** section at the end of this page states exactly what the package ships today.
+> Change record: `openspec/changes/v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
 
 HyperFlow's tools are where the workflow stops being advice. A command decides *what* should happen next, an agent reasons about *how*, and a tool is the code that actually reads the file, runs the command, writes the artifact, and returns a result the model cannot talk its way around.
 
@@ -203,8 +203,6 @@ Detection answers "what is this project" without asking, and asks only when the 
 
 ### `hf_detect_project_conventions`
 
-> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
-
 **Purpose.** Read how this project already does things, so generated tests and code follow it instead of a house style.
 **Arguments.** `targetDir`.
 **Result.** `folders`, `sourceFolders`, `testFolders`, `testFilePatterns`, `importStyles`, `namingConventions`, `packageLayout`.
@@ -234,8 +232,6 @@ State is the workflow's memory, kept in committable files under `.hyperflow/`.
 **Evidence.** `.hyperflow/state.json`, the prior version kept as a backup, and an `audit.log` event.
 
 ### `hf_update_task`
-
-> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
 **Purpose.** Change one task's status without rewriting the graph.
 **Arguments.** `targetDir`, `taskId`, `status` (one of `pending`, `in_progress`, `blocked`, `failed`, `passed`, `skipped`), `reason?`.
@@ -360,8 +356,6 @@ Missing dependency data is a refusal, not an assumption: a graph whose tasks car
 ---
 
 ## The task lifecycle
-
-> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
 Implementation is three tools, not one. The model performs the edits between calls; the tools own the red-phase record, the attempt count, and the evidence.
 
@@ -559,8 +553,6 @@ This trio replaces a single implementation tool. A host tool call cannot supply 
 
 ### `hf_doctor`
 
-> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
-
 **Purpose.** Check the installation, the configuration, the state, and the artifacts, and report measured counts — not floors, not guesses.
 **Arguments.** `targetDir`.
 **Result.** `checks` (`code`, `severity` (`pass`/`warn`/`fail`), `message`, `fix`), `assetCounts` (measured), `openCodeConfig`, `stackStatus`, `git`, `configuredCommands`, `missingDependencies`, `partialInstall`, `corruptState`.
@@ -572,8 +564,6 @@ Checks include: the host configuration exists and registers the plugin; agents a
 ---
 
 ## v1.0 operations on the surface
-
-> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
 The v1.0 capabilities do not add user-facing commands, and they do not invent a second tool surface. They extend the entries above. Where the plan fixes a behaviour but does not name the registry entry that carries it, this page states the contract and says so rather than inventing a name.
 
@@ -654,29 +644,29 @@ The optional browser gate is separate from these sixteen: its evidence comes fro
 
 ## Current shipped state
 
-The released package exposes 37 V1-shaped tool wrapper files for a 36-tool PRD inventory. They are copied into the asset tree rather than compiled, so none of them was ever type-checked, and the divergence that resulted is the gap this page describes.
+The package ships the tool surface described above: one registry of 42 entries, registered in one host call under the `hyperflow` namespace. This table states what is true today.
 
-| Area | Released today | Target (v1.0) |
-|---|---|---|
-| Delivery model | 37 per-file wrappers under `src/assets/opencode/tools/`, one file per tool, importing the package by name at runtime | One registry table of 42 entries — the PRD's 36 plus six declared additions — registered in one host call under one namespace |
-| Argument contracts | 20 wrappers call the real function with the wrong argument shape or read result fields that do not exist. `hf_run_lint` passes a string where an options object is required and then reads an `exitCode` and `summary` the result does not carry; `hf_run_typecheck` and `hf_run_coverage` have the same defect | Arguments declared once in zod, converted for the host, and rejected before the handler runs |
-| Wrapper practice | Copied, not compiled: no wrapper was ever type-checked, so a shape mismatch is a runtime surprise | A contract test invokes every entry against a fixture root; a mismatch fails the build |
-| Affected wrappers | The same argument/result defect affects the test, test-selection, question-resolution, ablation, fuzz, quality, drift, CI, release-notes, context, handoff, security, verification, implementation, and BDD wrappers, in addition to lint, typecheck, and coverage | No wrappers exist to diverge |
-| Task implementation | `hf_implement_task` needs `ensureFailingTest` and `applyImplementation` JavaScript callbacks, which a host tool call cannot supply — so `/hf-implement` cannot run | Three lifecycle tools: begin (refuses a passing target test), record an attempt (three-attempt bound), complete (requires red-phase evidence) |
-| Missing tools | Three PRD tools have no implementation at all: `hf_update_task`, `hf_doctor`, `hf_detect_project_conventions` | All three implemented; `hf_doctor` reports measured counts instead of a floor |
-| Phase authority | `hf_write_state` accepts a `phase` argument and writes it; commands also write `state.phase` directly | No tool can set the phase; a payload containing one is refused, and only the kernel writes it |
-| Refusals | Failures surface as thrown errors or as wrapper-shaped success flags that do not match the implementation | Structured refusals naming the phase, the unmet precondition, and the next legal action; nothing written |
-| Evidence | Results carry ad-hoc fields; several wrappers read fields the implementation never returns, so evidence is lost | Stable envelope with an `evidence` array, linked from the verification report |
-| Coverage | The wrapper reads an exit code the result does not carry, so a measured percentage never reaches the gate | Parsed percentage compared against the configured threshold; unparseable output does not pass |
-| Plan comparison | No comparison artifact on re-plan | Every re-plan writes a structured comparison; the predecessor is preserved |
-| Telemetry | No capture, aggregation, or report | Append-only local events, `summary.json`, and a static report; nothing leaves the project |
-| Parallel execution | A scheduler module groups by file overlap and never consults dependencies | Dependency- and conflict-aware parallel runs in isolated copies, with a resumable run record |
-| Browser end-to-end | No browser slot in the test map and no browser gate | Optional test-map slot, runner, and gate; `setup-required` when unconfigured |
+| Area | Shipped today |
+|---|---|
+| Delivery model | One registry table of 42 entries (the PRD's 36 plus six declared additions), registered in one host call under one namespace |
+| Argument contracts | Arguments declared once in zod, converted for the host, and rejected before the handler runs |
+| Contract practice | A contract test invokes every entry against a fixture root; a mismatch fails the build |
+| Divergent wrappers | None; there are no wrapper files to diverge |
+| Task implementation | Three lifecycle tools: begin (refuses a passing target test), record an attempt (three-attempt bound), complete (requires red-phase evidence) |
+| Missing tools | None; `hf_update_task`, `hf_doctor`, and `hf_detect_project_conventions` are implemented, and `hf_doctor` reports measured counts instead of a floor |
+| Phase authority | No tool can set the phase; a payload containing one is refused, and only the kernel writes it |
+| Refusals | Structured refusals naming the phase, the unmet precondition, and the next legal action; nothing written |
+| Evidence | Stable envelope with an `evidence` array, linked from the verification report |
+| Coverage | Parsed percentage compared against the configured threshold; unparseable output does not pass |
+| Plan comparison | Every re-plan writes a structured comparison; the predecessor is preserved |
+| Telemetry | Append-only local events, `summary.json`, and a static report; nothing leaves the project |
+| Parallel execution | Dependency- and conflict-aware parallel runs in isolated copies, with a resumable run record |
+| Browser end-to-end | Optional test-map slot, runner, and gate; `setup-required` when unconfigured |
 
 ## See also
 
 - [Command Reference](commands.md) — the 21 `/hf-*` commands that call these tools, their preconditions, and the artifacts each produces.
-- [Architecture](../ARCHITECTURE.md) — the tool registry, the host seam, and why the kernel is the only phase writer.
+- [Architecture](architecture.md) — the tool registry, the host seam, and why the kernel is the only phase writer.
 - [State and artifact schemas](schemas.md) — the field-level contracts for state, tasks, gates, test map, telemetry, and scheduler records referenced here.
 - [Agents](agents.md) — the 16 installed agents, and the difference between an agent's judgement and a tool's execution.
 - [Skills](skills.md) — the packaged techniques the model applies between tool calls, including test writing and failure compression.

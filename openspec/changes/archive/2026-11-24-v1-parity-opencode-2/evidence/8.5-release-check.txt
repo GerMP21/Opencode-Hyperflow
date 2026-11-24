@@ -1,0 +1,39 @@
+# Release Qualification Evidence
+
+Generated: 2026-11-24T15:04:26.417Z
+Duration: 21.50s
+Test counts: 14 passed, 0 failed, 0 skipped, 14 total
+
+## Foundation
+
+- PASS Package build (10.31s): npm run build exited 0 and dist/cli.js exists with normalized generated imports.
+- PASS npm pack dry-run (1.56s): npm pack --dry-run lists 459 files: 16 agents, 21 command bodies, 37 skills, and the plugin entry points.
+- PASS Schema migration registry (0.11s): Registered migrations: 1; current state migrated; unsupported state recovered to BLOCKED.
+- PASS Installer dry-run/install/reinstall/conflict detection (0.90s): Installer dry-run wrote nothing, install and reinstall were idempotent, and a user-modified agent was refused and left intact.
+- PASS Doctor healthy/corrupt/partial states (1.58s): Doctor passed a healthy install and failed corrupt-state and partial-install fixtures with diagnostic codes.
+- PASS Stack detection matrix (0.02s): Detected stack matrix entries: Node TypeScript Vitest, Python pytest, Go module, Rust cargo, Empty project.
+
+## MVP
+
+- PASS Workflow journey init → verify → ship → handoff (2.81s): Journey init → spec → load-prd → clarify (0 question(s)) → plan --approve → replan --approve → tasks → testmap → next → implement begin (red) → implement attempt (green) → implement complete → fuzz smoke → ablation → verify → VERIFIED → ship → handoff; final phase SHIP_READY; release artifacts and handoff present.
+- PASS Python workflow journey init → verify → ship → handoff (3.90s): Python journey init → spec → load-prd → clarify (0 question(s)) → plan --approve → replan --approve → tasks → testmap → next → implement begin (red) → implement attempt (green) → implement complete → fuzz smoke → ablation → verify → VERIFIED → ship → handoff; final phase SHIP_READY; ablation mode patch; release artifacts, Python CI and handoff present.
+
+## v0.2
+
+- PASS Bugfix workflow fixture (0.01s): Bugfix created SPEC-BUG-0001 and TASK-0001, and withheld application-code edits pending the regression test.
+- PASS Refactor workflow fixture (0.01s): Refactor created SPEC-REFACTOR-0001, withheld edits pending characterization tests, and wrote behaviour-drift evidence.
+- PASS CI generation and ship refusal fixture (0.02s): CI derived 8 step(s) into .hyperflow/ci/; ship refused from TEST_STRATEGY_READY without writing release artifacts.
+
+## v0.3
+
+- PASS Fuzz ablation drift quality fixture (0.22s): Fuzz=passed (seed 21), ablation=sensitive with source restored, behaviorDrift=passed, quality=38.
+
+## v1.0
+
+- PASS Scheduler parallel execution fixture (0.03s): Scheduler ran TASK-0001 and TASK-0002 in isolated copies, then TASK-0003; merged in TASK-0001 → TASK-0002 → TASK-0003; metrics recorded.
+- PASS Workspace two-repository fixture (0.01s): Workspace detected ml:Python, root:TypeScript and wrote the aggregate gate report into the primary repository.
+
+## Skipped gates
+
+- None
+

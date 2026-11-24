@@ -61,8 +61,7 @@ function listSkillFiles(directory) {
 
 const documentationPages = [
   "README.md",
-  "ARCHITECTURE.md",
-  ...listFiles("docs", ".md").filter((file) => !file.includes("opencode_hyperflow_complete_prd")),
+  ...listFiles("docs", ".md").filter((file) => !file.includes("opencode_hyperflow_complete_prd") && !file.includes("history/")),
   ...listFiles("examples", ".md"),
 ];
 
@@ -245,9 +244,9 @@ for (const extension of DOCUMENTED_SKILL_EXTENSIONS) {
 // 4. The retracted completion document stays retracted.
 // ---------------------------------------------------------------------------
 
-const retraction = read("MVP_V01_COMPLETION.md");
+const retraction = read("docs/history/mvp-v01-retraction.md");
 if (!retraction.includes("RETRACTED")) {
-  fail("MVP_V01_COMPLETION.md", "must remain a retraction record");
+  fail("docs/history/mvp-v01-retraction.md", "must remain a retraction record");
 }
 
 // ---------------------------------------------------------------------------

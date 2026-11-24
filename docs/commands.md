@@ -1,7 +1,7 @@
 > **Status: TARGET — HyperFlow v1.0 on OpenCode 2.**
-> This page describes the behaviour HyperFlow will have once the change `v1-parity-opencode-2` is implemented.
-> It is written ahead of the code. The **Current shipped state** section at the end of this page states what the released package does today and where the gap is.
-> Plan of record: `openspec/changes/v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
+> This page describes the shipped behaviour: HyperFlow v1.0 on OpenCode 2, as implemented by the change `v1-parity-opencode-2`.
+> The **Current shipped state** section at the end of this page states exactly what the package ships today.
+> Change record: `openspec/changes/v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
 
 # Command Reference
 
@@ -72,7 +72,7 @@ A command never claims success it cannot evidence. If a required artifact was no
 | `/hf-ship` | release-guardian | `VERIFIED` | `SHIP_READY` | `.hyperflow/ci/<provider>.yml`, `.hyperflow/release.md`, `.hyperflow/rollback.md`, migration and observability checklists |
 | `/hf-handoff` | context-steward | `SHIP_READY`, `IMPLEMENTED`, `VERIFIED` | `HANDOFF_READY` | `.hyperflow/handoff.md` |
 | `/hf-bugfix` | spec-architect, then build-engineer | `TASKS_READY`, `TEST_STRATEGY_READY`, `IMPLEMENTED`, `VERIFIED`, `HANDOFF_READY` | `IMPLEMENTING`; `IMPLEMENTED` when the fix task completes | `SPEC-BUG-*`, `Q-*`, `.hyperflow/tasks.json` |
-| `/hf-refactor` | spec-architect, then build-engineer | `TASKS_READY`, `TEST_STRATEGY_READY`, `IMPLEMENTED`, `VERIFIED`, `HANDOFF_READY` | `IMPLEMENTING`; `IMPLEMENTED` when the change task completes | `SPEC-REFACTOR-*`, `.hyperflow/tasks.json`, `.hyperflow/verification/SPEC-REFACTOR-*-behaviour-drift.md` |
+| `/hf-refactor` | spec-architect, then build-engineer | `TASKS_READY`, `TEST_STRATEGY_READY`, `IMPLEMENTED`, `VERIFIED`, `HANDOFF_READY` | `IMPLEMENTING`; `IMPLEMENTED` when the change task completes | `SPEC-REFACTOR-*`, `.hyperflow/tasks.json`, `.hyperflow/verification/behavior-drift.md` |
 
 Phase names are exactly the 21 phases of the workflow kernel; `/hf-status` always reports one of them.
 
@@ -348,8 +348,6 @@ The same check rejects an agent definition that declares broader edit or shell a
 
 **How it fails.** A test command that cannot be executed is written with an explicit "requires setup" marker and a setup-required gate rather than a passing one. Missing dependencies are listed with the approval that would permit installing them.
 
-> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
-
 ## Implementation commands
 
 ### `/hf-implement [task-id]`
@@ -392,7 +390,7 @@ The agent performs the edits between tool calls. The tools own the state transit
 
 **Preconditions.** The phase is `TASKS_READY`, `TEST_STRATEGY_READY`, or `IMPLEMENTING`; at least one task is eligible.
 
-**What it does.** Determines the next legal action, executes it, updates the handoff after each major step, and repeats. It stops at a checkpoint, a blocker, or the repair limit, **even when more tasks are ready**. In v1.0 it also runs in parallel mode; see [The loop and parallel execution](#the-loop-and-parallel-execution).
+**What it does.** Determines the next legal action, executes it, updates the handoff after each major step, and repeats. It stops at a checkpoint, a blocker, or the repair limit, **even when more tasks are ready**. `--parallel N` (1–16, default 1) schedules ready tasks through the scheduler instead of one at a time; see [The loop and parallel execution](#the-loop-and-parallel-execution).
 
 **Writes.** The per-task artifacts of each step, `.hyperflow/handoff.md` after each major step, and scheduler results for parallel runs.
 
@@ -466,8 +464,6 @@ Process gates are judged from authoritative records, not file presence: specific
 
 ## Release and continuity commands
 
-> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
-
 ### `/hf-ship`
 
 **Purpose.** Prepare a release package from a verified project.
@@ -498,9 +494,7 @@ Process gates are judged from authoritative records, not file presence: specific
 
 ## Change-workflow commands
 
-> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
-
-### `/hf-bugfix <bug-report>` · `/hf-bugfix SPEC-BUG-#### <test-path>`
+### `/hf-bugfix <bug-report>`
 
 **Purpose.** Fix a defect with a regression test that fails first.
 
@@ -508,15 +502,13 @@ Process gates are judged from authoritative records, not file presence: specific
 
 **What it does.** Converts the report into expected behaviour; writes an atomic bug specification with a stable identifier; writes reproduction questions when the report is ambiguous; creates the regression test expectation; identifies the likely affected files; adds a fix task that links to the bug specification; then runs the implementation lifecycle — with one extra rule: **edits to application code are refused until the regression test has been observed failing.**
 
-**Resuming.** `/hf-bugfix SPEC-BUG-#### <test-path>` names the regression test. HyperFlow runs it itself and decides from the exit status; the model cannot assert that it failed. Test files stay writable while edits are withheld, so the regression test can be written first. Completing the fix task ends the gate.
-
-**Writes.** `.hyperflow/specs/SPEC-BUG-*.md`, `Q-*.md`, `.hyperflow/tasks.json` with the linked fix task, `.hyperflow/change-workflow.json` (the active workflow and its precondition, read by the edit guard), `.hyperflow/verification/SPEC-BUG-*-regression.json` with the observed run, audit events for the start and for the granted or withheld edit permission, and the phase transition.
+**Writes.** `.hyperflow/specs/SPEC-BUG-*.md`, `Q-*.md`, `.hyperflow/tasks.json` with the linked fix task, test evidence under `.hyperflow/verification/`, and the phase transition.
 
 **Refuses.** It refuses an app-code edit before a regression test exists, and refuses a regression test that omits the bug-spec identifier — the link must be checkable from spec to test and back. It refuses a test that passes against unmodified code: that means the reported behaviour was not reproduced.
 
 **How it fails.** A non-reproducing test is a blocker that says the bug was not reproduced, and leaves code untouched. Three failed repairs block the task with a compressed failure summary. Abandoning the run records the outcome as blocked and does not count as a completed bugfix.
 
-### `/hf-refactor <goal>` · `/hf-refactor SPEC-REFACTOR-#### <test-path>...`
+### `/hf-refactor <goal>`
 
 **Purpose.** Change structure without changing behaviour, and prove it.
 
@@ -524,9 +516,7 @@ Process gates are judged from authoritative records, not file presence: specific
 
 **What it does.** Writes an atomic refactor specification; marks behaviour change as forbidden unless approved; assesses the target's existing tests for sufficiency; generates characterization tests when they are insufficient; creates the refactor task graph; applies the change through the implementation lifecycle; runs behaviour-drift detection and records the comparison.
 
-**Resuming.** `/hf-refactor SPEC-REFACTOR-#### <test-path>...` names the characterization tests. They are judged sufficient only when every named file exists and the run passes against the unrefactored code. Test files stay writable while edits are withheld. Completing the refactor task ends the gate.
-
-**Writes.** `.hyperflow/specs/SPEC-REFACTOR-*.md`, `.hyperflow/tasks.json`, `.hyperflow/change-workflow.json`, `.hyperflow/verification/SPEC-REFACTOR-*-behaviour-drift.md` and `SPEC-REFACTOR-*-refactor-evidence.json` on every run, `.hyperflow/drift/behavior-drift.json`, audit events for the start and the edit permission, and the phase transition.
+**Writes.** `.hyperflow/specs/SPEC-REFACTOR-*.md`, `.hyperflow/tasks.json`, `.hyperflow/verification/behavior-drift.md`, and the phase transition.
 
 **Refuses.** It refuses an app-code edit until characterization tests exist and are judged sufficient, and refuses a behaviour change without the behaviour-change approval naming that behaviour. It refuses to complete a run whose drift no approval covers.
 
@@ -534,11 +524,9 @@ Process gates are judged from authoritative records, not file presence: specific
 
 ## The loop and parallel execution
 
-> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
-
 `/hf-loop` is the only command that advances more than one task per invocation. Its contract is the same in serial and parallel mode: it stops at a checkpoint, a blocker, or the repair limit, even when more tasks are ready, and reports which boundary stopped it plus the next legal action.
 
-**Parallel mode.** When parallel execution is enabled, `/hf-loop` schedules tasks concurrently under five rules:
+**Parallel mode.** `/hf-loop --parallel N` schedules tasks concurrently, where `N` is between 1 and 16 and defaults to 1. With `N` of 1 (or no flag) the loop is sequential, as before. With a larger value it runs tasks through the scheduler under five rules:
 
 - **Dependency-aware scheduling.** A task starts only when every task in its declared dependency set is complete and successful. A pending, running, or blocked prerequisite holds the dependent task, whatever file group it belongs to.
 - **Conflict-aware grouping.** Two tasks whose expected file sets overlap never run concurrently, even when their dependencies allow both to start. The run reports the pairing that forced serialization. A task's stored `parallelizable` flag cannot override either rule; scheduling is derived at run time from dependencies and file overlap.
@@ -551,6 +539,8 @@ Process gates are judged from authoritative records, not file presence: specific
 **Accounting.** Every task the run selected appears exactly once in the results artifact with its final state — completed, failed, or blocked — and its reason, and the project's metrics reflect those outcomes. No task disappears from the record.
 
 **Plan-only fallback.** Parallel execution is the one v1.0 feature the plan treats as probe-first: if the run probe fails, `/hf-loop` keeps the dependency- and conflict-aware plan, executes serially, and reports the mode it used. The workflow is fully usable either way, because parallel execution is not among the PRD's acceptance criteria.
+
+**Who drives a parallel run.** A concurrent task is implemented by a child session bound to the task's isolated copy: the plugin creates the session in that directory, sends it the task instruction, and waits for it to go idle. That driver is supplied by the host, so the command refuses with `EXECUTOR_REQUIRED` when no driver is available instead of scheduling work nobody will perform. Two further conditions are reported, not hidden: a concurrency outside 1–16 is refused with `CONCURRENCY_INVALID`, and a task graph where **no task declares a dependency** is serialised with a recorded warning, because an undeclared graph is not evidence of independence — parallel execution needs a graph whose dependencies are populated.
 
 ## The ship boundary
 
@@ -573,23 +563,25 @@ Publishing, tagging, and deployment appear only as checklist instructions, each 
 
 ## Current shipped state
 
-| Area | Released today | Target (v1.0) |
-|---|---|---|
-| Command delivery | 21 markdown templates installed under `.opencode/commands/`; each loads a prompt and asks the model to behave correctly | 21 commands registered programmatically with TypeScript preflight; prompt bodies packaged, not installed |
-| Command coverage | 14 of 21 commands have an implementation module; `implement`, `next`, `loop`, `ship`, `handoff`, `bugfix` and `refactor` have none | All 21 registered, preflighted, and wired to tools |
-| Preconditions | Asked for in prompt text; a command can run in almost any phase | Checked in code before any model turn; refusal writes nothing |
-| Phase advancement | Command modules write `state.phase` directly; six phases are unreachable | Only the workflow kernel writes the phase; all 21 phases reachable |
-| `/hf-implement` | No implementation module | Red-first, three lifecycle tools, three-attempt repair bound |
-| `/hf-loop` | No implementation module | Stops at checkpoint, blocker, or repair limit; parallel mode in v1.0 |
-| `/hf-ship` | No implementation module | Gate-checked artifact set; never deploys |
-| `/hf-bugfix`, `/hf-refactor` | No implementation modules; the templates only describe the ordering | Regression-first and characterization-first, enforced by the permission layer |
-| `/hf-review` | Returns hardcoded finding strings | Findings derived from evidence, each one cited |
-| `/hf-status` | Omits unresolved questions and the completed/blocked task lists | Reports phase, blockers, questions, tasks, gates, next action, and the telemetry summary |
-| `/hf-plan` | Writes a plan version; never writes the architecture or contract artifacts | Writes `.hyperflow/architecture/`, `.hyperflow/contracts/`, and activates only after approval |
-| `/hf-tasks` | Always emits empty task dependencies | Dependency-aware graph with done conditions and expected test kinds |
-| `/hf-replan` | Writes a new plan version only | Comparison artifact, feedback decision, supersede chain, confirmation before activation |
-| `/hf-reset` | Soft mode deletes only the audit log; full mode has no approval gate | Soft clears transient logs only; full requires an explicit approval |
-| Agent binding | Some templates name agents that do not exist | Every command resolves to an installed agent or the installation check fails |
+The package ships the command surface described above. This table states how each area behaves today.
+
+| Area | Shipped today |
+|---|---|
+| Command delivery | 21 commands registered programmatically with TypeScript preflight; prompt bodies packaged, not installed |
+| Command coverage | All 21 registered, preflighted, and wired to tools |
+| Preconditions | Checked in code before any model turn; refusal writes nothing |
+| Phase advancement | Only the workflow kernel writes the phase; all 21 phases reachable |
+| `/hf-implement` | Red-first, three lifecycle tools, three-attempt repair bound |
+| `/hf-loop` | Stops at checkpoint, blocker, or repair limit; supports parallel mode |
+| `/hf-ship` | Gate-checked artifact set; never deploys |
+| `/hf-bugfix`, `/hf-refactor` | Regression-first and characterization-first, enforced by the permission layer |
+| `/hf-review` | Findings derived from evidence, each one cited |
+| `/hf-status` | Reports phase, blockers, questions, tasks, gates, next action, and the telemetry summary |
+| `/hf-plan` | Writes `.hyperflow/architecture/`, `.hyperflow/contracts/`, and activates only after approval |
+| `/hf-tasks` | Dependency-aware graph with done conditions and expected test kinds |
+| `/hf-replan` | Comparison artifact, feedback decision, supersede chain, confirmation before activation |
+| `/hf-reset` | Soft clears transient logs only; full requires an explicit approval |
+| Agent binding | Every command resolves to an installed agent, or the installation check fails |
 
 ## See also
 

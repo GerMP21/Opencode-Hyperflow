@@ -30,7 +30,7 @@ export const RenderTemplateOptionsSchema = z.object({
 
 export type RenderTemplateOptions = z.infer<typeof RenderTemplateOptionsSchema>;
 
-export type TemplateAssetKind = "agent" | "plugin-manifest" | "plugin-entry" | "seed";
+export type TemplateAssetKind = "agent" | "plugin-manifest" | "seed";
 
 export interface TemplateAsset {
   path: string;
@@ -40,82 +40,68 @@ export interface TemplateAsset {
   kind: TemplateAssetKind;
 }
 
-/** The package the plugin directory points the host at. */
-export const PLUGIN_PACKAGE_NAME = "opencode-hyperflow";
-
 /**
  * Renders the assets the installer writes into a project.
  *
- * Only agents are installed as content: the host can list agents but cannot
- * add one, so they must exist as project files. Everything else ships inside
- * the `opencode-hyperflow` package — commands and their prompt bodies, skills,
- * and tools are registered by the plugin from packaged content. The plugin
- * directory is a two-file shim: a manifest that depends on the package, and an
- * entry module that re-exports the package's plugin definition.
+ * The installer's whole job is the agent surface: the host's agent API can
+ * list, get, update and remove agents but cannot add one, so agents must be
+ * installed files. Command prompt bodies and skills are packaged with the
+ * plugin and registered from the package, and tools have no file form at all.
  */
 export async function renderTemplateAssets(options: RenderTemplateOptions = { minimal: false }): Promise<TemplateAsset[]> {
-  RenderTemplateOptionsSchema.parse(options);
-  const agents = await readFlatAssets(join(assetsRoot(), "agents"), ".md");
-  const packageVersion = await ownPackageVersion();
+  const parsed = RenderTemplateOptionsSchema.parse(options);
+  const sourceRoot = assetsRoot();
+  const agents = await readFlatAssets(join(sourceRoot, "agents"), ".md");
 
-  const assets: TemplateAsset[] = agents.map((agent) => ({
-    path: `${AGENTS_DIRECTORY}/${agent.relativePath}`,
-    content: withManagedMarker(agent.body, agent.relativePath),
-    version: TEMPLATE_VERSION,
-    optional: false,
-    kind: "agent" as const,
-  }));
+  return agents
+    .map((agent) => ({
+      path: normalizeRelativePath(`${AGENTS_DIRECTORY}/${agent.relativePath}`),
+      content: withManagedMarker(agent.body, agent.relativePath),
+      version: TEMPLATE_VERSION,
+      optional: false,
+      kind: "agent" as const,
+    }))
+    .filter((asset) => !parsed.minimal || !asset.optional);
+}
 
-  assets.push({
-    path: `${PLUGIN_DIRECTORY}/package.json`,
-    content: withManagedMarker(pluginManifest(packageVersion), "package.json"),
+/**
+ * Renders the plugin manifest the installer writes to
+ * `.opencode/plugins/hyperflow/package.json`.
+ *
+ * It is a distinct asset kind, not a command or a skill: the directory is what
+ * makes the host load the plugin, and the manifest inside it is what tells the
+ * host how to do so. Commands and skills stay out of the project entirely.
+ */
+export async function renderPluginManifestAsset(): Promise<TemplateAsset> {
+  const manifest = await readFile(join(assetsRoot(), "package.json"), "utf8");
+  return {
+    path: normalizeRelativePath(`${PLUGIN_DIRECTORY}/package.json`),
+    content: withManagedMarker(manifest, "package.json"),
     version: TEMPLATE_VERSION,
     optional: false,
     kind: "plugin-manifest",
-  });
-  assets.push({
-    path: `${PLUGIN_DIRECTORY}/index.js`,
-    content: pluginEntry(),
+  };
+}
+
+/**
+ * Renders the plugin entry point the installer writes to
+ * `.opencode/plugins/hyperflow/index.js`.
+ *
+ * The host loads a plugin from the directory named in `opencode.json`, and it
+ * needs an entry file there: a directory with a manifest and no entry point is
+ * a plugin the host cannot load, which it reports as "Plugin entrypoint not
+ * found". The entry file re-exports the installed package's default export, so
+ * the project holds no second copy of the implementation.
+ */
+export async function renderPluginEntryAsset(): Promise<TemplateAsset> {
+  const entry = await readFile(join(assetsRoot(), "index.js"), "utf8");
+  return {
+    path: normalizeRelativePath(`${PLUGIN_DIRECTORY}/index.js`),
+    content: withManagedMarker(entry, "index.js"),
     version: TEMPLATE_VERSION,
     optional: false,
-    kind: "plugin-entry",
-  });
-
-  return assets.map((asset) => ({ ...asset, path: normalizeRelativePath(asset.path) }));
-}
-
-export function pluginManifest(packageVersion: string): string {
-  const range = /^\d+\.\d+\.\d+/.test(packageVersion) ? `^${packageVersion}` : "*";
-  return `${JSON.stringify({
-    private: true,
-    name: "hyperflow-opencode-plugin",
-    version: packageVersion,
-    type: "module",
-    description: "Points OpenCode at the HyperFlow plugin shipped in the opencode-hyperflow package.",
-    main: "./index.js",
-    exports: { ".": "./index.js" },
-    dependencies: { [PLUGIN_PACKAGE_NAME]: range },
-  }, null, 2)}\n`;
-}
-
-export function pluginEntry(): string {
-  return [
-    `// ${MANAGED_MARKER} version=${String(TEMPLATE_VERSION)}`,
-    `// The HyperFlow plugin, its commands, skills and tools live in the ${PLUGIN_PACKAGE_NAME} package.`,
-    "// This file only points OpenCode at it; nothing else is copied into the project.",
-    `export { default, HyperFlowPlugin } from "${PLUGIN_PACKAGE_NAME}";`,
-    "",
-  ].join("\n");
-}
-
-async function ownPackageVersion(): Promise<string> {
-  try {
-    const raw = await readFile(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "package.json"), "utf8");
-    const parsed = JSON.parse(raw) as { version?: unknown };
-    return typeof parsed.version === "string" ? parsed.version : "0.0.0";
-  } catch {
-    return "0.0.0";
-  }
+    kind: "plugin-manifest",
+  };
 }
 
 /**
@@ -134,6 +120,12 @@ export function withManagedMarker(body: string, path: string): string {
     } catch {
       return `// ${marker}\n${body}`;
     }
+  }
+
+  // A JavaScript module cannot carry an HTML comment: `<!--` is a syntax error
+  // in a module, and the plugin entry file is one.
+  if (path.endsWith(".js") || path.endsWith(".mjs")) {
+    return `// ${marker}\n${body}`;
   }
 
   if (body.startsWith("---\n")) {

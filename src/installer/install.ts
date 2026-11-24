@@ -3,12 +3,12 @@ import { basename, dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 
 import { ArtifactRepository, createBackup } from "../core/artifacts/index.js";
-import { createInitialState, CURRENT_SCHEMA_VERSION, defaultGateSettings, gateIds, gateNames, QualityGatesSchema } from "../core/schemas/index.js";
+import { createInitialState } from "../core/schemas/index.js";
 import { AGENT_MODELS_PATH, planAgentModelMerge, writeAgentModelRecord } from "./agent-models.js";
 import { decideFileConflict, type ConflictDecision } from "./conflict-policy.js";
 import { planPluginRegistration, writePluginRegistration, writeAgentModels } from "./config-merge.js";
 import { DEFAULT_PRESET, loadPreset } from "./presets.js";
-import { renderTemplateAssets, TEMPLATE_VERSION, withManagedMarker, type TemplateAsset } from "./template-renderer.js";
+import { renderPluginEntryAsset, renderPluginManifestAsset, renderTemplateAssets, TEMPLATE_VERSION, withManagedMarker, type TemplateAsset } from "./template-renderer.js";
 import { PartialInstallRecovery, rollbackPartialInstall } from "./partial-recovery.js";
 
 export interface InstallHyperflowOptions {
@@ -67,7 +67,14 @@ export const OPENCODE_DIRS = [
 const SEED_ASSETS = [
   {
     path: ".hyperflow/quality-gates.json",
-    body: `${JSON.stringify(defaultQualityGates(), null, 2)}\n`,
+    body: `${JSON.stringify({
+      version: TEMPLATE_VERSION,
+      gates: [
+        { id: "typecheck", name: "Type check", status: "pending", command: null, required: false, lastRunAt: null, details: null },
+        { id: "lint", name: "Lint", status: "pending", command: null, required: false, lastRunAt: null, details: null },
+        { id: "unit", name: "Unit tests", status: "pending", command: null, required: true, lastRunAt: null, details: null },
+      ],
+    }, null, 2)}\n`,
   },
   {
     path: ".hyperflow/handoff.md",
@@ -99,24 +106,6 @@ const SEED_ASSETS = [
   },
 ] as const;
 
-/** The sixteen gates with their default required/threshold/maximum settings, all pending. */
-function defaultQualityGates() {
-  return QualityGatesSchema.parse({
-    version: CURRENT_SCHEMA_VERSION,
-    gates: gateIds.map((id) => ({
-      id,
-      name: gateNames[id],
-      status: "pending",
-      command: null,
-      required: defaultGateSettings[id].required,
-      lastRunAt: null,
-      details: null,
-      threshold: defaultGateSettings[id].threshold,
-      maximum: defaultGateSettings[id].maximum,
-    })),
-  });
-}
-
 export async function installHyperflow(options: InstallHyperflowOptions): Promise<InstallHyperflowResult> {
   const target = resolve(options.target);
   const force = options.force ?? false;
@@ -136,7 +125,7 @@ export async function installHyperflow(options: InstallHyperflowOptions): Promis
 
   try {
     const rendered = await renderTemplateAssets({ minimal });
-    const agentNames = rendered.filter((asset) => asset.kind === "agent").map((asset) => basename(asset.path, ".md"));
+    const agentNames = rendered.map((asset) => basename(asset.path, ".md"));
     const preset = await loadPreset(presetName, agentNames);
 
     await checkNoSymlinkedDirs(target);
@@ -164,16 +153,16 @@ export async function installHyperflow(options: InstallHyperflowOptions): Promis
       await recovery.recordCreatedDirectory(hyperflowDirectory, dryRun);
     }
 
+    const manifest = await renderPluginManifestAsset();
+    const entry = await renderPluginEntryAsset();
     const seeds: TemplateAsset[] = SEED_ASSETS.map((seed) => ({
       path: seed.path,
-      // JSON seeds stay schema-valid: a marker key would fail strict parsing,
-      // and seeds are never overwritten or removed, so they need no marker.
-      content: seed.path.endsWith(".json") ? seed.body : withManagedMarker(seed.body, seed.path),
+      content: withManagedMarker(seed.body, seed.path),
       version: TEMPLATE_VERSION,
       optional: false,
       kind: "seed" as const,
     }));
-    const assets = [...rendered, ...seeds];
+    const assets = [...rendered, manifest, entry, ...seeds];
 
     for (const dir of [...OPENCODE_DIRS, ...HYPERFLOW_DIRS.filter((directory) => directory !== ".hyperflow")]) {
       const dirPath = join(target, dir);

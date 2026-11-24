@@ -308,6 +308,49 @@ describe("isolated execution copies", () => {
     // Copies are cleaned up once merged.
     expect(await exists(seen.get("TASK-0001")?.dir ?? "")).toBe(false);
   });
+
+  it("links the project's dependencies into the copy instead of copying or dropping them", async () => {
+    const { root, repository } = await project([
+      anchor,
+      task("TASK-0001", { dependencies: ["TASK-0000"] })
+    ]);
+    // A project-local plugin resolves its package from node_modules; the copy
+    // must be able to do the same or the child session has no tools.
+    await mkdir(join(root, "node_modules", "opencode-hyperflow"), { recursive: true });
+    await writeInto(root, "node_modules/opencode-hyperflow/package.json", "{\"name\":\"opencode-hyperflow\"}");
+
+    let seenLink: string | null = null;
+    const executor: SchedulerExecutor = async (_current, context) => {
+      seenLink = await readFile(join(context.workingDirectory, "node_modules", "opencode-hyperflow", "package.json"), "utf8").catch(() => null);
+    };
+    const run = await runParallelScheduler(root, { repository, executor });
+
+    expect(run.results.map((result) => result.status)).toEqual(["completed"]);
+    expect(seenLink).toContain("opencode-hyperflow");
+  });
+
+  it("does not merge the caches a test run writes, so two tasks cannot collide on them", async () => {
+    const { root, repository } = await project([
+      anchor,
+      task("TASK-0001", { dependencies: ["TASK-0000"], filesLikelyTouched: ["src/one.py"] }),
+      task("TASK-0002", { dependencies: ["TASK-0000"], filesLikelyTouched: ["src/two.py"] })
+    ]);
+
+    // Both tasks run the tests, so both write the same cache files.
+    const executor: SchedulerExecutor = async (current, context) => {
+      await writeInto(context.workingDirectory, `src/${current.id === "TASK-0001" ? "one" : "two"}.py`, current.id);
+      await writeInto(context.workingDirectory, ".pytest_cache/v/cache/lastfailed", "{}");
+      await writeInto(context.workingDirectory, "src/__pycache__/module.cpython-314.pyc", "\u0000");
+    };
+    const run = await runParallelScheduler(root, { repository, executor });
+
+    expect(run.results.map((result) => `${result.taskId}=${result.status}`)).toEqual(["TASK-0001=completed", "TASK-0002=completed"]);
+    expect(run.mergeOrder).toEqual(["TASK-0001", "TASK-0002"]);
+    expect(await readFile(join(root, "src", "one.py"), "utf8")).toBe("TASK-0001");
+    expect(await readFile(join(root, "src", "two.py"), "utf8")).toBe("TASK-0002");
+    expect(await exists(join(root, ".pytest_cache"))).toBe(false);
+    expect(await exists(join(root, "src", "__pycache__"))).toBe(false);
+  });
 });
 
 describe("deterministic merge-back", () => {

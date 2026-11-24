@@ -150,6 +150,21 @@ describe("runDoctor", () => {
 		expect(empty.checks.map((check) => check.code)).toContain("AGENTS_EMPTY");
 	});
 
+	it("fails when the plugin directory has no entry point, because the host cannot load it", async () => {
+		const root = await installedProject("plugin-entry", { unit: null, lint: null });
+
+		const healthy = await runDoctor({ target: root, json: true });
+		expect(healthy.checks.map((check) => check.code)).toContain("PLUGIN_ENTRY_PRESENT");
+		expect(healthy.ok).toBe(true);
+
+		await rm(join(root, ".opencode", "plugins", "hyperflow", "index.js"), { force: true });
+		const missing = await runDoctor({ target: root, json: true });
+		const entry = missing.checks.find((check) => check.code === "PLUGIN_ENTRY_MISSING");
+		expect(entry).toBeDefined();
+		expect(entry?.severity).toBe("fail");
+		expect(missing.ok).toBe(false);
+	});
+
 	it("fails when the plugin is not registered and reports duplicate registrations", async () => {
 		const root = await installedProject("registration", { unit: null, lint: null });
 

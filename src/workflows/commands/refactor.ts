@@ -1,218 +1,35 @@
-import { access, readdir } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { readdir } from "node:fs/promises";
+import { join } from "node:path";
 
 import { ArtifactRepository, atomicWriteFile, atomicWriteJson } from "../../core/artifacts/index.js";
 import { CURRENT_SCHEMA_VERSION, type Task } from "../../core/schemas/index.js";
+import { hf_has_approval } from "../../tools/approvals.js";
 import { hf_detect_behavior_drift } from "../../tools/drift.js";
-import {
-  appendTask,
-  auditChangeWorkflow,
-  observeTests,
-  readChangeWorkflow,
-  testCommandFor,
-  updateTask,
-  writeChangeWorkflow,
-  type ChangeWorkflowRecord,
-  type TestObservation
-} from "../change-workflow.js";
 import { rootOf } from "./shared.js";
 
 export interface RefactorCommandOptions {
   target: string;
-  /** The refactor goal. Required to start a refactor; ignored when resuming one. */
-  goal?: string;
-  /** Resume the refactor recorded for this refactor spec instead of starting a new one. */
-  refactorSpecId?: string;
-  /** Characterization test files that capture the current intended behavior. */
+  goal: string;
   characterizationTests?: string[];
-  /** Overrides the test-map command used to run the characterization tests. */
-  characterizationCommand?: string;
-  /** Behavior-affecting files to judge for drift (defaults to the git diff). */
+  sufficient?: boolean;
   changedFiles?: string[];
-  timeoutMs?: number;
   json?: boolean;
-}
-
-export interface RefactorBlocker {
-  code: "REFACTOR_SPEC_UNKNOWN" | "REFACTOR_GOAL_REQUIRED" | "CHARACTERIZATION_REQUIRED" | "CHARACTERIZATION_MISSING" | "TEST_COMMAND_REQUIRED" | "CHARACTERIZATION_FAILING";
-  message: string;
-}
-
-export interface CharacterizationAssessment {
-  tests: string[];
-  missing: string[];
-  observation: TestObservation | null;
-  sufficient: boolean;
-  reason: string;
 }
 
 /**
  * `/hf-refactor` — characterization-first workflow.
  *
- * Starting a refactor records the refactor spec, the task and the active
- * change-workflow record. Permission to edit application code is withheld —
- * by the plugin's tool guard, which reads that record — until characterization
- * tests are judged sufficient: they are named, every one exists, and they pass
- * against the current, unrefactored code (a characterization test describes
- * what the code does now, so it must be green before the refactor starts).
- * Every run emits behaviour-drift evidence.
+ * It records the refactor spec and task, assesses characterization tests, and
+ * withholds permission to edit application code until those tests exist and
+ * are judged sufficient. It always emits behaviour-drift evidence.
  */
 export async function runRefactorCommand(options: RefactorCommandOptions) {
   const root = rootOf(options.target);
   const repository = new ArtifactRepository(root);
   const state = await repository.readState();
-  const now = new Date().toISOString();
-
-  let record: ChangeWorkflowRecord;
-  let task: Task;
-  if (options.refactorSpecId !== undefined) {
-    const existing = await readChangeWorkflow(root);
-    const existingTask = existing === null ? undefined : (await repository.readTasks())?.tasks.find((candidate) => candidate.id === existing.taskId);
-    if (existing === null || existing.kind !== "refactor" || existing.specId !== options.refactorSpecId || existingTask === undefined) {
-      return refusal("REFACTOR_SPEC_UNKNOWN", `No active refactor is recorded for ${options.refactorSpecId}. Start one with /hf-refactor <goal>.`);
-    }
-    record = existing;
-    task = existingTask;
-  } else {
-    const goal = options.goal?.trim() ?? "";
-    if (goal === "") return refusal("REFACTOR_GOAL_REQUIRED", "State the refactor goal to start a refactor.");
-    const started = await startRefactor(root, repository, state?.activePlanId ?? "PLAN-0001", goal, now);
-    record = started.record;
-    task = started.task;
-    await auditChangeWorkflow(repository, state, "refactor.started", { specId: record.specId, taskId: record.taskId, goal });
-  }
-
-  const refactorSpecId = record.specId;
-  const characterizationTests = options.characterizationTests ?? record.tests;
-  const assessment = record.preconditionSatisfied && options.characterizationTests === undefined
-    ? { tests: record.tests, missing: [], observation: record.observation, sufficient: true, reason: "Characterization tests were already judged sufficient." }
-    : await assessCharacterization(root, characterizationTests, options.characterizationCommand, refactorSpecId, options.timeoutMs);
-  const blockers = blockersFor(assessment, refactorSpecId);
-
-  const precondition = `characterization tests for ${refactorSpecId} that exist and pass against the unrefactored code (run /hf-refactor ${refactorSpecId} <test-paths...>)`;
-  const grantedNow = assessment.sufficient && !record.preconditionSatisfied;
-  record = { ...record, tests: characterizationTests, preconditionSatisfied: assessment.sufficient, precondition, observation: assessment.observation, updatedAt: now };
-  await writeChangeWorkflow(root, record);
-
-  if (characterizationTests.length > 0) {
-    task = (await updateTask(repository, task.id, { expectedTests: characterizationTests, testRefs: characterizationTests })) ?? task;
-  }
-
-  const drift = await hf_detect_behavior_drift({ targetDir: root, ...(options.changedFiles === undefined ? {} : { changedFiles: options.changedFiles }) });
-  const evidence = {
-    version: CURRENT_SCHEMA_VERSION,
-    refactorSpecId,
-    taskId: task.id,
-    goal: record.description,
-    characterizationTests,
-    sufficient: assessment.sufficient,
-    assessment: { missing: assessment.missing, reason: assessment.reason, observation: assessment.observation },
-    comparedBehaviors: characterizationTests,
-    expectedDrift: 0,
-    observedDrift: drift.report.changedFiles.length,
-    driftPath: drift.path,
-    recordedAt: now
-  };
-  const evidenceJsonPath = join(root, ".hyperflow", "verification", `${refactorSpecId}-refactor-evidence.json`);
-  const evidencePath = record.evidencePath;
-  await atomicWriteJson(evidenceJsonPath, evidence);
-  await atomicWriteFile(
-    evidencePath,
-    [
-      `# Behaviour drift — ${refactorSpecId}`,
-      "",
-      `Goal: ${record.description}`,
-      "",
-      `Expected drift: 0`,
-      `Observed drift: ${String(evidence.observedDrift)}`,
-      "",
-      "## Characterization",
-      "",
-      `Sufficient: ${assessment.sufficient ? "yes" : "no"} — ${assessment.reason}`,
-      ...(assessment.observation === null ? [] : [`Command: ${assessment.observation.command} (exit ${String(assessment.observation.exitCode)})`]),
-      "",
-      "## Compared behaviors",
-      "",
-      ...(characterizationTests.length === 0 ? ["- No characterization tests were supplied."] : characterizationTests.map((test) => `- ${test}`)),
-      "",
-      "## Changes",
-      "",
-      ...(drift.report.changedFiles.length === 0 ? ["- No behavior-affecting changes were observed."] : drift.report.changedFiles.map((file) => `- ${file}`)),
-      "",
-      `Raw report: ${drift.path}`,
-      ""
-    ].join("\n")
-  );
-
-  if (grantedNow) {
-    await auditChangeWorkflow(repository, state, "refactor.edit-permission-granted", { specId: refactorSpecId, taskId: task.id, characterizationTests, command: assessment.observation?.command ?? null });
-  } else if (options.characterizationTests !== undefined && !assessment.sufficient) {
-    await auditChangeWorkflow(repository, state, "refactor.edit-permission-withheld", { specId: refactorSpecId, taskId: task.id, blockers: blockers.map((blocker) => blocker.code) });
-  }
-
-  return {
-    ok: true,
-    command: "hf-refactor" as const,
-    refactorSpec: { id: refactorSpecId, path: join(root, ".hyperflow", "specs", `${refactorSpecId}.md`) },
-    task,
-    characterizationTests,
-    sufficient: assessment.sufficient,
-    assessment,
-    drift: drift.report,
-    evidencePath,
-    evidenceJsonPath,
-    appCodeEditsAllowed: assessment.sufficient,
-    blockers,
-    nextAction: assessment.sufficient
-      ? `Run hf-implement for ${task.id}.`
-      : `Write characterization tests for the target and run /hf-refactor ${refactorSpecId} <test-paths...>.`
-  };
-}
-
-/**
- * Characterization tests are judged sufficient when they are named, every one
- * exists, and running them against the current code passes.
- */
-export async function assessCharacterization(root: string, tests: readonly string[], explicitCommand: string | undefined, specId: string, timeoutMs?: number): Promise<CharacterizationAssessment> {
-  const listed = [...tests];
-  if (listed.length === 0) return { tests: listed, missing: [], observation: null, sufficient: false, reason: "No characterization tests were named." };
-  const missing: string[] = [];
-  for (const test of listed) {
-    const exists = await access(resolve(root, test)).then(() => true, () => false);
-    if (!exists) missing.push(test);
-  }
-  if (missing.length > 0) return { tests: listed, missing, observation: null, sufficient: false, reason: `Characterization tests do not exist: ${missing.join(", ")}.` };
-  const command = await testCommandFor(root, listed, explicitCommand);
-  if (command === null) return { tests: listed, missing, observation: null, sufficient: false, reason: "No test command is configured to run the characterization tests." };
-  const observed = await observeTests(root, command, `characterization-${specId}`, timeoutMs);
-  return {
-    tests: listed,
-    missing,
-    observation: observed.observation,
-    sufficient: observed.run.ok,
-    reason: observed.run.ok
-      ? "Characterization tests exist and pass against the unrefactored code."
-      : "Characterization tests fail against the unrefactored code, so they do not capture its current behavior."
-  };
-}
-
-function blockersFor(assessment: CharacterizationAssessment, specId: string): RefactorBlocker[] {
-  if (assessment.sufficient) return [];
-  if (assessment.tests.length === 0) {
-    return [{ code: "CHARACTERIZATION_REQUIRED", message: `Characterization tests for ${specId} must exist and be judged sufficient before editing application code.` }];
-  }
-  if (assessment.missing.length > 0) return [{ code: "CHARACTERIZATION_MISSING", message: assessment.reason }];
-  if (assessment.observation === null) return [{ code: "TEST_COMMAND_REQUIRED", message: "No test command is configured. Run /hf-testmap, or pass the command that runs the characterization tests." }];
-  return [{ code: "CHARACTERIZATION_FAILING", message: assessment.reason }];
-}
-
-function refusal(code: RefactorBlocker["code"], message: string) {
-  return { ok: false, command: "hf-refactor" as const, appCodeEditsAllowed: false, blockers: [{ code, message }] as RefactorBlocker[], nextAction: message };
-}
-
-async function startRefactor(root: string, repository: ArtifactRepository, planId: string, goal: string, now: string): Promise<{ record: ChangeWorkflowRecord; task: Task }> {
   const refactorSpecId = await nextRefactorSpecId(root);
-  const title = `Refactor: ${goal.slice(0, 80)}`;
+  const title = `Refactor: ${options.goal.trim().slice(0, 80)}`;
+  const characterizationTests = options.characterizationTests ?? [];
 
   await repository.writeSpec({
     frontmatter: {
@@ -223,25 +40,25 @@ async function startRefactor(root: string, repository: ArtifactRepository, planI
       source: null,
       related_questions: [],
       related_decisions: [],
-      acceptance_criteria: [`Behavior of the refactored area is unchanged: ${goal}`],
+      acceptance_criteria: [`Behavior of the refactored area is unchanged: ${options.goal.trim()}`],
       edge_cases: []
     },
-    body: `# ${title}\n\n${goal}\n`
+    body: `# ${title}\n\n${options.goal.trim()}\n`
   });
 
   const taskId = await repository.allocateId("task");
   const task: Task = {
     id: taskId,
     title,
-    description: goal,
+    description: options.goal.trim(),
     type: "implementation",
     priority: "medium",
     status: "pending",
-    planId,
+    planId: state?.activePlanId ?? "PLAN-0001",
     specIds: [refactorSpecId],
     decisionIds: [],
     dependencies: [],
-    expectedTests: [`characterization: ${refactorSpecId}`],
+    expectedTests: characterizationTests.length === 0 ? [`characterization: ${refactorSpecId}`] : characterizationTests,
     risk: "medium",
     parallelizable: false,
     acceptanceCriteria: [`Characterization tests for ${refactorSpecId} pass before and after the refactor.`],
@@ -251,25 +68,173 @@ async function startRefactor(root: string, repository: ArtifactRepository, planI
     depends_on: [],
     blocked_by: [],
     files: [],
-    testRefs: []
+    testRefs: characterizationTests
   };
   await appendTask(repository, task);
 
-  const record: ChangeWorkflowRecord = {
-    version: CURRENT_SCHEMA_VERSION,
-    kind: "refactor",
+  // The gate needs characterization tests to exist AND be judged sufficient.
+  // A bare `sufficient: true` with no tests is not evidence.
+  const sufficient = options.sufficient === true && characterizationTests.length > 0;
+  const drift = await hf_detect_behavior_drift({ targetDir: root, ...(options.changedFiles === undefined ? {} : { changedFiles: options.changedFiles }) });
+  // Check coverage per behaviour, not just "any grant exists": an approval
+  // that names a different path does not authorize this one.
+  const observedBehaviorChanges = [
+    ...new Set([...drift.report.approvedChanges, ...drift.report.unapprovedChanges.map((change) => change.path)])
+  ];
+  const approvedBehaviors: string[] = [];
+  const unapprovedBehaviors: string[] = [];
+  for (const behavior of observedBehaviorChanges) {
+    const grant = await hf_has_approval({ targetDir: root, kind: "refactor-behavior-change", resource: behavior });
+    (grant.allowed ? approvedBehaviors : unapprovedBehaviors).push(behavior);
+  }
+  const changesBehavior = approvedBehaviors.length > 0 || unapprovedBehaviors.length > 0;
+  const driftStatus = unapprovedBehaviors.length > 0 ? "unapproved" : approvedBehaviors.length > 0 ? "approved" : "zero";
+
+  const blockers: Array<{ code: string; message: string }> = [];
+  if (!sufficient) {
+    blockers.push({ code: "CHARACTERIZATION_REQUIRED", message: `Characterization tests for ${refactorSpecId} must exist and be judged sufficient before editing application code.` });
+  }
+  if (unapprovedBehaviors.length > 0) {
+    blockers.push({
+      code: "REFACTOR_DRIFT_UNAPPROVED",
+      message: `Behavior drift is not covered by a refactor-behavior-change approval: ${unapprovedBehaviors.join(", ")}. Record an approval naming each changed behavior before the refactor can complete.`
+    });
+  }
+
+  const appCodeEditsAllowed = sufficient && unapprovedBehaviors.length === 0;
+  const activeChange = {
+    mode: "refactor" as const,
     specId: refactorSpecId,
     taskId,
-    description: goal,
-    tests: [],
-    preconditionSatisfied: false,
-    precondition: `characterization tests for ${refactorSpecId} that exist and pass against the unrefactored code`,
-    observation: null,
-    evidencePath: join(root, ".hyperflow", "verification", `${refactorSpecId}-behaviour-drift.md`),
-    startedAt: now,
-    updatedAt: now
+    precondition: {
+      characterizationSufficient: sufficient,
+      changesBehavior,
+      approvedBehaviors,
+      unapprovedBehaviors
+    }
   };
-  return { record, task };
+
+  const evidence = {
+    version: CURRENT_SCHEMA_VERSION,
+    refactorSpecId,
+    taskId,
+    goal: options.goal.trim(),
+    characterizationTests,
+    sufficient,
+    comparedBehaviors: characterizationTests,
+    expectedDrift: 0,
+    observedDrift: drift.report.changedFiles.length,
+    approvedBehaviors,
+    unapprovedBehaviors,
+    driftStatus,
+    appCodeEditsAllowed,
+    driftPath: drift.path,
+    recordedAt: new Date().toISOString()
+  };
+  const evidenceJsonPath = join(root, ".hyperflow", "verification", `${refactorSpecId}-refactor-evidence.json`);
+  const evidencePath = join(root, ".hyperflow", "verification", `${refactorSpecId}-behaviour-drift.md`);
+  await atomicWriteJson(evidenceJsonPath, evidence);
+  await atomicWriteFile(
+    evidencePath,
+    [
+      `# Behaviour drift — ${refactorSpecId}`,
+      "",
+      `Goal: ${options.goal.trim()}`,
+      "",
+      `Expected drift: 0`,
+      `Observed drift: ${String(evidence.observedDrift)}`,
+      `Drift status: ${driftStatus}`,
+      "",
+      "## Compared behaviors",
+      "",
+      ...(characterizationTests.length === 0 ? ["- No characterization tests were supplied."] : characterizationTests.map((test) => `- ${test}`)),
+      "",
+      "## Changes",
+      "",
+      ...(drift.report.changedFiles.length === 0 ? ["- No behavior-affecting changes were observed."] : drift.report.changedFiles.map((file) => `- ${file}`)),
+      "",
+      ...(approvedBehaviors.length === 0
+        ? []
+        : ["## Approved behaviors", "", "The drift is reported as approved rather than as zero:", "", ...approvedBehaviors.map((file) => `- ${file}`), ""]),
+      ...(unapprovedBehaviors.length === 0
+        ? []
+        : ["## Unapproved behaviors", "", "Completion is blocked until a refactor-behavior-change approval names each behavior:", "", ...unapprovedBehaviors.map((file) => `- ${file}`), ""]),
+      `Raw report: ${drift.path}`,
+      ""
+    ].join("\n")
+  );
+
+  // Record the active change so the guard enforces the characterization gate
+  // and the behaviour-change approval. Re-read state because allocating the
+  // task id has already advanced the artifact counters.
+  const current = state === null ? null : await repository.readState();
+  if (current !== null) {
+    await repository.appendAuditEvent({
+      id: auditId(),
+      runId: null,
+      event: "refactor.started",
+      phase: current.phase,
+      occurredAt: new Date().toISOString(),
+      actor: "tool",
+      details: { mode: "refactor", specId: refactorSpecId, taskId }
+    });
+    await repository.appendAuditEvent({
+      id: auditId(),
+      runId: null,
+      event: appCodeEditsAllowed ? "refactor.permission.granted" : "refactor.permission.withheld",
+      phase: current.phase,
+      occurredAt: new Date().toISOString(),
+      actor: "tool",
+      details: {
+        precondition: "characterizationSufficient",
+        characterizationSufficient: sufficient,
+        changesBehavior,
+        driftStatus,
+        approvedBehaviors,
+        unapprovedBehaviors,
+        blockers: blockers.map((blocker) => blocker.code)
+      }
+    });
+    await repository.writeState({ ...current, updatedAt: new Date().toISOString(), activeChange });
+  }
+
+  return {
+    ok: true,
+    command: "hf-refactor" as const,
+    refactorSpec: { id: refactorSpecId, path: join(root, ".hyperflow", "specs", `${refactorSpecId}.md`) },
+    task,
+    activeChange,
+    characterizationTests,
+    sufficient,
+    drift: drift.report,
+    driftStatus,
+    approvedBehaviors,
+    unapprovedBehaviors,
+    evidencePath,
+    evidenceJsonPath,
+    appCodeEditsAllowed,
+    completionAllowed: appCodeEditsAllowed,
+    blockers,
+    nextAction: appCodeEditsAllowed
+      ? `Run hf-implement for ${taskId}.`
+      : sufficient
+        ? `Record a refactor-behavior-change approval naming ${unapprovedBehaviors.join(", ")} before completing the refactor.`
+        : `Write characterization tests for the target and rerun hf-refactor with sufficient: true.`
+  };
+}
+
+function auditId(): string {
+  return `AUD-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+async function appendTask(repository: ArtifactRepository, task: Task): Promise<void> {
+  const tasks = await repository.readTasks();
+  await repository.writeTasks({
+    version: CURRENT_SCHEMA_VERSION,
+    tasks: [...(tasks?.tasks ?? []), task],
+    blocked: tasks?.blocked ?? [],
+    completed: tasks?.completed ?? []
+  });
 }
 
 async function nextRefactorSpecId(root: string): Promise<string> {

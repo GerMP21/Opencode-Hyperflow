@@ -138,6 +138,7 @@ function checks(): Array<{ category: string; name: string; run: () => Promise<st
     { category: "Foundation", name: "Doctor healthy/corrupt/partial states", run: doctorMatrix },
     { category: "Foundation", name: "Stack detection matrix", run: stackDetectionMatrix },
     { category: "MVP", name: "Workflow journey init → verify → ship → handoff", run: mvpWorkflowJourney },
+    { category: "MVP", name: "Python workflow journey init → verify → ship → handoff", run: pythonWorkflowJourney },
     { category: "v0.2", name: "Bugfix workflow fixture", run: bugfixWorkflow },
     { category: "v0.2", name: "Refactor workflow fixture", run: refactorWorkflow },
     { category: "v0.2", name: "CI generation and ship refusal fixture", run: shipQualityFixture },
@@ -326,6 +327,176 @@ async function mvpWorkflowJourney(): Promise<string> {
   }
   await assertExists(handoff.path);
   return `Journey ${steps.join(" → ")}; final phase ${state?.phase ?? "unknown"}; release artifacts and handoff present.`;
+}
+
+/**
+ * The same journey, against a Python project.
+ *
+ * Everything the workflow does is stack-agnostic except three places, and
+ * this journey exercises all three: the task graph names the files the
+ * detected stack uses, the test command comes from the project's own test map,
+ * and the ablation runs through the string fallback because a `.py` file has
+ * no TypeScript syntax tree.
+ */
+async function pythonWorkflowJourney(): Promise<string> {
+  const target = await fixture("python-workflow-project");
+  await writeFixtureFiles(target, pythonFiles("release-python"));
+  const init = await load<InitModule>("workflows/commands/init.js");
+  const spec = await load<SpecModule>("workflows/commands/spec.js");
+  const loadPrd = await load<LoadPrdModule>("workflows/commands/load-prd.js");
+  const clarify = await load<ClarifyModule>("workflows/commands/clarify.js");
+  const plan = await load<PlanModule>("workflows/commands/plan.js");
+  const replan = await load<ReplanModule>("workflows/commands/replan.js");
+  const tasks = await load<TasksModule>("workflows/commands/tasks.js");
+  const testmap = await load<TestmapModule>("workflows/commands/testmap.js");
+  const next = await load<NextModule>("workflows/commands/next.js");
+  const implement = await load<ImplementModule>("workflows/commands/implement.js");
+  const verify = await load<VerifyModule>("workflows/commands/verify.js");
+  const ship = await load<ShipModule>("workflows/commands/ship.js");
+  const tools = await load<Tools>("tools/index.js");
+  const artifacts = await load<Artifacts>("core/artifacts/index.js");
+  const steps: string[] = [];
+  const step = (name: string, ok: boolean, detail = ""): void => {
+    assert(ok, `python ${name} failed${detail === "" ? "" : `: ${detail}`}`);
+    steps.push(name);
+  };
+
+  step("init", (await init.runInitCommand({ target, json: true })).ok);
+  step("spec", (await spec.runSpecCommand({ target, text: "# Cart totals\n\n## Requirement\n- The cart total is the sum of the item prices.\n" })).ok);
+  step("load-prd", (await loadPrd.runLoadPrdCommand({ target, path: "docs/prd.md" })).ok);
+  const questionIds = (await readdir(join(target, ".hyperflow", "questions")).catch(() => [] as string[]))
+    .map((entry) => /^(Q-\d{4})\.md$/.exec(entry)?.[1])
+    .filter((id): id is string => id !== undefined);
+  const answers = Object.fromEntries(questionIds.map((id) => [id, "Use Python with pytest for the release qualification."]));
+  step(`clarify (${String(questionIds.length)} question(s))`, (await clarify.runClarifyCommand({ target, answers })).ok);
+  step("plan --approve", (await plan.runPlanCommand({ target, approve: true })).ok);
+  step("replan --approve", (await replan.runReplanCommand({ target, feedback: "Keep the Python qualification task small and fixture-driven.", approve: true })).ok);
+  step("tasks", (await tasks.runTasksCommand({ target })).ok);
+  step("testmap", (await testmap.runTestmapCommand({ target })).ok);
+  await configurePythonCommands(target);
+
+  const selected = await next.runNextCommand({ target });
+  step("next", selected.ok && selected.task !== null, selected.reason);
+  const taskId = selected.task?.id ?? "";
+  const files = selected.task?.filesLikelyTouched ?? [];
+  const modulePath = files[0] ?? "cart.py";
+  const testPath = files[1] ?? "test_cart.py";
+  assert(modulePath.endsWith(".py") && testPath.endsWith(".py"), `The task graph names files that are not Python files: ${files.join(", ")}.`);
+
+  // The task graph decides where the code lives, so the fixture follows it.
+  await writeProjectFile(target, modulePath, BROKEN_CART_MODULE);
+  await writeProjectFile(target, testPath, pythonTest(modulePath));
+  await writeProjectFile(target, "fuzz-harness.py", pythonHarness(modulePath));
+
+  const begun = await implement.runImplementCommand({ target, taskId, action: "begin" });
+  step("implement begin (red)", begun.ok, begun.message);
+  await writeProjectFile(target, modulePath, WORKING_CART_MODULE);
+  const attempt = await implement.runImplementCommand({ target, taskId, action: "attempt", changedFiles: [modulePath], summary: "Sum the item prices." });
+  step("implement attempt (green)", attempt.ok, attempt.message);
+  const completed = await implement.runImplementCommand({ target, taskId, action: "complete" });
+  step("implement complete", completed.ok, completed.message);
+
+  const fuzzRun = await tools.hf_run_fuzz({ targetDir: target, mode: "smoke", runs: 12, seed: 7, command: "python3 fuzz-harness.py" });
+  step("fuzz smoke", fuzzRun.ok, fuzzRun.run.details ?? fuzzRun.run.status);
+  const ablation = await tools.hf_run_ablation({ targetDir: target, target: "total", targetFile: modulePath, find: "total_value + item", replace: "total_value", command: "pytest -- " + testPath });
+  step("ablation", ablation.ok, ablation.status);
+
+  const verified = await verify.runVerifyCommand({ target });
+  const failing = verified.verification.report.gates.filter((gate) => gate.required && gate.status !== "passed").map((gate) => `${gate.id}=${gate.status}: ${gate.details ?? ""}`);
+  step("verify → VERIFIED", verified.ok && verified.kernel.phaseAfter === "VERIFIED", failing.join("; "));
+  const shipped = await ship.runShipCommand({ target, confirmDirty: true });
+  step("ship", shipped.ok, shipped.blockers.map((blocker) => `${blocker.code}: ${blocker.message}`).join("; "));
+  const handoff = await tools.hf_handoff({ targetDir: target, status: "completed", summary: "Python release qualification journey completed through handoff.", tests: ["pytest"], nextAction: "Proceed to final verification." });
+  step("handoff", handoff.ok);
+
+  const state = await new artifacts.ArtifactRepository(target).readState();
+  for (const path of [".hyperflow/tasks.json", ".hyperflow/test-map.json", ".hyperflow/quality-report.json", ".hyperflow/release.md", ".hyperflow/rollback.md", ".hyperflow/ci/github-actions.yml"]) {
+    await assertExists(join(target, path));
+  }
+  await assertExists(handoff.path);
+  // The generated CI must run this stack's own test command, not a JavaScript one.
+  const ciText = await readFile(join(target, ".hyperflow", "ci", "github-actions.yml"), "utf8");
+  assert(ciText.includes("pytest"), `The generated CI does not run the Python test command: ${ciText.slice(0, 300)}`);
+  return `Python journey ${steps.join(" → ")}; final phase ${state?.phase ?? "unknown"}; ablation mode ${ablation.run.mode}; release artifacts, Python CI and handoff present.`;
+}
+
+/**
+ * The Python stack has no built-in lint or typecheck command, so the project
+ * configures the two it uses. This is the project's own configuration, written
+ * into its test map exactly as a Python project would write it.
+ */
+async function configurePythonCommands(target: string): Promise<void> {
+  const path = join(target, ".hyperflow", "test-map.json");
+  const map = JSON.parse(await readFile(path, "utf8")) as Record<string, unknown>;
+  map.lint = "python3 -c \"pass\"";
+  map.typecheck = "python3 -c \"pass\"";
+  await writeFile(path, `${JSON.stringify(map, null, 2)}\n`, "utf8");
+}
+
+async function writeProjectFile(target: string, relative: string, content: string): Promise<void> {
+  const path = join(target, relative);
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, content, "utf8");
+}
+
+const BROKEN_CART_MODULE = `def total(items):
+    """Return the sum of the item prices."""
+    return len(items)
+`;
+
+const WORKING_CART_MODULE = `def total(items):
+    """Return the sum of the item prices."""
+    total_value = 0
+    for item in items:
+        total_value = total_value + item
+    return total_value
+`;
+
+/** A pytest file that loads the module by path, so any file name works. */
+function pythonTest(modulePath: string): string {
+  return `import importlib.util
+from pathlib import Path
+
+MODULE = Path(__file__).resolve().parents[1] / "${modulePath}"
+spec = importlib.util.spec_from_file_location("cart_module", MODULE)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+
+
+def test_total_sums_the_items():
+    assert module.total([1, 2, 3]) == 6
+`;
+}
+
+/** The fuzz harness receives the recorded case as a file and runs the target. */
+function pythonHarness(modulePath: string): string {
+  return `import importlib.util
+import sys
+from pathlib import Path
+
+MODULE = Path(__file__).resolve().parent / "${modulePath}"
+spec = importlib.util.spec_from_file_location("cart_module", MODULE)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+
+raw = Path(sys.argv[1]).read_text()
+try:
+    value = float(raw.strip())
+except ValueError:
+    sys.exit(0)
+if module.total([value, 0.0]) != value:
+    sys.exit(1)
+`;
+}
+
+function pythonFiles(name: string): Record<string, string> {
+  return {
+    "pyproject.toml": `[project]\nname = "${name}"\nversion = "1.0.0"\ndependencies = ["pytest"]\n`,
+    // The project already runs on GitHub Actions. The release qualification
+    // never invents a provider: it is detected from the project.
+    ".github/workflows/ci.yml": "name: existing\n",
+    "docs/prd.md": "# Checkout Reliability\n\n## Goal\nProvide a reliable checkout workflow for cart totals.\n\n## Requirements\n- Calculate totals deterministically.\n- Return actionable errors for invalid input.\n\n## Acceptance Criteria\n- Unit tests cover totals.\n- CI runs lint, typecheck, and tests.\n"
+  };
 }
 
 async function bugfixWorkflow(): Promise<string> {

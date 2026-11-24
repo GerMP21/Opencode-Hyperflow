@@ -6,7 +6,7 @@ import { managedVersion } from "./conflict-policy.js";
 import { AGENT_MODELS_PATH, readAgentModelRecord } from "./agent-models.js";
 import { inspectAgentModels, planAgentModels, planPluginRemoval, writeAgentModels, writePluginRemoval } from "./config-merge.js";
 import { composeModelReference } from "./presets.js";
-import { renderTemplateAssets } from "./template-renderer.js";
+import { renderPluginEntryAsset, renderPluginManifestAsset, renderTemplateAssets } from "./template-renderer.js";
 
 export interface UninstallOptions {
   target?: string;
@@ -48,7 +48,11 @@ export async function uninstall(options: UninstallOptions = {}): Promise<Uninsta
   };
 
   try {
-    const assets = await renderTemplateAssets({ minimal: false });
+    const assets = [
+      ...(await renderTemplateAssets({ minimal: false })),
+      await renderPluginManifestAsset(),
+      await renderPluginEntryAsset(),
+    ];
 
     for (const asset of assets) {
       const targetPath = join(target, asset.path);

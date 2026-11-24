@@ -8,6 +8,7 @@ import { z } from "zod";
 import { ArtifactRepository } from "../core/artifacts/index.js";
 import { type State, type TestMap } from "../core/schemas/index.js";
 import {
+  PLUGIN_PACKAGE_NAME,
   inspectAgentModels,
   inspectPluginRegistration,
   isDirectoryPluginValue,
@@ -18,7 +19,7 @@ import { readAgentModelRecord } from "./agent-models.js";
 import { composeModelReference } from "./presets.js";
 import { HYPERFLOW_DIRS } from "./install.js";
 import { readRecoveryRecord } from "./partial-recovery.js";
-import { PLUGIN_PACKAGE_NAME, digestManagedContent, renderTemplateAssets, type TemplateAsset } from "./template-renderer.js";
+import { digestManagedContent, renderTemplateAssets, type TemplateAsset } from "./template-renderer.js";
 
 export const DoctorOptionsSchema = z.object({
   target: z.string().min(1).default("."),
@@ -234,11 +235,18 @@ export async function runDoctor(options: Partial<DoctorOptions> = {}): Promise<D
   const pluginDirectory = join(repoRoot, PLUGIN_DIRECTORY_PATH);
   const manifestPath = join(pluginDirectory, "package.json");
   const entryPath = join(pluginDirectory, "index.js");
-  if (await isDirectory(pluginDirectory) && await exists(manifestPath) && await exists(entryPath)) {
+  const hasPluginDirectory = await isDirectory(pluginDirectory);
+  const hasManifest = await exists(manifestPath);
+  const hasEntry = await exists(entryPath);
+  if (hasPluginDirectory && hasManifest && hasEntry) {
     checks.push(pass("PLUGIN_DIRECTORY_PRESENT", `Plugin directory installed at ${PLUGIN_DIRECTORY_PATH}`, pluginDirectory, { manifest: manifestPath, entry: entryPath }));
+    checks.push(pass("PLUGIN_ENTRY_PRESENT", `Plugin entry point installed at ${PLUGIN_DIRECTORY_PATH}/index.js`, entryPath));
     checks.push(pluginPackageCheck(pluginDirectory));
   } else {
     checks.push(fail("PLUGIN_DIRECTORY_MISSING", `Plugin directory is missing its package.json or index.js at ${PLUGIN_DIRECTORY_PATH}`, pluginDirectory));
+    if (hasPluginDirectory && hasManifest && !hasEntry) {
+      checks.push(fail("PLUGIN_ENTRY_MISSING", `The plugin directory has no entry point at ${PLUGIN_DIRECTORY_PATH}/index.js, so the host cannot load HyperFlow`, entryPath));
+    }
   }
 
   checks.push(pass("PLUGIN_IDENTITY", `Plugin identity ${plugin.id} (version ${plugin.version}, host ${plugin.hostContract})`, repoRoot, {
@@ -435,11 +443,6 @@ async function globFiles(directory: string): Promise<string[]> {
   return nested.flat();
 }
 
-/**
- * The plugin directory is a shim that re-exports the package, so the package
- * must resolve from it. Unresolvable is a warning, not a failure: the host may
- * install the directory's dependencies itself when it loads the plugin.
- */
 function pluginPackageCheck(pluginDirectory: string): DoctorCheck {
   try {
     const resolved = createRequire(join(pluginDirectory, "package.json")).resolve(`${PLUGIN_PACKAGE_NAME}/package.json`);

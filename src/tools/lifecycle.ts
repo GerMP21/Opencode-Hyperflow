@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { ArtifactRepository, atomicWriteJson } from "../core/artifacts/index.js";
 import { type Task } from "../core/schemas/index.js";
 import { WorkflowKernel } from "../core/workflow/index.js";
+import { hf_has_approval } from "./approvals.js";
 import { hf_compact_context, type CompactContextResult } from "./context.js";
 import { REPAIR_ATTEMPT_LIMIT } from "./implementation.js";
 import {
@@ -304,21 +305,29 @@ export async function hf_complete_task(options: CompleteTaskOptions): Promise<Co
 
   const current = await repository.readTasks();
   if (current === null) throw new Error("Cannot update task status: tasks.json disappeared.");
-  await repository.writeTasks({
-    ...current,
-    completed: [...new Set([...current.completed, task.id])],
-    blocked: current.blocked.filter((id) => id !== task.id),
-    // The files the attempts changed are recorded on the task, so the change
-    // is traceable from the code back to the spec-linked task (spec drift).
-    tasks: current.tasks.map((candidate) =>
-      candidate.id === task.id
-        ? { ...candidate, status: "passed", files: [...new Set([...candidate.files, ...(evidence?.changedFiles ?? [])])] }
-        : candidate,
-    ),
-  });
 
+  // A refactor whose behaviour change no approval covers must not complete.
+  // The kernel refuses this too, but the command path reaches this tool
+  // directly, so the check is made here as well — per behaviour, against the
+  // recorded grants, and before the task is marked as passed.
+  const driftRefusal = await refuseUnapprovedDrift(root, repository);
+  if (driftRefusal !== null) {
+    return {
+      ok: false,
+      blocked: true,
+      task,
+      test,
+      related,
+      evidencePath: evidence?.evidencePath ?? null,
+      message: driftRefusal
+    };
+  }
+
+  // The kernel's verdict decides whether the task may be completed. It runs
+  // before the task status is written, so a refusal leaves the task unfinished
+  // rather than recording a success the workflow refused.
   const kernel = new WorkflowKernel(root, { repository });
-  await kernel.execute(
+  const transition = await kernel.execute(
     { command: "implement.complete", targetPhase: "IMPLEMENTED", operations: ["edit-app-code"], taskId: task.id },
     (state) => ({
       state: {
@@ -332,6 +341,30 @@ export async function hf_complete_task(options: CompleteTaskOptions): Promise<Co
       },
     }),
   );
+  if (!transition.ok) {
+    return {
+      ok: false,
+      blocked: true,
+      task,
+      test,
+      related,
+      evidencePath: evidence?.evidencePath ?? null,
+      message: `${task.id} cannot be completed: ${transition.blockers.map((blocker) => blocker.message).join(" ")}`
+    };
+  }
+
+  await repository.writeTasks({
+    ...current,
+    completed: [...new Set([...current.completed, task.id])],
+    blocked: current.blocked.filter((id) => id !== task.id),
+    // The files the attempts changed are recorded on the task, so the change
+    // is traceable from the code back to the spec-linked task (spec drift).
+    tasks: current.tasks.map((candidate) =>
+      candidate.id === task.id
+        ? { ...candidate, status: "passed", files: [...new Set([...candidate.files, ...(evidence?.changedFiles ?? [])])] }
+        : candidate,
+    ),
+  });
 
   const written = await writeEvidence(root, {
     taskId: task.id,
@@ -351,6 +384,34 @@ export async function hf_complete_task(options: CompleteTaskOptions): Promise<Co
     evidencePath: written.evidencePath,
     message: `${task.id} passed. Evidence: ${written.evidencePath}`,
   };
+}
+
+/**
+ * A refactor that recorded behaviour drift may only complete once every
+ * changed behaviour is named by an approved `refactor-behavior-change` grant.
+ * The kernel refuses a drift it considers uncovered, but the command path
+ * reaches this tool directly, so the same verdict is reached here — per
+ * behaviour, against the recorded grants, and before the task is written.
+ */
+async function refuseUnapprovedDrift(root: string, repository: ArtifactRepository): Promise<string | null> {
+  const state = await repository.readState();
+  const active = state?.activeChange;
+  if (active === undefined || active.mode !== "refactor") return null;
+
+  const unapproved = active.precondition.unapprovedBehaviors ?? [];
+  if (unapproved.length === 0) return null;
+
+  const uncovered: string[] = [];
+  for (const behavior of unapproved) {
+    const grant = await hf_has_approval({ targetDir: root, kind: "refactor-behavior-change", resource: behavior });
+    if (!grant.allowed) uncovered.push(behavior);
+  }
+  if (uncovered.length === 0) return null;
+
+  return (
+    `Refactor ${active.specId} cannot complete: behavior drift is not covered by a refactor-behavior-change ` +
+    `approval: ${uncovered.join(", ")}. Record an approval naming each changed behavior, then retry.`
+  );
 }
 
 async function markBlocked(root: string, task: Task, failure: ParsedFailures, attempts: number): Promise<void> {

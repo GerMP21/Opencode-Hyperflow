@@ -24,6 +24,10 @@ Expected output:
 - Reason the loop stopped.
 - Next command: `/hf-verify` if all tasks completed, otherwise the command needed to unblock work.
 
+Parallel mode:
+- If the user asks for concurrency, pass it as `--parallel N` with N between 1 and 16 (default 1). Each concurrent task runs in its own isolated copy, driven by a child session, and results merge back in a recorded order.
+- Do not claim a parallel run happened if the command reported `EXECUTOR_REQUIRED`, `CONCURRENCY_INVALID`, or a serialised run; report the blocker or warning verbatim.
+
 Safety constraints:
 - Do not run indefinitely; honor repair caps and user interruption.
 - Do not skip TDD for implementation tasks.

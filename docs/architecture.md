@@ -7,7 +7,15 @@
 
 HyperFlow is a structured workflow system for software change. It turns a PRD or a bug report into specs, questions, decisions, a plan, a task graph, tests, code, verification evidence, and release artifacts — and it refuses to let a project skip a step.
 
-HyperFlow is not an agent runtime and not a service. The host model does the reasoning and the editing. HyperFlow supplies the deterministic tools, the prompt-configured agents, the command bodies, and the skills, and it owns the durable state those actions must agree with.
+HyperFlow is not an agent runtime and not a service. The host model does the reasoning and the editing. HyperFlow supplies the deterministic tools, the prompt-configured agents, the command bodies, and the skills, and it owns the durable state those actions must agree with. Nothing runs in the background, nothing phones home, and every artifact is a text file in the repository.
+
+## Why this shape
+
+Three constraints drove every architectural decision:
+
+1. **The host is the orchestrator.** OpenCode already has a model, a session, an agent system, and a permission system. HyperFlow duplicates none of it. The model's job is judgement; HyperFlow's job is to make the judgement auditable.
+2. **The artifacts are the product.** A workflow that leaves nothing behind is a conversation. Everything HyperFlow does lands in `.hyperflow/` as text, diffable, reviewable, and resumable.
+3. **One seam to the host.** The host's API is young and will move. Exactly one layer of this codebase is allowed to know that OpenCode exists, so when the host changes, the blast radius is one directory.
 
 ## Execution model
 
@@ -317,6 +325,14 @@ Multi-repo is one project, one `.hyperflow/`, one task graph — not one workflo
 - **No OpenCode 1 support.** The V1 plugin signature and V1 hook names are not implemented, not shimmed, and not detected at runtime beyond a diagnostic.
 - **No browser driver.** Browser automation is a host capability plus an optional gate; HyperFlow installs no browser stack.
 - **No CI platform.** Generated pipelines are configuration. HyperFlow does not become a pipeline runner.
+
+## Diagrams
+
+Three generated diagrams sit beside this page; `scripts/diagrams/gen_hyperflow_svg.py` regenerates them.
+
+- [Overview](diagrams/hyperflow-overview.svg) — the product on one page.
+- [Architecture](diagrams/hyperflow-architecture.svg) — the layers, the host seam and the artifact repository.
+- [User flow](diagrams/hyperflow-user-flow.svg) — the journey from product intent to release artifacts.
 
 ## Current shipped state
 

@@ -1,3 +1,7 @@
+import { readFile, readdir, stat } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { ArtifactRepository } from "../core/artifacts/index.js";
 import { type State, type WorkflowPhase } from "../core/schemas/index.js";
 import { checkPhaseTransition } from "../core/workflow/command-transition.js";
@@ -88,12 +92,28 @@ export const commandModuleExports: Record<CommandModuleKey, CommandModule> = {
   verify: runVerifyCommand
 };
 
+/**
+ * The slice of the host's session API a command needs to drive child sessions.
+ *
+ * It is narrow on purpose: a command can ask for a session bound to a working
+ * directory, send it one prompt, and wait for it to go idle. Nothing else
+ * about the host leaks into a command module.
+ */
+export interface CommandSessionDriver {
+  /** Creates a session in `directory`, sends it `prompt`, and returns its id. */
+  open(input: { directory: string; title: string; prompt: string }): Promise<string>;
+  /** Resolves when the session has finished its turn and gone idle. */
+  wait(sessionID: string): Promise<void>;
+}
+
 export interface CommandContext {
   /** The project root every command operates on. */
   readonly root: string;
   /** The raw text the user typed after the command name. */
   readonly prompt: string;
   readonly sessionID?: string;
+  /** The host's session API, when the plugin is running inside a host. */
+  readonly sessions?: CommandSessionDriver;
 }
 
 export interface CommandEntry {
@@ -105,7 +125,28 @@ export interface CommandEntry {
   /** The phase the preflight requests, or null when the command does not advance. */
   readonly targetPhase: WorkflowPhase | null;
   readonly operations: readonly WorkflowOperation[];
+  /**
+   * The packaged prompt body the host sends after a successful preflight.
+   * It is loaded from `src/assets/opencode/commands/`, not installed into the
+   * project: the plugin is the content source.
+   */
+  readonly promptBody?: string;
   readonly run: (context: CommandContext) => Promise<unknown>;
+}
+
+/** One packaged command prompt body, resolved relative to this module. */
+export interface CommandPromptBody {
+  /** The command name, taken from the file name (`hf-init.md` → `hf-init`). */
+  readonly name: string;
+  readonly description: string | null;
+  /** The agent the prompt body is meant to run as. */
+  readonly agent: string | null;
+  /** Absolute path of the packaged file. */
+  readonly path: string;
+  /** The full file, frontmatter included. */
+  readonly content: string;
+  /** The prompt body, with the frontmatter removed. */
+  readonly body: string;
 }
 
 export interface CommandOutcome {
@@ -123,6 +164,25 @@ function invoke(key: CommandModuleKey, options: Record<string, unknown>): Promis
 function parseTaskId(prompt: string): string | null {
   const match = /\bTASK-\d{4}\b/.exec(prompt);
   return match === null ? null : match[0];
+}
+
+/** Reads `--parallel N` from the command text, or null when it is absent. */
+export function parseParallel(prompt: string): number | null {
+  const match = /--parallel(?:[=\s]+)(\d+)/.exec(prompt);
+  if (match === null) return null;
+  const value = Number.parseInt(match[1] ?? "", 10);
+  return Number.isFinite(value) ? value : null;
+}
+
+/** The instruction a child session receives for one scheduled task. */
+function implementationPrompt(task: { id: string; title: string; description: string }): string {
+  return [
+    `Implement ${task.id}: ${task.title}.`,
+    "",
+    task.description,
+    "",
+    "Use the HyperFlow tools: hf_begin_task first, write the failing test, implement the change, record each attempt with hf_record_attempt, and finish with hf_complete_task. Do not modify files outside this task."
+  ].join("\n");
 }
 
 function firstToken(prompt: string): string {
@@ -249,7 +309,27 @@ export function buildCommandRegistry(): readonly CommandEntry[] {
       ["read", "edit-app-code"],
       async (context) => {
         const taskId = parseTaskId(context.prompt);
-        return invoke("loop", { target: context.root, ...(taskId === null ? {} : { taskId }) });
+        const parallel = parseParallel(context.prompt);
+        const driver = context.sessions;
+        // `--parallel N` runs ready tasks through the scheduler, each in its own
+        // isolated copy, driven by a child session bound to that copy. Without
+        // the host's session API the command refuses rather than pretending.
+        const executor = parallel === null || driver === undefined
+          ? undefined
+          : async (task: { id: string; title: string; description: string }, work: { workingDirectory: string }) => {
+              const sessionID = await driver.open({
+                directory: work.workingDirectory,
+                title: `${task.id}: ${task.title}`,
+                prompt: implementationPrompt(task)
+              });
+              await driver.wait(sessionID);
+            };
+        return invoke("loop", {
+          target: context.root,
+          ...(taskId === null ? {} : { taskId }),
+          ...(parallel === null ? {} : { parallel }),
+          ...(executor === undefined ? {} : { executor })
+        });
       }
     ),
     describe(
@@ -345,6 +425,72 @@ export function buildCommandRegistry(): readonly CommandEntry[] {
       async (context) => invoke("status", { target: context.root })
     )
   ];
+}
+
+/** The packaged command prompt directory, resolved relative to this module. */
+export function packagedCommandsDirectory(): string {
+  return fileURLToPath(new URL("../assets/opencode/commands/", import.meta.url));
+}
+
+/** Splits frontmatter from the prompt body without requiring a YAML parser. */
+function splitFrontmatter(content: string): { fields: string; body: string } {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(content);
+  if (match === null) return { fields: "", body: content };
+  return { fields: match[1] ?? "", body: content.slice(match[0].length) };
+}
+
+function frontmatterValue(fields: string, field: string): string | null {
+  const match = new RegExp(`^${field}:\\s*(.+)$`, "m").exec(fields);
+  return match?.[1]?.trim() ?? null;
+}
+
+/**
+ * Loads every packaged command prompt body.
+ *
+ * A command body that cannot be read is a packaging error: every `/hf-*`
+ * command the registry exposes must ship its prompt body, so an unreadable
+ * file is reported rather than skipped.
+ */
+export async function loadCommandPromptBodies(directory: string = packagedCommandsDirectory()): Promise<CommandPromptBody[]> {
+  const entries = (await readdir(directory)).sort();
+
+  return Promise.all(
+    entries
+      .filter((entry) => entry.endsWith(".md"))
+      .map(async (entry) => {
+        const path = join(directory, entry);
+        if (!(await stat(path)).isFile()) {
+          throw new Error(`Packaged command body is not a file: ${path}`);
+        }
+        const content = await readFile(path, "utf8");
+        const { fields, body } = splitFrontmatter(content);
+        return {
+          name: entry.replace(/\.md$/, ""),
+          description: frontmatterValue(fields, "description"),
+          agent: frontmatterValue(fields, "agent"),
+          path,
+          content,
+          body,
+        };
+      }),
+  );
+}
+
+/**
+ * Builds the command registry and attaches each command's packaged prompt
+ * body. A registry entry without a body would silently register a command
+ * that sends no instructions, so the mismatch is a hard packaging error.
+ */
+export async function buildCommandRegistryWithPrompts(directory?: string): Promise<readonly CommandEntry[]> {
+  const bodies = new Map((await loadCommandPromptBodies(directory)).map((body) => [body.name, body]));
+
+  return buildCommandRegistry().map((entry) => {
+    const prompt = bodies.get(entry.name);
+    if (prompt === undefined) {
+      throw new Error(`Missing packaged prompt body for /${entry.name}`);
+    }
+    return { ...entry, promptBody: prompt.body };
+  });
 }
 
 /** The single command the registry exposes under a name. */

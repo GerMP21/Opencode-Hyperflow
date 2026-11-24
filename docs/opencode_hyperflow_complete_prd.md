@@ -560,6 +560,13 @@ Key artifacts:
 
 ## 10. Required installed file structure
 
+> **Superseded in part by design decision D-D.** The shipped installer writes the sixteen
+> agent files and the `.hyperflow/` tree, and nothing else. Commands and skills are packaged
+> with the plugin and registered by it, because the OpenCode 2 host command API has no prompt
+> field: a command body cannot be installed as a file the host will read, so it is delivered
+> from packaged content instead. The `commands/` and `skills/` trees below describe the
+> intended asset set, not the installed layout. See `docs/inventory.md` for what is installed.
+
 ```text
 .opencode/
   agents/

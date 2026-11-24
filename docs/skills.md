@@ -1,7 +1,7 @@
 > **Status: TARGET — HyperFlow v1.0 on OpenCode 2.**
-> This page describes the behaviour HyperFlow will have once the change `v1-parity-opencode-2` is implemented.
-> It is written ahead of the code. The **Current shipped state** section at the end of this page states what the released package does today and where the gap is.
-> Plan of record: `openspec/changes/v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
+> This page describes the shipped behaviour: HyperFlow v1.0 on OpenCode 2, as implemented by the change `v1-parity-opencode-2`.
+> The **Current shipped state** section at the end of this page states exactly what the package ships today.
+> Change record: `openspec/changes/v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
 
 # HyperFlow Skills
 
@@ -29,9 +29,7 @@ Skills compose. During a TDD implementation an agent typically loads `tdd-red-gr
 
 ## How skills are delivered
 
-> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
-
-Skills are packaged content. HyperFlow keeps each one at `src/assets/skills/<name>/SKILL.md`, ships it inside the published package, and registers it from `src/plugin/skill-registry.ts` during plugin setup. A project does not receive skill directories.
+Skills are packaged content. HyperFlow keeps each one at `src/assets/opencode/skills/<name>/SKILL.md`, ships it inside the published package, and registers it from `src/plugin/skill-registry.ts` during plugin setup. A project does not receive skill directories.
 
 This follows the split the change records as decision D-D: the host's agent API can list, read, update, and remove agents but cannot add one, so agents remain installed files; commands and skills can be registered programmatically, so they are packaged instead of copied. The installer's remaining job is agents-only.
 
@@ -95,8 +93,6 @@ Atomic specs, atomic questions, atomic decisions, a source map, and traceability
 
 ## The 37-skill inventory
 
-> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
-
 The inventory is the 34 skills the PRD names plus three project extensions. The extensions are shipped and registered like any other skill, but they are not PRD skills and are not counted toward the PRD's 34.
 
 | # | Skill | Family | What it produces |
@@ -142,8 +138,6 @@ The inventory is the 34 skills the PRD names plus three project extensions. The 
 **Extensions, not PRD skills:** 3, 32, and 34 — `prd-atomization`, `tdd-workflow`, and `workflow-gates` — exist in the repository as project extensions and are retained beyond the PRD inventory. They carry the same delivery, anatomy, and registration rules as the other 34 and are documented here because a reader of the shipped bundle will meet them. The PRD's count of 34 does not include them, and no page states 37 as the PRD count.
 
 ## Skill families
-
-> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
 Each family covers one stretch of the workflow. The families are a reading aid and a test-organising device; the model loads individual skills, not families.
 
@@ -223,8 +217,6 @@ One skill can support more than one command; the column names the command or cap
 
 ## What the v1.0 additions change
 
-> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
-
 Four capabilities change what a skill is expected to produce, and one changes what a skill may claim.
 
 ### Re-planning produces a comparison artifact
@@ -254,7 +246,7 @@ Telemetry is not a skill's job: events are appended by the plugin, aggregated in
 ### Adding a shipped skill
 
 1. **Check it is a skill.** If the content is persona, tone, or permissions, it belongs in an agent. If it is a deterministic operation, it belongs in a tool. Only sequencing, output shape, and quality bar belong here.
-2. **Create `src/assets/skills/<name>/SKILL.md`.** The directory name and the frontmatter `name` are the same identifier.
+2. **Create `src/assets/opencode/skills/<name>/SKILL.md`.** The directory name and the frontmatter `name` are the same identifier.
 3. **Write the frontmatter.** `name`, a one-line `description` written for selection, and a non-scaffold `status`.
 4. **Write the purpose as a problem statement.** One paragraph on the decision the model is about to get wrong.
 5. **Write ordered, imperative rules.** Each rule one sentence, one idea, including the prohibitions the skill exists to enforce.
@@ -267,7 +259,7 @@ Telemetry is not a skill's job: events are appended by the plugin, aggregated in
 
 A skill the PRD does not name is an extension, not a PRD skill. `prd-atomization`, `tdd-workflow`, and `workflow-gates` are the current extensions. An extension must be labelled as one here, must not be counted toward the PRD's 34, and must still carry real content — the inventory check fails on a scaffold marker wherever the skill came from. Record the reason it exists alongside the entry; an extension with no stated reason is a candidate for deletion at the next review.
 
-The `asset-surface` specification requires the packaged set to be exactly the 34 PRD-named skills with no unlisted extras. Retaining extensions therefore needs an explicit allowance in that check rather than a silent exemption; until that allowance is written, the check as specified and the three extension rows in the inventory above disagree.
+The `asset-surface` specification requires the packaged set to be exactly the 34 PRD-named skills with no unlisted extras. The documentation check carries an explicit allowance for the three extensions (`prd-atomization`, `tdd-workflow`, and `workflow-gates`), so the check and the inventory rows above agree: 34 PRD skills plus 3 declared extensions, 37 in total.
 
 ### A project's own skills
 
@@ -279,21 +271,23 @@ A skill change is content, and content can regress quietly. Review a new or edit
 
 ## Current shipped state
 
-| Area | Released today | Target (v1.0) |
-|---|---|---|
-| Skill delivery | `npx opencode-hyperflow install` copies 16 skill directories into the project's `.opencode/skills/`, each a `SKILL.md` the host discovers | The plugin registers all skills from packaged content at load; the installer writes agents only and no skill directory is created |
-| Skill inventory | 16 skills ship: 13 PRD skills plus the 3 project extensions | 37 skills: the 34 PRD skills plus the same 3 extensions, with the extensions labelled as such |
-| Unshipped PRD skills | 21 PRD skills exist only as stubs under `src/templates/skills/`, a tree that is never shipped and is scheduled for deletion; the 34-skill count is not met | All 21 are written into `src/assets/skills/` and registered with the plugin |
-| Installed-vs-PRD count | The installed bundle's skill count does not match the PRD's 34, and the previous version of this page presented the 16 installed directories as the intended inventory | The documented, registered, and asserted counts agree: 34 PRD skills, 37 entries with extensions |
-| Inventory check | `tests/templates/inventory.test.ts` asserts the stub tree's `status: scaffolded` markers, so a green suite does not mean shipped assets are real | The stub tree and its test are deleted; an inverted check fails on any scaffold marker, missing asset, or extra name |
-| Doctor reporting | Doctor clamps the skill count with `Math.max(counts.skills, 34)` (`src/installer/doctor.ts:192`), so it reports 34 even when 16 directories exist | Doctor reports the release version and the registered skill surface, with no fabricated count |
-| Skill loading surface | Skills are resolved by directory name under `.opencode/skills/`, `.claude/skills/`, and `.agents/skills/` | Skills resolve from packaged definitions registered by the plugin; project-level skill directories are the project's own concern |
-| Plan comparison | `/hf-replan` produces a new plan version; no comparison artifact is written | A deterministic comparison artifact accompanies every re-plan, derived from recorded plan structures, with migration steps |
-| Ablation | Behaviour removal is a string-replacement path with no structural mode | AST-level mutation for TypeScript and JavaScript via the TypeScript compiler API, with the string-patch fallback recorded when used |
-| Browser end-to-end | No browser test slot and no browser gate | A browser E2E slot in the test map, a recorded run, and an optional gate that reports setup-required when unconfigured |
-| Multi-repo | Stack detection and artifacts assume a single repository | A workspace manifest, a `repo` field on tasks, per-repository stack detection and artifacts, and an aggregate report |
-| Release artifacts | `/hf-ship` does not exist, so `SHIP_READY` is unreachable | `/hf-ship` writes release notes, CI configuration, a rollback plan, a migration checklist, and an observability checklist, and never deploys |
-| Telemetry | No telemetry capture or report | Local-only JSONL events, an aggregated summary, and a static report; unmeasurable metrics reported unavailable |
+The package ships the skill surface described above. This table states what is registered and reported today.
+
+| Area | Shipped today |
+|---|---|
+| Skill delivery | The plugin registers all 37 skills from packaged content at load; the installer writes agents only and no skill directory is created |
+| Skill inventory | 37 skills: the 34 PRD skills plus the 3 project extensions, with the extensions labelled as such |
+| PRD skills | All 34 are written into `src/assets/opencode/skills/` and registered with the plugin |
+| Installed-vs-PRD count | The documented, registered, and asserted counts agree: 34 PRD skills, 37 entries with extensions |
+| Inventory check | The stub tree and its test are gone; an inverted check fails on any scaffold marker, missing asset, or extra name |
+| Doctor reporting | Doctor reports the release version and the registered skill surface, with no fabricated count |
+| Skill loading surface | Skills resolve from packaged definitions registered by the plugin; project-level skill directories are the project's own concern |
+| Plan comparison | Every re-plan writes a deterministic comparison artifact derived from recorded plan structures, with migration steps |
+| Ablation | AST-level mutation for TypeScript and JavaScript via the TypeScript compiler API, with the string-patch fallback recorded when used |
+| Browser end-to-end | A browser E2E slot in the test map, a recorded run, and an optional gate that reports setup-required when unconfigured |
+| Multi-repo | A workspace manifest, a `repo` field on tasks, per-repository stack detection and artifacts, and an aggregate report |
+| Release artifacts | `/hf-ship` writes release notes, CI configuration, a rollback plan, a migration checklist, and an observability checklist, and never deploys |
+| Telemetry | Local-only JSONL events, an aggregated summary, and a static report; unmeasurable metrics reported unavailable |
 
 ## See also
 

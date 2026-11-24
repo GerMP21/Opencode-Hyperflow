@@ -1,0 +1,117 @@
+# plugin-host Specification
+
+## Purpose
+
+Defines how the HyperFlow plugin integrates with an OpenCode 2 host: what it registers, what it injects into a session, what it refuses, and how it presents itself to installation and diagnostics. The host integration is the only runtime every other capability depends on.
+
+## Requirements
+
+### Requirement: OpenCode 2 plugin contract
+The package SHALL export a plugin definition that the OpenCode 2 host loads at startup, and MUST NOT rely on the retired V1 plugin signature or V1 hook names. One load SHALL register the plugin's tools, commands, skills, session hooks, and event subscriptions.
+
+#### Scenario: Host loads the plugin
+- **WHEN** the host starts in a project where the HyperFlow package is registered
+- **THEN** the session exposes the HyperFlow tools, commands, and skills, and every hook name the plugin uses is one the OpenCode 2 contract defines
+
+#### Scenario: A V1 implementation is present
+- **WHEN** a plugin implementation declares a V1 signature or V1 hook name
+- **THEN** it is rejected at load time and diagnostics report the plugin as not registered, instead of the session silently exposing zero hooks
+
+### Requirement: Single namespaced tool registry
+Every tool the plugin exposes SHALL be an entry in one registry and SHALL be registered with the host under the HyperFlow tool namespace; the exposed name set MUST contain no duplicates and no tool outside that registry.
+
+#### Scenario: Namespace is inspected
+- **WHEN** the host lists the tools registered by the plugin
+- **THEN** every listed name belongs to the HyperFlow namespace, no name appears twice, and the total equals the number of registry entries
+
+#### Scenario: Two entries claim one name
+- **WHEN** the registry contains two entries with the same tool name
+- **THEN** plugin load fails with a diagnostic naming the duplicated entry rather than registering one of them arbitrarily
+
+### Requirement: Commands registered programmatically
+All HyperFlow slash commands SHALL be registered with the host at plugin load, each with a stable name, a description, and an owning agent, and MUST NOT require command files to be installed into the project.
+
+#### Scenario: Project has no command files
+- **WHEN** the plugin is loaded in a project that contains no installed HyperFlow command files
+- **THEN** all 21 `/hf-*` commands are available in the host command surface
+
+#### Scenario: Command prompt source
+- **WHEN** a registered command is invoked
+- **THEN** its prompt body comes from content packaged with the plugin, not from a file in the user's project
+
+### Requirement: Skills registered from packaged content
+The plugin SHALL register its skills from content packaged with the package, so that a project gains the skill set without copying skill directories, and every registered skill MUST resolve to exactly one packaged definition.
+
+#### Scenario: Skill is available after registration
+- **WHEN** a session requests a skill by its HyperFlow name
+- **THEN** the host resolves it to packaged content and the skill is usable without any project-level skill directory
+
+#### Scenario: Skill reference does not resolve
+- **WHEN** a registered skill name has no corresponding packaged definition
+- **THEN** registration fails with a diagnostic naming the unresolvable skill
+
+### Requirement: Session context injection
+On each session context request the plugin SHALL inject the current workflow phase, the active blockers, and the next legal actions, derived from the project's `.hyperflow/` files, and MUST keep the injected context bounded to those facts rather than embedding raw logs or full artifacts.
+
+#### Scenario: Mid-workflow context
+- **WHEN** a session starts while the project is in a phase with work in progress
+- **THEN** the injected context states the current phase, lists any active blockers, and states the next legal actions
+
+#### Scenario: Blocked project context
+- **WHEN** a session starts while the project phase is BLOCKED
+- **THEN** the injected context names the blocking reasons and states that no advancing action is legal until they are cleared
+
+### Requirement: Permission assertion before destructive operations
+The plugin SHALL require an explicit permission assertion before a destructive operation — file deletion, dependency installation, migration, commit, or edit to security-critical code — and MUST refuse the operation when the assertion is absent or denied.
+
+#### Scenario: Destructive operation without approval
+- **WHEN** an operation deletes files, installs a dependency, runs a migration, or commits without a recorded approval for that kind
+- **THEN** the plugin refuses the operation, the project is unchanged, and the refusal names the missing approval kind
+
+#### Scenario: Destructive operation with approval
+- **WHEN** the same operation is requested after the matching approval kind has been recorded
+- **THEN** the operation proceeds and the approval is cited in the result
+
+### Requirement: Deploy is always denied
+Deploy-shaped operations SHALL be denied in every phase regardless of approval state, because release produces artifacts and instructions only. The plugin MUST refuse to execute deployment or deployment-configuration commands on the user's behalf.
+
+#### Scenario: Ship attempts a deployment
+- **WHEN** any command or tool requests a deploy or deploy-adjacent shell operation, including during the release phase
+- **THEN** the plugin denies it, reports that HyperFlow never deploys, and points to the generated release artifacts instead
+
+#### Scenario: Deploy approved out of band
+- **WHEN** a deployment request arrives even though every other approval has been recorded
+- **THEN** the denial still applies and the refusal is recorded in the audit log
+
+### Requirement: Stable plugin identity
+The plugin SHALL expose an identity that does not change between versions, installs, or projects, and diagnostics SHALL report that identity together with the plugin version and the host contract version it targets.
+
+#### Scenario: Doctor reports identity
+- **WHEN** the user runs the doctor command
+- **THEN** the output includes the stable plugin identity, the installed package version, and the host contract version the plugin targets
+
+#### Scenario: Identity is stable across projects
+- **WHEN** the same package version is installed in two different repositories
+- **THEN** both report the same plugin identity
+
+### Requirement: Teardown releases resources
+When the host unloads or replaces the plugin, the plugin SHALL release every subscription, watcher, timer, and hook it created, and MUST NOT write workflow state during teardown.
+
+#### Scenario: Reload does not duplicate hooks
+- **WHEN** the plugin is unloaded and loaded again within one host process
+- **THEN** each hook, subscription, and command is registered exactly once
+
+#### Scenario: Teardown leaves state untouched
+- **WHEN** the host unloads the plugin
+- **THEN** no `.hyperflow/` file is modified and no background work continues
+
+### Requirement: Installation records the plugins configuration entry
+Installation SHALL record the plugin as a directory entry under the `plugins` configuration key, and SHALL continue to read a legacy `plugin` entry without duplicating the registration.
+
+#### Scenario: Fresh install writes the plugins key
+- **WHEN** the plugin is installed into a project with no existing configuration entry
+- **THEN** the OpenCode configuration gains one `plugins` entry whose path names the installed plugin directory
+
+#### Scenario: Upgrade from a legacy entry
+- **WHEN** the project already carries a legacy `plugin` entry for HyperFlow
+- **THEN** the plugin is loaded once, the configuration gains no duplicate entry, and doctor reports a single registration

@@ -1,8 +1,7 @@
 import { ArtifactRepository } from "../core/artifacts/index.js";
-import { evaluatePermission, permissionPhaseFor, type PermissionInput, type PermissionOperation, type PermissionVerdict } from "../core/permissions.js";
-import { ApprovalKindSchema, type ApprovalKind } from "../core/schemas/index.js";
+import { evaluatePermission, type PermissionOperation, type PermissionVerdict } from "../core/permissions.js";
+import { ApprovalKindSchema, type ApprovalKind, type State } from "../core/schemas/index.js";
 import { hf_has_approval } from "../tools/approvals.js";
-import { permissionModeFor, readActiveChangeWorkflow } from "../workflows/change-workflow.js";
 import type { PluginRuntime } from "./runtime.js";
 
 /**
@@ -181,6 +180,17 @@ export function resolveToolOperation(tool: string, input: unknown): { operation:
   const path = pathOf(input);
   const target = path ?? command ?? "";
 
+  // HyperFlow's own tools are the plugin's surface, not the model's: each one
+  // writes only under `.hyperflow/` (or the release artifacts the release row
+  // allows) and enforces its own preconditions through the kernel. The table
+  // governs what the model may do to the project directly, so these tools are
+  // not application-code edits — except when they carry a command, which is a
+  // shell operation and is judged as one.
+  if (isHyperflowTool(name)) {
+    if (command !== null) return { operation: resolveShellOperation(command), target };
+    return { operation: "read", target };
+  }
+
   if (command !== null && /bash|shell|exec|command|terminal/.test(name)) {
     return { operation: resolveShellOperation(command), target };
   }
@@ -196,6 +206,11 @@ export function resolveToolOperation(tool: string, input: unknown): { operation:
   return null;
 }
 
+/** True when the call names a tool of the HyperFlow plugin namespace. */
+function isHyperflowTool(name: string): boolean {
+  return name.startsWith("hyperflow_") || name.startsWith("hf_");
+}
+
 /** Renders a structured refusal that names the phase, target and blocking rule. */
 export function renderPermissionRefusal(verdict: PermissionVerdict): string {
   const lines = [
@@ -207,9 +222,6 @@ export function renderPermissionRefusal(verdict: PermissionVerdict): string {
   ];
   if (verdict.approvalKind !== null) {
     lines.push(`Missing: ${verdict.approvalKind} approval covering ${verdict.target === "" ? "the operation" : verdict.target}`);
-  }
-  if (verdict.missingPrecondition !== null) {
-    lines.push(`Missing precondition: ${verdict.missingPrecondition}`);
   }
   return lines.join("\n");
 }
@@ -245,8 +257,7 @@ export function createToolGuard(runtime?: PluginRuntime) {
     }
 
     const resolved = resolveToolOperation(input.tool, input.input);
-    if (resolved === null) return;
-    if (resolved.operation === "deploy") throw new Error(DEPLOY_REFUSAL);
+    if (resolved !== null && resolved.operation === "deploy") throw new Error(DEPLOY_REFUSAL);
 
     // Without a runtime there is no project to read. The deploy denial above
     // still applies; everything else is left to the host.
@@ -255,17 +266,40 @@ export function createToolGuard(runtime?: PluginRuntime) {
     const state = await runtime.repository().readState();
     if (state === null) return;
 
-    // An active bugfix or refactor puts its own row of the permission table in
-    // force, with its precondition, unless the workflow is somewhere edits are
-    // never allowed (verification and release stay read-only; BLOCKED stays shut).
-    const mapped = permissionPhaseFor(state.phase);
-    const workflow = mapped === "VERIFICATION" || mapped === "RELEASE" || mapped === "BLOCKED"
-      ? null
-      : await readActiveChangeWorkflow(runtime.root, runtime.repository());
-    const permissionInput: PermissionInput = workflow === null
-      ? { phase: state.phase, operation: resolved.operation, target: resolved.target }
-      : { ...permissionModeFor(workflow), operation: resolved.operation, target: resolved.target };
-    const verdict = evaluatePermission(permissionInput);
+    // A refactor with unapproved behaviour drift must not be completed. The
+    // approval may have been granted after the refactor started, so the grant
+    // is checked here rather than trusting the recorded drift status.
+    if (isCompletionTool(input.tool)) {
+      await refuseUnapprovedRefactorCompletion(runtime, state);
+    }
+
+    if (resolved === null) return;
+
+    // While a bugfix or refactor is active, its precondition decides whether
+    // application code may be edited. The BUGFIX/REFACTOR permission rows carry
+    // the regression-test and characterization-test gates, so the active
+    // workflow's context is what the table must see. Projects with no active
+    // change keep the ordinary phase-table behaviour below.
+    const active = state.activeChange;
+    if (active !== undefined && resolved.operation === "edit-app-code") {
+      const verdict = evaluatePermission({
+        phase: active.mode === "bugfix" ? "BUGFIX" : "REFACTOR",
+        operation: resolved.operation,
+        target: resolved.target,
+        context: active.precondition
+      });
+
+      if (!verdict.allowed) {
+        if (verdict.approvalKind !== null) {
+          const grant = await hf_has_approval({ targetDir: runtime.root, kind: verdict.approvalKind, resource: resolved.target });
+          if (grant.allowed) return;
+        }
+        throw new Error(renderPermissionRefusal(verdict));
+      }
+      return;
+    }
+
+    const verdict = evaluatePermission({ phase: state.phase, operation: resolved.operation, target: resolved.target });
     if (verdict.operation === "deploy") throw new Error(DEPLOY_REFUSAL);
     if (verdict.allowed) return;
 
@@ -276,6 +310,35 @@ export function createToolGuard(runtime?: PluginRuntime) {
 
     throw new Error(renderPermissionRefusal(verdict));
   };
+}
+
+/** True when the host is invoking the task-completion tool. */
+function isCompletionTool(tool: string): boolean {
+  return /hf_complete_task$/.test(tool);
+}
+
+/**
+ * Refuses a refactor completion when behaviour drift is still uncovered by an
+ * approved `refactor-behavior-change` grant, naming every uncovered behaviour.
+ */
+async function refuseUnapprovedRefactorCompletion(runtime: PluginRuntime, state: State): Promise<void> {
+  const active = state.activeChange;
+  if (active === undefined || active.mode !== "refactor") return;
+
+  const unapproved = active.precondition.unapprovedBehaviors ?? [];
+  if (unapproved.length === 0) return;
+
+  const uncovered: string[] = [];
+  for (const behavior of unapproved) {
+    const grant = await hf_has_approval({ targetDir: runtime.root, kind: "refactor-behavior-change", resource: behavior });
+    if (!grant.allowed) uncovered.push(behavior);
+  }
+  if (uncovered.length === 0) return;
+
+  throw new Error(
+    `Refused: the refactor cannot complete because behavior drift is not approved: ${uncovered.join(", ")}. ` +
+      `Request and record a refactor-behavior-change approval naming each changed behavior.`
+  );
 }
 
 /** The artifact repository for a root, used by the hooks. */

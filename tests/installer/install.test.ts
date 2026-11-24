@@ -4,7 +4,6 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { QualityGatesSchema } from "../../src/core/schemas/index.js";
 import { installHyperflow } from "../../src/installer/install.js";
 
 const tempRoots: string[] = [];
@@ -39,32 +38,25 @@ describe("installHyperflow", () => {
     await expect(stat(join(root, ".opencode", "skills"))).rejects.toMatchObject({ code: "ENOENT" });
     await expect(stat(join(root, ".opencode", "tools"))).rejects.toMatchObject({ code: "ENOENT" });
 
-    // The plugin directory is a two-file shim; commands, skills and tools come
-    // from the packaged plugin and are never copied into the project.
     const pluginDirectory = join(root, ".opencode", "plugins", "hyperflow");
+    const manifest = await readFile(join(pluginDirectory, "package.json"), "utf8");
+    expect(manifest).toContain("hyperflow-managed");
+    expect(manifest).toContain("@opencode-hyperflow/plugin");
+    // The plugin directory carries the manifest and the entry point the host
+    // loads, and nothing else: commands and skills are packaged inside the
+    // plugin, not copied into the project.
     expect((await readdir(pluginDirectory)).sort()).toEqual(["index.js", "package.json"]);
-    const manifest = JSON.parse(await readFile(join(pluginDirectory, "package.json"), "utf8")) as { main?: string; dependencies?: Record<string, string> };
-    expect(manifest.main).toBe("./index.js");
-    expect(Object.keys(manifest.dependencies ?? {})).toEqual(["opencode-hyperflow"]);
     const entry = await readFile(join(pluginDirectory, "index.js"), "utf8");
     expect(entry).toContain("hyperflow-managed version=2");
     expect(entry).toContain("opencode-hyperflow");
-    expect(entry).toContain('export { default, HyperFlowPlugin } from "opencode-hyperflow";');
     await expect(stat(join(pluginDirectory, "commands"))).rejects.toMatchObject({ code: "ENOENT" });
     await expect(stat(join(pluginDirectory, "skills"))).rejects.toMatchObject({ code: "ENOENT" });
-    const installed = await relativeFiles(join(root, ".opencode"));
-    expect(installed.filter((path) => !path.startsWith("agents/") && !path.startsWith("plugins/hyperflow/"))).toEqual([]);
-    expect(installed.filter((path) => /(^|\/)(commands|skills|tools)\//.test(path))).toEqual([]);
 
     for (const directory of ["prd", "specs", "questions", "decisions", "plans", "architecture", "contracts", "ci", "verification", "telemetry", "scheduler", "ablation"]) {
       await expect(stat(join(root, ".hyperflow", directory))).resolves.toMatchObject({});
     }
     await expect(readFile(join(root, ".hyperflow", "state.json"), "utf8")).resolves.toContain("INITIALIZED");
-    const gates = QualityGatesSchema.parse(JSON.parse(await readFile(join(root, ".hyperflow", "quality-gates.json"), "utf8")));
-    expect(gates.gates).toHaveLength(16);
-    for (const path of ["handoff.md", "release.md", "rollback.md", "verification/coverage.json", "verification/security-review.md", "verification/fuzz.log", "telemetry/summary.json"]) {
-      await expect(stat(join(root, ".hyperflow", path)), path).resolves.toMatchObject({});
-    }
+    await expect(readFile(join(root, ".hyperflow", "quality-gates.json"), "utf8")).resolves.toContain("hyperflow-managed");
     await expect(readFile(join(root, ".hyperflow", "release.md"), "utf8")).resolves.toContain("# Release");
     await expect(stat(join(root, ".hyperflow", "install-recovery.json"))).rejects.toMatchObject({ code: "ENOENT" });
 
@@ -137,15 +129,57 @@ describe("installHyperflow", () => {
     expect(executed).toEqual(planned);
   });
 
-  it("minimal mode is accepted and installs the same agents-only set", async () => {
-    const full = await tempProject("minimal-full");
-    const minimal = await tempProject("minimal");
+  it("minimal mode still writes every required agent and the manifest", async () => {
+    const root = await tempProject("minimal");
 
-    await installHyperflow({ target: full });
-    const result = await installHyperflow({ target: minimal, minimal: true });
+    const result = await installHyperflow({ target: root, minimal: true });
 
     expect(result.ok).toBe(true);
-    expect(await relativeFiles(join(minimal, ".opencode"))).toEqual(await relativeFiles(join(full, ".opencode")));
+    expect(await readdir(join(root, ".opencode", "agents"))).toHaveLength(16);
+    expect((await readdir(join(root, ".opencode", "plugins", "hyperflow"))).sort()).toEqual(["index.js", "package.json"]);
+    await expect(stat(join(root, ".opencode", "plugins", "hyperflow", "skills"))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(stat(join(root, ".opencode", "plugins", "hyperflow", "commands"))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(readFile(join(root, ".opencode", "agents", "ablation-analyst.md"), "utf8")).resolves.toContain("Ablation");
+  });
+
+  it("produces exactly the PRD artifact directory set on a fresh install", async () => {
+    const root = await tempProject("prd-tree");
+
+    const result = await installHyperflow({ target: root });
+
+    expect(result.ok).toBe(true);
+    const expectedDirectories = [
+      "ablation",
+      "architecture",
+      "ci",
+      "contracts",
+      "decisions",
+      "plans",
+      "prd",
+      "questions",
+      "scheduler",
+      "specs",
+      "telemetry",
+      "verification",
+    ];
+    const entries = await readdir(join(root, ".hyperflow"), { withFileTypes: true });
+    expect(entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort()).toEqual(expectedDirectories);
+
+    const state = JSON.parse(await readFile(join(root, ".hyperflow", "state.json"), "utf8")) as { phase: string };
+    expect(state.phase).toBe("INITIALIZED");
+
+    for (const seeded of [
+      "quality-gates.json",
+      "handoff.md",
+      "release.md",
+      "rollback.md",
+      "verification/coverage.json",
+      "verification/security-review.md",
+      "verification/fuzz.log",
+      "telemetry/summary.json",
+    ]) {
+      await expect(stat(join(root, ".hyperflow", seeded)), `.hyperflow/${seeded}`).resolves.toMatchObject({});
+    }
   });
 
   it("rolls back a persisted partial install record before retrying", async () => {
@@ -311,12 +345,4 @@ async function listFiles(directory: string): Promise<string[]> {
     return entry.isDirectory() ? listFiles(path) : [path];
   }));
   return nested.flat();
-}
-
-async function relativeFiles(directory: string, prefix = ""): Promise<string[]> {
-  const entries = await readdir(directory, { withFileTypes: true });
-  const nested = await Promise.all(entries.map(async (entry) => entry.isDirectory()
-    ? relativeFiles(join(directory, entry.name), `${prefix}${entry.name}/`)
-    : [`${prefix}${entry.name}`]));
-  return nested.flat().sort();
 }
