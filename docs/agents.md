@@ -635,6 +635,6 @@ The package ships the system described above. This table states what is installe
 - [Skills](skills.md) — the 34 packaged skills agents load while they work.
 - [Tools](tools.md) — the deterministic `hf_*` tools agents call, with their argument and result shapes.
 - [Workflow schema](schemas.md) — the 21 phases, the state file, and the artifact schemas agents write against.
-- [Architecture](../ARCHITECTURE.md) — the layering, the host seam, and why the kernel is the only phase writer.
+- [Architecture](architecture.md) — the layering, the host seam, and why the kernel is the only phase writer.
 - [Change plan: v1-parity-opencode-2](../openspec/changes/v1-parity-opencode-2/proposal.md) — the scope, decisions and task breakdown this page is written against.
 - [Troubleshooting](troubleshooting.md) — what to check when a command refuses to run or an agent produces nothing.

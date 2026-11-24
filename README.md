@@ -205,8 +205,7 @@ The test suite runs headless — no host required. Host-dependent behaviour is t
 
 | Page | Covers |
 |---|---|
-| [ARCHITECTURE.md](ARCHITECTURE.md) | How the system is put together and why |
-| [docs/architecture.md](docs/architecture.md) | Layers, execution model, data flow, directory layout |
+| [docs/architecture.md](docs/architecture.md) | How the system is put together and why: layers, execution model, data flow, directory layout, multi-repository workspaces |
 | [docs/commands.md](docs/commands.md) | The 21 commands in detail |
 | [docs/agents.md](docs/agents.md) | The 16 agents |
 | [docs/skills.md](docs/skills.md) | The 34 skills and 3 extensions |

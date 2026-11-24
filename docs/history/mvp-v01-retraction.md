@@ -56,6 +56,6 @@ Both are now addressed structurally: the v1.0 plan replaces the stub tree with o
 
 ## See also
 
-- [README.md](README.md) — the current state of the project, and the gap to the target
-- [ARCHITECTURE.md](ARCHITECTURE.md) — the architecture as it will be
-- [openspec/changes/v1-parity-opencode-2/proposal.md](openspec/changes/v1-parity-opencode-2/proposal.md) — what the v1.0 change covers, and the sixteen decisions behind it
+- [README.md](../../README.md) — the current state of the project, and the gap to the target
+- [architecture.md](../architecture.md) — the architecture as it will be
+- [openspec/changes/v1-parity-opencode-2/proposal.md](../../openspec/changes/v1-parity-opencode-2/proposal.md) — what the v1.0 change covers, and the sixteen decisions behind it

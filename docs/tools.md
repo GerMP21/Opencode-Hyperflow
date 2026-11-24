@@ -666,7 +666,7 @@ The package ships the tool surface described above: one registry of 42 entries, 
 ## See also
 
 - [Command Reference](commands.md) — the 21 `/hf-*` commands that call these tools, their preconditions, and the artifacts each produces.
-- [Architecture](../ARCHITECTURE.md) — the tool registry, the host seam, and why the kernel is the only phase writer.
+- [Architecture](architecture.md) — the tool registry, the host seam, and why the kernel is the only phase writer.
 - [State and artifact schemas](schemas.md) — the field-level contracts for state, tasks, gates, test map, telemetry, and scheduler records referenced here.
 - [Agents](agents.md) — the 16 installed agents, and the difference between an agent's judgement and a tool's execution.
 - [Skills](skills.md) — the packaged techniques the model applies between tool calls, including test writing and failure compression.
