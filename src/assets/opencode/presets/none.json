@@ -1,0 +1,5 @@
+{
+  "name": "none",
+  "description": "Remove HyperFlow's model assignments and let the host resolve each agent.",
+  "agents": {}
+}

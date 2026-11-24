@@ -59,6 +59,23 @@ describe("uninstall", () => {
     expect(remaining).toEqual(["ablation-analyst.md"]);
   });
 
+  it("removes owned agent models and keeps user overrides", async () => {
+    const root = await tempProject("models");
+    await installHyperflow({ target: root });
+    const configPath = join(root, "opencode.json");
+    const config = JSON.parse(await readFile(configPath, "utf8")) as { agents: Record<string, { model: string }> };
+    config.agents["build-engineer"]!.model = "opencode-go/kimi-k3.1-pro";
+    await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
+
+    const result = await uninstall({ target: root });
+
+    expect(result.ok, result.errors.join("; ")).toBe(true);
+    const after = JSON.parse(await readFile(configPath, "utf8")) as { agents?: Record<string, { model?: string }> };
+    expect(after.agents?.["build-engineer"]?.model).toBe("opencode-go/kimi-k3.1-pro");
+    expect(after.agents?.["docs-librarian"]).toBeUndefined();
+    await expect(stat(join(root, ".hyperflow", "agent-models.json"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   it("is a no-op on a project that has no HyperFlow files", async () => {
     const root = await tempProject("clean");
     const result = await uninstall({ target: root });

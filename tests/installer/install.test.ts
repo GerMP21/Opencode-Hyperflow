@@ -32,7 +32,7 @@ describe("installHyperflow", () => {
     expect(agents).toHaveLength(16);
     for (const agent of agents) {
       const content = await readFile(join(root, ".opencode", "agents", agent), "utf8");
-      expect(content).toContain("hyperflow-managed version=1");
+      expect(content).toContain("hyperflow-managed version=2");
     }
 
     await expect(stat(join(root, ".opencode", "commands"))).rejects.toMatchObject({ code: "ENOENT" });
@@ -46,7 +46,12 @@ describe("installHyperflow", () => {
     const manifest = JSON.parse(await readFile(join(pluginDirectory, "package.json"), "utf8")) as { main?: string; dependencies?: Record<string, string> };
     expect(manifest.main).toBe("./index.js");
     expect(Object.keys(manifest.dependencies ?? {})).toEqual(["opencode-hyperflow"]);
-    await expect(readFile(join(pluginDirectory, "index.js"), "utf8")).resolves.toContain('export { default, HyperFlowPlugin } from "opencode-hyperflow";');
+    const entry = await readFile(join(pluginDirectory, "index.js"), "utf8");
+    expect(entry).toContain("hyperflow-managed version=2");
+    expect(entry).toContain("opencode-hyperflow");
+    expect(entry).toContain('export { default, HyperFlowPlugin } from "opencode-hyperflow";');
+    await expect(stat(join(pluginDirectory, "commands"))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(stat(join(pluginDirectory, "skills"))).rejects.toMatchObject({ code: "ENOENT" });
     const installed = await relativeFiles(join(root, ".opencode"));
     expect(installed.filter((path) => !path.startsWith("agents/") && !path.startsWith("plugins/hyperflow/"))).toEqual([]);
     expect(installed.filter((path) => /(^|\/)(commands|skills|tools)\//.test(path))).toEqual([]);
@@ -107,7 +112,7 @@ describe("installHyperflow", () => {
     const backup = result.actions.find((action) => action.type === "backup" && action.path === userFile);
     expect(backup?.backupPath).toBeDefined();
     await expect(readFile(backup?.backupPath ?? "", "utf8")).resolves.toBe("# user file\n");
-    await expect(readFile(userFile, "utf8")).resolves.toContain("hyperflow-managed version=1");
+    await expect(readFile(userFile, "utf8")).resolves.toContain("hyperflow-managed version=2");
   });
 
   it("writes nothing during a dry run, and the reported plan matches execution", async () => {
@@ -118,6 +123,7 @@ describe("installHyperflow", () => {
 
     expect(dryRun.ok).toBe(true);
     expect(dryRun.actions).toContainEqual(expect.objectContaining({ type: "create-directory", reason: "missing" }));
+    expect(Object.keys(dryRun.agentModels)).toHaveLength(16);
     await expect(stat(join(root, ".opencode"))).rejects.toMatchObject({ code: "ENOENT" });
     await expect(stat(join(root, ".hyperflow"))).rejects.toMatchObject({ code: "ENOENT" });
     await expect(stat(join(root, "opencode.json"))).rejects.toMatchObject({ code: "ENOENT" });
@@ -164,7 +170,122 @@ describe("installHyperflow", () => {
 
     expect(result.ok).toBe(true);
     expect(result.actions).toContainEqual(expect.objectContaining({ type: "rollback", reason: "created-file" }));
-    await expect(readFile(partialFile, "utf8")).resolves.toContain("hyperflow-managed version=1");
+    await expect(readFile(partialFile, "utf8")).resolves.toContain("hyperflow-managed version=2");
+  });
+
+  it("writes preset models to the host configuration and records ownership", async () => {
+    const root = await tempProject("preset-default");
+
+    const result = await installHyperflow({ target: root });
+
+    expect(result.ok).toBe(true);
+    expect(result.preset).toBe("opencode-go");
+    const config = JSON.parse(await readFile(join(root, "opencode.json"), "utf8")) as {
+      agents?: Record<string, { model?: string }>;
+    };
+    expect(config.agents?.["build-engineer"]?.model).toBe("opencode-go/deepseek-v4.1-flash#high");
+    const record = JSON.parse(await readFile(join(root, ".hyperflow", "agent-models.json"), "utf8")) as {
+      preset: string;
+      agents: Record<string, unknown>;
+    };
+    expect(record.preset).toBe("opencode-go");
+    expect(Object.keys(record.agents)).toHaveLength(16);
+    const agent = await readFile(join(root, ".opencode", "agents", "build-engineer.md"), "utf8");
+    expect(agent).not.toMatch(/^model:/m);
+  });
+
+  it("keeps an existing config model on the first install", async () => {
+    const root = await tempProject("first-run-override");
+    await writeFile(
+      join(root, "opencode.json"),
+      `${JSON.stringify({ agents: { "build-engineer": { model: "opencode-go/kimi-k3.1-pro" } } }, null, 2)}\n`,
+      "utf8",
+    );
+
+    const result = await installHyperflow({ target: root });
+
+    expect(result.ok).toBe(true);
+    const config = JSON.parse(await readFile(join(root, "opencode.json"), "utf8")) as {
+      agents: Record<string, { model: string }>;
+    };
+    expect(config.agents["build-engineer"]!.model).toBe("opencode-go/kimi-k3.1-pro");
+    expect(config.agents["docs-librarian"]!.model).toBe("opencode-go/minimax-m3.1-flash#low");
+    const record = JSON.parse(await readFile(join(root, ".hyperflow", "agent-models.json"), "utf8")) as {
+      agents: Record<string, unknown>;
+    };
+    expect(record.agents["build-engineer"]).toBeUndefined();
+  });
+
+  it("preserves a user override and updates owned values when the preset changes", async () => {
+    const root = await tempProject("preset-switch");
+    await installHyperflow({ target: root });
+    const configPath = join(root, "opencode.json");
+    const original = JSON.parse(await readFile(configPath, "utf8")) as { agents: Record<string, { model: string }> };
+    original.agents["build-engineer"]!.model = "opencode-go/kimi-k3.1-pro";
+    await writeFile(configPath, `${JSON.stringify(original, null, 2)}\n`, "utf8");
+
+    const result = await installHyperflow({ target: root, preset: "free" });
+
+    expect(result.ok, result.errors.join("; ")).toBe(true);
+    const after = JSON.parse(await readFile(configPath, "utf8")) as { agents: Record<string, { model: string }> };
+    expect(after.agents["build-engineer"]!.model).toBe("opencode-go/kimi-k3.1-pro");
+    expect(after.agents["docs-librarian"]!.model).toBe("opencode-go/hy4-flash-free#none");
+  });
+
+  it("removes owned models for the none preset and keeps user overrides", async () => {
+    const root = await tempProject("preset-none");
+    await installHyperflow({ target: root });
+    const configPath = join(root, "opencode.json");
+    const original = JSON.parse(await readFile(configPath, "utf8")) as { agents: Record<string, { model: string }> };
+    original.agents["build-engineer"]!.model = "opencode-go/kimi-k3.1-pro";
+    await writeFile(configPath, `${JSON.stringify(original, null, 2)}\n`, "utf8");
+
+    const result = await installHyperflow({ target: root, preset: "none" });
+
+    expect(result.ok).toBe(true);
+    const after = JSON.parse(await readFile(configPath, "utf8")) as { agents: Record<string, { model: string }> };
+    expect(after.agents["build-engineer"]!.model).toBe("opencode-go/kimi-k3.1-pro");
+    expect(after.agents["docs-librarian"]).toBeUndefined();
+    const record = JSON.parse(await readFile(join(root, ".hyperflow", "agent-models.json"), "utf8")) as {
+      preset: string;
+      agents: Record<string, unknown>;
+    };
+    expect(record.preset).toBe("none");
+    expect(record.agents).toEqual({});
+  });
+
+  it("preserves a hand-edited agent file and stages the incoming version", async () => {
+    const root = await tempProject("edited-agent");
+    await installHyperflow({ target: root });
+    const agentPath = join(root, ".opencode", "agents", "build-engineer.md");
+    const edited = `${await readFile(agentPath, "utf8")}\nProject note.\n`;
+    await writeFile(agentPath, edited, "utf8");
+
+    const result = await installHyperflow({ target: root });
+
+    expect(result.ok).toBe(true);
+    expect(result.actions).toContainEqual(expect.objectContaining({
+      type: "edited",
+      path: ".opencode/agents/build-engineer.md",
+      stagedPath: ".opencode/agents/build-engineer.md.new",
+    }));
+    await expect(readFile(agentPath, "utf8")).resolves.toBe(edited);
+    await expect(readFile(`${agentPath}.new`, "utf8")).resolves.toContain("Build Engineer");
+
+    const forced = await installHyperflow({ target: root, force: true });
+
+    expect(forced.ok).toBe(true);
+    await expect(readFile(agentPath, "utf8")).resolves.not.toContain("Project note.");
+  });
+
+  it("rejects an unknown preset before writing anything", async () => {
+    const root = await tempProject("unknown-preset");
+
+    const result = await installHyperflow({ target: root, preset: "nope" });
+
+    expect(result.ok).toBe(false);
+    expect(result.errors.join(" ")).toContain("Unknown preset");
+    await expect(stat(join(root, ".opencode"))).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("refuses symlinked managed directories", async () => {

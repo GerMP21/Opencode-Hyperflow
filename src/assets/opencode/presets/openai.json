@@ -1,0 +1,22 @@
+{
+  "name": "openai",
+  "description": "OpenAI models, tuned per agent role.",
+  "agents": {
+    "hyper-conductor": { "model": "openai/gpt-6.1-sol", "variant": "medium" },
+    "spec-architect": { "model": "openai/gpt-6.1-sol", "variant": "high" },
+    "prd-ingestor": { "model": "openai/gpt-6-luna" },
+    "planning-master": { "model": "openai/gpt-6.1-sol", "variant": "high" },
+    "task-slicer": { "model": "openai/gpt-6-luna" },
+    "bdd-writer": { "model": "openai/gpt-6-luna" },
+    "test-strategist": { "model": "openai/gpt-6.1-sol", "variant": "high" },
+    "build-engineer": { "model": "openai/gpt-6.1-sol", "variant": "low" },
+    "review-sentinel": { "model": "openai/gpt-6-astra" },
+    "security-auditor": { "model": "openai/gpt-6-astra" },
+    "fuzz-smith": { "model": "openai/gpt-6-luna" },
+    "ablation-analyst": { "model": "openai/gpt-6-luna" },
+    "product-interviewer": { "model": "openai/gpt-6.1-sol", "variant": "medium" },
+    "docs-librarian": { "model": "openai/gpt-6-luna" },
+    "release-guardian": { "model": "openai/gpt-6-astra" },
+    "context-steward": { "model": "openai/gpt-6-luna" }
+  }
+}

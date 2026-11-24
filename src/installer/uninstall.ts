@@ -3,7 +3,9 @@ import { basename, dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 
 import { managedVersion } from "./conflict-policy.js";
-import { planPluginRemoval, writePluginRemoval } from "./config-merge.js";
+import { AGENT_MODELS_PATH, readAgentModelRecord } from "./agent-models.js";
+import { inspectAgentModels, planAgentModels, planPluginRemoval, writeAgentModels, writePluginRemoval } from "./config-merge.js";
+import { composeModelReference } from "./presets.js";
 import { renderTemplateAssets } from "./template-renderer.js";
 
 export interface UninstallOptions {
@@ -20,6 +22,8 @@ export interface UninstallResult {
   backupsKept: number;
   /** HyperFlow registrations removed from the OpenCode configuration. */
   configRemoved: number;
+  /** Agent model values removed from the OpenCode configuration. */
+  agentModelsRemoved: number;
   removedPaths: string[];
   preservedPaths: string[];
   errors: string[];
@@ -37,6 +41,7 @@ export async function uninstall(options: UninstallOptions = {}): Promise<Uninsta
     filesRemoved: 0,
     backupsKept: 0,
     configRemoved: 0,
+    agentModelsRemoved: 0,
     removedPaths: [],
     preservedPaths: [],
     errors: [],
@@ -60,6 +65,10 @@ export async function uninstall(options: UninstallOptions = {}): Promise<Uninsta
       } catch (error) {
         result.errors.push(`Failed to remove ${asset.path}: ${messageOf(error)}`);
       }
+
+      // A staged update from a preserved hand-edited file is installer output
+      // too; leaving it behind would look like a half-finished uninstall.
+      await rm(`${targetPath}.new`, { force: true }).catch(() => undefined);
     }
 
     if (!keepBackups) {
@@ -72,6 +81,26 @@ export async function uninstall(options: UninstallOptions = {}): Promise<Uninsta
     if (configPlan.changed) {
       await writePluginRemoval(configPlan);
       result.configRemoved = configPlan.removed;
+    }
+
+    const record = await readAgentModelRecord(target);
+    if (record !== null) {
+      const current = (await inspectAgentModels(target)).models;
+      const desired: Record<string, string | null> = {};
+      for (const [agent, entry] of Object.entries(record.agents)) {
+        if (current[agent] === composeModelReference(entry)) {
+          desired[agent] = null;
+        }
+      }
+      if (Object.keys(desired).length > 0) {
+        const modelPlan = await planAgentModels(target, desired);
+        if (modelPlan.changed) {
+          await writeAgentModels(modelPlan);
+          result.agentModelsRemoved = Object.keys(desired).length;
+        }
+      }
+      await rm(join(target, AGENT_MODELS_PATH), { force: true });
+      result.removedPaths.push(AGENT_MODELS_PATH);
     }
 
     result.ok = result.errors.length === 0;

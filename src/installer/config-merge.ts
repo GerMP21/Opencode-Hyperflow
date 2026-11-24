@@ -75,6 +75,8 @@ interface RootObject {
   properties: PropertySpan[];
 }
 
+type ObjectSpan = RootObject;
+
 interface ElementSpan {
   start: number;
   end: number;
@@ -333,11 +335,282 @@ export function planRemovalText(text: string): { after: string; removed: number;
 }
 
 // ---------------------------------------------------------------------------
+// Agent model assignment
+// ---------------------------------------------------------------------------
+
+export interface AgentModelsInspection {
+  configPath: string | null;
+  models: Record<string, string>;
+}
+
+export interface AgentModelPlan {
+  configPath: string;
+  before: string | null;
+  after: string;
+  changed: boolean;
+}
+
+/** Accepts a model string or the expanded `{ providerID, model, variant }` form. */
+export function normalizeModelReference(value: unknown): string | null {
+  if (typeof value === "string" && value.trim() !== "") {
+    return value;
+  }
+  if (typeof value === "object" && value !== null) {
+    const record = value as Record<string, unknown>;
+    if (typeof record.providerID === "string" && typeof record.model === "string") {
+      const base = `${record.providerID}/${record.model}`;
+      return typeof record.variant === "string" ? `${base}#${record.variant}` : base;
+    }
+  }
+  return null;
+}
+
+export function inspectAgentModelsText(text: string): Record<string, string> {
+  const root = scanRootObject(text);
+  if (root === null) {
+    return {};
+  }
+  const agentsProperty = root.properties.find((property) => property.key === "agents");
+  if (agentsProperty === undefined) {
+    return {};
+  }
+  const agentsObject = scanObjectAt(text, agentsProperty.valueStart);
+  if (agentsObject === null) {
+    return {};
+  }
+  const models: Record<string, string> = {};
+  for (const property of agentsObject.properties) {
+    const agentObject = scanObjectAt(text, property.valueStart);
+    if (agentObject === null) {
+      continue;
+    }
+    const modelProperty = agentObject.properties.find((entry) => entry.key === "model");
+    if (modelProperty === undefined) {
+      continue;
+    }
+    const normalized = normalizeModelReference(parsePropertyValue(text, modelProperty));
+    if (normalized !== null) {
+      models[property.key] = normalized;
+    }
+  }
+  return models;
+}
+
+export async function inspectAgentModels(root: string): Promise<AgentModelsInspection> {
+  const configPath = await findOpenCodeConfig(root);
+  if (configPath === null) {
+    return { configPath: null, models: {} };
+  }
+  return { configPath, models: inspectAgentModelsText(await readFile(configPath, "utf8")) };
+}
+
+export async function planAgentModels(root: string, desired: Record<string, string | null>): Promise<AgentModelPlan> {
+  const existing = await findOpenCodeConfig(root);
+  const configPath = existing ?? defaultConfigPath(root);
+  const before = existing === null ? null : await readFile(existing, "utf8");
+  const planned = planAgentModelsText(before, desired);
+  return { configPath, before, after: planned.after, changed: planned.changed };
+}
+
+export async function writeAgentModels(plan: AgentModelPlan): Promise<void> {
+  if (!plan.changed) {
+    return;
+  }
+  await mkdir(dirname(plan.configPath), { recursive: true });
+  await writeFile(plan.configPath, plan.after, "utf8");
+}
+
+export function planAgentModelsText(
+  text: string | null,
+  desired: Record<string, string | null>,
+): { after: string; changed: boolean } {
+  const entries = Object.entries(desired);
+  const hasWrites = entries.some(([, value]) => value !== null);
+
+  if (text === null || text.trim() === "") {
+    if (!hasWrites) {
+      return { after: text ?? "", changed: false };
+    }
+    return { after: `${JSON.stringify({ agents: agentObjects(entries) }, null, 2)}\n`, changed: true };
+  }
+
+  const root = scanRootObject(text);
+  if (root === null) {
+    throw new Error("OpenCode configuration is not a JSON object; refusing to rewrite it");
+  }
+
+  const edits: Edit[] = [];
+  const agentsProperty = root.properties.find((property) => property.key === "agents");
+  if (agentsProperty === undefined) {
+    if (!hasWrites) {
+      return { after: text, changed: false };
+    }
+    const indent = root.properties.length > 0 ? indentOfLineAt(text, root.properties[0]!.start) : "  ";
+    const propertyText = `"agents": ${indentBlock(JSON.stringify(agentObjects(entries), null, 2), indent)}`;
+    edits.push(insertPropertiesEdit(text, root, [propertyText], indent, ""));
+    const after = applyEdits(text, edits);
+    validateEdit(text, after);
+    return { after, changed: after !== text };
+  }
+
+  const agentsObject = scanObjectAt(text, agentsProperty.valueStart);
+  if (agentsObject === null) {
+    throw new Error('The OpenCode "agents" value is not an object');
+  }
+
+  const agentInsertions: string[] = [];
+  const agentRemovals: PropertySpan[] = [];
+  for (const [agent, value] of entries) {
+    if (value === null) {
+      const agentProperty = agentsObject.properties.find((property) => property.key === agent);
+      if (agentProperty === undefined) {
+        continue;
+      }
+      const agentObject = scanObjectAt(text, agentProperty.valueStart);
+      if (agentObject === null) {
+        continue;
+      }
+      const modelProperty = agentObject.properties.find((property) => property.key === "model");
+      if (modelProperty === undefined) {
+        continue;
+      }
+      if (agentObject.properties.length === 1) {
+        agentRemovals.push(agentProperty);
+      } else {
+        edits.push(...removePropertiesFrom(agentObject, [modelProperty]));
+      }
+      continue;
+    }
+    setAgentModel(text, agentsObject, agent, value, edits, agentInsertions);
+  }
+  edits.push(...removePropertiesFrom(agentsObject, agentRemovals));
+  if (agentInsertions.length > 0) {
+    const indent = agentsObject.properties.length > 0
+      ? indentOfLineAt(text, agentsObject.properties[0]!.start)
+      : `${indentOfLineAt(text, agentsObject.open)}  `;
+    edits.push(insertPropertiesEdit(text, agentsObject, agentInsertions, indent, indentOfLineAt(text, agentsObject.open)));
+  }
+
+  if (edits.length === 0) {
+    return { after: text, changed: false };
+  }
+  const after = applyEdits(text, edits);
+  validateEdit(text, after);
+  return { after, changed: after !== text };
+}
+
+function agentObjects(entries: Array<[string, string | null]>): Record<string, { model: string }> {
+  const agents: Record<string, { model: string }> = {};
+  for (const [agent, value] of entries) {
+    if (value !== null) {
+      agents[agent] = { model: value };
+    }
+  }
+  return agents;
+}
+
+function parsePropertyValue(text: string, property: PropertySpan): unknown {
+  try {
+    return JSON.parse(text.slice(property.valueStart, property.valueEnd)) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+function setAgentModel(
+  text: string,
+  agentsObject: ObjectSpan,
+  agent: string,
+  model: string,
+  edits: Edit[],
+  insertions: string[],
+): void {
+  const agentProperty = agentsObject.properties.find((property) => property.key === agent);
+  const entryText = `{ "model": ${JSON.stringify(model)} }`;
+  if (agentProperty === undefined) {
+    insertions.push(`"${agent}": ${entryText}`);
+    return;
+  }
+  const agentObject = scanObjectAt(text, agentProperty.valueStart);
+  if (agentObject === null) {
+    edits.push({ start: agentProperty.valueStart, end: agentProperty.valueEnd, replacement: entryText });
+    return;
+  }
+  const modelProperty = agentObject.properties.find((property) => property.key === "model");
+  if (modelProperty === undefined) {
+    const indent = agentObject.properties.length > 0
+      ? indentOfLineAt(text, agentObject.properties[0]!.start)
+      : `${indentOfLineAt(text, agentObject.open)}  `;
+    edits.push(insertPropertiesEdit(text, agentObject, [`"model": ${JSON.stringify(model)}`], indent, indentOfLineAt(text, agentObject.open)));
+    return;
+  }
+  if (text.slice(modelProperty.valueStart, modelProperty.valueEnd) !== JSON.stringify(model)) {
+    edits.push({ start: modelProperty.valueStart, end: modelProperty.valueEnd, replacement: JSON.stringify(model) });
+  }
+}
+
+function removePropertiesFrom(object: ObjectSpan, properties: readonly PropertySpan[]): Edit[] {
+  const indices = properties
+    .map((property) => object.properties.indexOf(property))
+    .filter((index) => index >= 0)
+    .sort((left, right) => left - right);
+  if (indices.length === 0) {
+    return [];
+  }
+  if (indices.length === object.properties.length) {
+    return [{ start: object.open + 1, end: object.close, replacement: "" }];
+  }
+
+  const edits: Edit[] = [];
+  let cursor = 0;
+  while (cursor < indices.length) {
+    const start = indices[cursor]!;
+    let end = start;
+    while (cursor + 1 < indices.length && indices[cursor + 1] === end + 1) {
+      cursor += 1;
+      end = indices[cursor]!;
+    }
+    if (end === object.properties.length - 1) {
+      edits.push({ start: object.properties[start - 1]!.valueEnd, end: object.properties[end]!.valueEnd, replacement: "" });
+    } else {
+      edits.push({ start: object.properties[start]!.start, end: object.properties[end + 1]!.start, replacement: "" });
+    }
+    cursor += 1;
+  }
+  return edits;
+}
+
+function insertPropertiesEdit(
+  text: string,
+  object: ObjectSpan,
+  propertyTexts: readonly string[],
+  indent: string,
+  closeIndent: string,
+): Edit {
+  if (object.properties.length === 0) {
+    const body = propertyTexts.join(`,\n${indent}`);
+    return { start: object.open + 1, end: object.close, replacement: `\n${indent}${body}\n${closeIndent}` };
+  }
+  const last = object.properties[object.properties.length - 1]!;
+  const between = text.slice(last.valueEnd, object.close);
+  const separator = between.includes("\n") ? `\n${indent}` : " ";
+  return { start: last.valueEnd, end: last.valueEnd, replacement: `,${separator}${propertyTexts.join(`,${separator}`)}` };
+}
+
+function indentBlock(text: string, indent: string): string {
+  return text.split("\n").map((line, index) => (index === 0 ? line : `${indent}${line}`)).join("\n");
+}
+
+// ---------------------------------------------------------------------------
 // Scanning
 // ---------------------------------------------------------------------------
 
 function scanRootObject(text: string): RootObject | null {
-  const start = skipWhitespaceAndComments(text, 0);
+  return scanObjectAt(text, 0);
+}
+
+function scanObjectAt(text: string, from: number): ObjectSpan | null {
+  const start = skipWhitespaceAndComments(text, from);
   if (text[start] !== "{") {
     return null;
   }
@@ -555,12 +828,16 @@ function removeElementEdit(elements: readonly ElementSpan[], index: number): Edi
 }
 
 function removePropertyEdit(root: RootObject, property: PropertySpan): Edit {
-  const index = root.properties.indexOf(property);
-  if (index < root.properties.length - 1) {
-    return { start: property.start, end: root.properties[index + 1]!.start, replacement: "" };
+  return removePropertyFrom(root, property);
+}
+
+function removePropertyFrom(object: ObjectSpan, property: PropertySpan): Edit {
+  const index = object.properties.indexOf(property);
+  if (index < object.properties.length - 1) {
+    return { start: property.start, end: object.properties[index + 1]!.start, replacement: "" };
   }
   if (index > 0) {
-    return { start: root.properties[index - 1]!.valueEnd, end: property.valueEnd, replacement: "" };
+    return { start: object.properties[index - 1]!.valueEnd, end: property.valueEnd, replacement: "" };
   }
   return { start: property.start, end: property.valueEnd, replacement: "" };
 }

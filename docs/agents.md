@@ -43,6 +43,14 @@ The frontmatter contract is fixed:
 
 The prompt body carries the role, the sequence of work, the artifacts to write, and the prohibition list. A body that only restates its title is a stub and is rejected by the inventory check.
 
+Agent files do not carry a model. The model is a host-configuration concern:
+the installer writes `agents.<name>.model` to `opencode.json` from the selected
+preset (`opencode-go` by default), and the agent file stays model-free so a user
+override in the configuration is not shadowed by the file. The preset keeps a
+variant as a separate field and the installer composes the host reference
+(`provider/model#variant`). See the model presets section of the README for
+selection, override, and edit-preservation behavior.
+
 ### What an agent is not
 
 - **Not a program.** An agent has no executable code, no entry point and no lifecycle of its own. The deterministic work — running tests, writing files, checking gates — is done by `hf_*` tools and by the plugin.

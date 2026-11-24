@@ -12,6 +12,13 @@ export function writeDoctorText(result: DoctorResult): void {
       `${formatCount(result.assetCounts.tools)} tools, ` +
       `${formatCount(result.assetCounts.plugins)} plugin directories\n`,
   );
+  if (result.agentModels.length > 0) {
+    process.stdout.write("Agent models:\n");
+    for (const entry of result.agentModels) {
+      const edited = entry.edited ? " (edited)" : "";
+      process.stdout.write(`  ${entry.agent.padEnd(20)} ${entry.model ?? "inherit"} [${entry.source}]${edited}\n`);
+    }
+  }
   for (const check of result.checks) {
     const icon = check.severity === "pass" ? "✅" : check.severity === "warn" ? "⚠️" : "❌";
     process.stdout.write(`${icon} ${check.code}: ${check.message}\n`);

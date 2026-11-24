@@ -1,0 +1,22 @@
+{
+  "name": "opencode-go",
+  "description": "OpenCode Go subscription models, tuned per agent role.",
+  "agents": {
+    "hyper-conductor": { "model": "opencode-go/qwen4-max", "variant": "high" },
+    "spec-architect": { "model": "opencode-go/kimi-k3.1-pro", "variant": "high" },
+    "prd-ingestor": { "model": "opencode-go/deepseek-v4.1-flash", "variant": "high" },
+    "planning-master": { "model": "opencode-go/qwen4-max", "variant": "high" },
+    "task-slicer": { "model": "opencode-go/deepseek-v4.1-flash", "variant": "low" },
+    "bdd-writer": { "model": "opencode-go/deepseek-v4.1-flash", "variant": "low" },
+    "test-strategist": { "model": "opencode-go/glm-5.3", "variant": "high" },
+    "build-engineer": { "model": "opencode-go/deepseek-v4.1-flash", "variant": "high" },
+    "review-sentinel": { "model": "opencode-go/deepseek-v4-pro", "variant": "high" },
+    "security-auditor": { "model": "opencode-go/deepseek-v4-pro", "variant": "max" },
+    "fuzz-smith": { "model": "opencode-go/deepseek-v4.1-flash", "variant": "high" },
+    "ablation-analyst": { "model": "opencode-go/deepseek-v4.1-flash", "variant": "low" },
+    "product-interviewer": { "model": "opencode-go/qwen4-max", "variant": "low" },
+    "docs-librarian": { "model": "opencode-go/minimax-m3.1-flash", "variant": "low" },
+    "release-guardian": { "model": "opencode-go/glm-5.3", "variant": "high" },
+    "context-steward": { "model": "opencode-go/minimax-m3.1-flash", "variant": "low" }
+  }
+}

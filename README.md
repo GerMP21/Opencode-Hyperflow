@@ -55,16 +55,18 @@ The package is a project dependency because the plugin folder the installer writ
 The installer:
 
 1. Writes the 16 agent files to `.opencode/agents/`.
-2. Writes the plugin folder `.opencode/plugins/hyperflow/` — two files: a `package.json` that depends on `opencode-hyperflow`, and an `index.js` that re-exports its plugin.
-3. Registers that folder in your `opencode.json` under the `plugins` key, as a directory entry.
-4. Creates the `.hyperflow/` artifact tree, including a `quality-gates.json` that lists all 16 gates as pending.
-5. Never overwrites anything without a backup or an explicit `--force`.
+2. Writes each agent's model to `agents.<name>.model` in your `opencode.json` (see [Model presets](#model-presets)).
+3. Writes the plugin folder `.opencode/plugins/hyperflow/` — two files: a `package.json` that depends on `opencode-hyperflow`, and an `index.js` that re-exports its plugin.
+4. Registers that folder in your `opencode.json` under the `plugins` key, as a directory entry.
+5. Creates the `.hyperflow/` artifact tree, including a `quality-gates.json` that lists all 16 gates as pending.
+6. Never overwrites anything without a backup or an explicit `--force`.
 
 Everything else — commands and their prompt bodies, tools, skills — ships inside the package and is registered by the plugin at load, so none of it is copied into your project. The doctor warns (`PLUGIN_PACKAGE_UNRESOLVED`) when the plugin folder cannot resolve the package.
 
 ```bash
 npx opencode-hyperflow install --global    # for every project
 npx opencode-hyperflow install --dry-run   # show what would happen, write nothing
+npx opencode-hyperflow install --preset free   # free models for CI or demos
 npx opencode-hyperflow doctor              # verify the installation
 npx opencode-hyperflow init                # create the .hyperflow/ tree and detect the stack
 npx opencode-hyperflow status              # report phase, blockers and next action
@@ -72,6 +74,60 @@ npx opencode-hyperflow export              # bundle the artifacts for another to
 ```
 
 The doctor reports **measured** counts — never a floor, never a guess.
+
+### Model presets
+
+The installer ships four presets: `opencode-go` (default), `openai`, `free`, and
+`none`. A preset maps every installed agent to a model plus an optional variant;
+the installer writes the host reference (`provider/model#variant`) into
+`opencode.json`. The agent files themselves never declare a model.
+
+| Preset | Models | Use |
+|---|---|---|
+| `opencode-go` (default) | OpenCode Go subscription lineup | Best cost/quality mix on the Go subscription |
+| `openai` | `gpt-6.1-sol`, `gpt-6-luna`, `gpt-6-astra` | Projects authenticated against an OpenAI provider |
+| `free` | `beam-free`, `hy4-flash-free` | CI, demos, zero-cost runs |
+| `none` | none; removes HyperFlow's assignments | Let the host resolve every agent |
+
+```bash
+npx opencode-hyperflow install                     # opencode-go
+npx opencode-hyperflow install --preset openai
+npx opencode-hyperflow install --preset free
+npx opencode-hyperflow install --preset none       # remove HyperFlow's assignments
+```
+
+<details>
+<summary>opencode-go role mapping</summary>
+
+| Agent | Model |
+|---|---|
+| `hyper-conductor` | `qwen4-max#high` |
+| `spec-architect` | `kimi-k3.1-pro#high` |
+| `prd-ingestor` | `deepseek-v4.1-flash#high` |
+| `planning-master` | `qwen4-max#high` |
+| `task-slicer` | `deepseek-v4.1-flash#low` |
+| `bdd-writer` | `deepseek-v4.1-flash#low` |
+| `test-strategist` | `glm-5.3#high` |
+| `build-engineer` | `deepseek-v4.1-flash#high` |
+| `review-sentinel` | `deepseek-v4-pro#high` |
+| `security-auditor` | `deepseek-v4-pro#max` |
+| `fuzz-smith` | `deepseek-v4.1-flash#high` |
+| `ablation-analyst` | `deepseek-v4.1-flash#low` |
+| `product-interviewer` | `qwen4-max#low` |
+| `docs-librarian` | `minimax-m3.1-flash#low` |
+| `release-guardian` | `glm-5.3#high` |
+| `context-steward` | `minimax-m3.1-flash#low` |
+
+</details>
+
+To override one agent, edit its model in `opencode.json`. HyperFlow records what
+it wrote in `.hyperflow/agent-models.json`: values it owns follow the preset on
+the next install, and values you change are preserved.
+
+If you hand-edit an installed agent file, the installer keeps your version and
+stages the incoming one beside it as `<file>.new`. Adopt it with `--force`, which
+keeps a backup of your edit. `npx opencode-hyperflow doctor` lists each agent's
+effective model and its source (`preset`, `override`, or `inherit`).
 
 ## The workflow
 
@@ -227,18 +283,20 @@ The test suite runs headless — no host required. Host-dependent behaviour is t
 
 The released package is v0.1.0 and predates the v1.0 plan. This is the honest gap:
 
-| Area | Released today | Target (v1.0) |
-|---|---|---|
-| Host | OpenCode 1 SDK; the package exports no plugin factory, so it exposes zero hooks | OpenCode 2 plugin, identity `hyperflow`, installed as a directory entry |
-| Tools | 37 copied wrapper files, 20 of which call the real functions with the wrong arguments | One registry of 42 entries (the PRD's 36 plus six declared additions) with declared arguments and stable results |
-| Commands | 14 of 21 implemented; the rest are prompt text that asks the model to behave | 21 registered programmatically, each with preconditions checked in code |
-| Agents | 11 installed; 5 named by the PRD are missing | 16 installed |
-| Skills | 16 installed (13 of the PRD's 34) | 34 plus 3 extensions, registered from packaged content |
-| Workflow kernel | Written but not called by any command; 6 phases unreachable | The only writer of the phase; all 21 phases reachable |
-| Quality gates | 11 evaluated, 6 missing, 3 decided by file existence | All 16, with thresholds and setup-required distinct from failure |
-| Safety | Deploy denial is a string match; 4 of 9 phase rules unenforced | Ten approval kinds, phase-scoped rules, deploy denied outright |
-| Doctor | Fabricates asset counts by reporting the larger of the real count and a fixed minimum | Reports measured counts |
-| Documentation | Counts and claims that do not match the code | This page and the pages it links |
+| Area | Shipped today |
+|---|---|
+| Host | OpenCode 2 plugin (`@opencode/plugin` 2.x), identity `hyperflow`, installed as a directory entry |
+| Tools | One registry of 42 entries (the PRD's 36 plus six declared additions) under the `hyperflow` namespace, with declared arguments and stable results |
+| Commands | 21 registered programmatically, each with preconditions checked in code; never copied into the project |
+| Agents | 16 installed as files under `.opencode/agents/` |
+| Skills | 37 (the PRD's 34 plus 3 declared extensions), registered from packaged content; never copied |
+| Workflow kernel | The only writer of the phase; all 21 phases reachable |
+| Quality gates | All 16, with thresholds and setup-required distinct from failure |
+| Safety | Ten approval kinds, phase-scoped rules, deploy denied outright |
+| Doctor | Reports measured counts |
+| Installed structure | The installer writes the 16 agent files, the model assignments under `agents` in `opencode.json`, the `.hyperflow/agent-models.json` ownership record, the full `.hyperflow/` artifact tree, and the plugin directory `.opencode/plugins/hyperflow/` holding the manifest `package.json` and the entry point `index.js` the host loads; it creates no `.opencode/commands/`, `.opencode/skills/`, or `.opencode/tools/` |
+| BUGFIX and REFACTOR | Permission-table rows, not state phases; the active change is tracked in `state.activeChange` |
+| Documentation | Counts and claims match the shipped surface, enforced by `npm run docs:check` |
 
 ## Version
 

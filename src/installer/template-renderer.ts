@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -6,8 +7,20 @@ import { z } from "zod";
 import { PLUGIN_DIRECTORY } from "./config-merge.js";
 import { assertSafeRelativePath } from "./path-safety.js";
 
-export const TEMPLATE_VERSION = 1;
+export const TEMPLATE_VERSION = 2;
 export const MANAGED_MARKER = "hyperflow-managed";
+
+/**
+ * Digest of managed content with the marker line removed.
+ *
+ * The marker is inserted as its own line, so removing that line restores the
+ * exact bytes HyperFlow wrote. This is what lets the installer tell an intact
+ * managed file from one a user has edited.
+ */
+export function digestManagedContent(content: string): string {
+  const withoutMarker = content.replace(/<!-- hyperflow-managed[^\n]*-->\n?/, "");
+  return createHash("sha256").update(withoutMarker).digest("hex").slice(0, 16);
+}
 
 export const AGENTS_DIRECTORY = ".opencode/agents";
 
@@ -111,7 +124,8 @@ async function ownPackageVersion(): Promise<string> {
  * before the opening `---` would break the host's frontmatter parser.
  */
 export function withManagedMarker(body: string, path: string): string {
-  const marker = `${MANAGED_MARKER} version=${String(TEMPLATE_VERSION)}`;
+  const digest = path.endsWith(".md") ? ` hash=${digestManagedContent(body)}` : "";
+  const marker = `${MANAGED_MARKER} version=${String(TEMPLATE_VERSION)}${digest}`;
 
   if (path.endsWith(".json")) {
     try {

@@ -8,13 +8,17 @@ import { z } from "zod";
 import { ArtifactRepository } from "../core/artifacts/index.js";
 import { type State, type TestMap } from "../core/schemas/index.js";
 import {
+  inspectAgentModels,
   inspectPluginRegistration,
   isDirectoryPluginValue,
   type PluginConfigInspection,
 } from "./config-merge.js";
+import { managedHash } from "./conflict-policy.js";
+import { readAgentModelRecord } from "./agent-models.js";
+import { composeModelReference } from "./presets.js";
 import { HYPERFLOW_DIRS } from "./install.js";
 import { readRecoveryRecord } from "./partial-recovery.js";
-import { PLUGIN_PACKAGE_NAME, renderTemplateAssets, type TemplateAsset } from "./template-renderer.js";
+import { PLUGIN_PACKAGE_NAME, digestManagedContent, renderTemplateAssets, type TemplateAsset } from "./template-renderer.js";
 
 export const DoctorOptionsSchema = z.object({
   target: z.string().min(1).default("."),
@@ -63,6 +67,15 @@ export interface DoctorCommandResult {
   output: string;
 }
 
+export type DoctorModelSource = "preset" | "override" | "inherit";
+
+export interface DoctorAgentModel {
+  agent: string;
+  model: string | null;
+  source: DoctorModelSource;
+  edited: boolean;
+}
+
 export interface DoctorResult {
   ok: boolean;
   command: "doctor";
@@ -78,6 +91,7 @@ export interface DoctorResult {
   commandResults: { test: DoctorCommandResult; lint: DoctorCommandResult };
   partialInstall: boolean;
   corruptState: boolean;
+  agentModels: DoctorAgentModel[];
   checks: DoctorCheck[];
 }
 
@@ -291,6 +305,22 @@ export async function runDoctor(options: Partial<DoctorOptions> = {}): Promise<D
     checks.push(fail("CORRUPT_STATE_DETECTED", "HyperFlow state is corrupt or schema-invalid", join(repoRoot, ".hyperflow", "state.json")));
   }
 
+  const agentModels = await readAgentModelReport(repoRoot);
+  checks.push(pass(
+    "AGENT_MODELS_REPORTED",
+    `${String(agentModels.length)} agent model assignment(s) resolved`,
+    join(repoRoot, ".opencode", "agents"),
+    { models: agentModels },
+  ));
+  for (const entry of agentModels.filter((model) => model.edited)) {
+    checks.push(warn(
+      "AGENT_MODEL_EDITED",
+      `Agent ${entry.agent} was edited from the version HyperFlow installed`,
+      join(repoRoot, ".opencode", "agents", `${entry.agent}.md`),
+      entry,
+    ));
+  }
+
   checks.push(...coverageChecks(checks));
 
   return {
@@ -308,6 +338,7 @@ export async function runDoctor(options: Partial<DoctorOptions> = {}): Promise<D
     commandResults: { test: testResult.result, lint: lintResult.result },
     partialInstall,
     corruptState,
+    agentModels,
     checks,
   };
 }
@@ -337,6 +368,32 @@ async function hasRepoMarker(path: string): Promise<boolean> {
     }
   }
   return false;
+}
+
+async function readAgentModelReport(root: string): Promise<DoctorAgentModel[]> {
+  const directory = join(root, opencodeAssetDirectories.agents);
+  const files = await globFiles(directory).catch(() => []);
+  const config = (await inspectAgentModels(root)).models;
+  const record = await readAgentModelRecord(root);
+  const report: DoctorAgentModel[] = [];
+
+  for (const file of files.filter((entry) => entry.endsWith(".md")).sort()) {
+    const agent = basename(file, ".md");
+    const content = await readFile(file, "utf8");
+    const hash = managedHash(content);
+    const edited = hash !== null && hash !== digestManagedContent(content);
+    const model = config[agent] ?? null;
+    const recordedEntry = record?.agents[agent];
+    const recorded = recordedEntry === undefined ? null : composeModelReference(recordedEntry);
+    const source: DoctorModelSource = model === null
+      ? "inherit"
+      : recorded !== null && model === recorded
+        ? "preset"
+        : "override";
+    report.push({ agent, model, source, edited });
+  }
+
+  return report;
 }
 
 async function countInstalledAssets(root: string): Promise<DoctorAssetCounts> {
