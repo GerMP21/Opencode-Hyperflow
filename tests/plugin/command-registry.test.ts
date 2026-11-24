@@ -10,6 +10,9 @@ import {
   buildCommandRegistry,
   commandModuleExports,
   findCommandEntry,
+  implementationPrompt,
+  parseLoopInvocation,
+  parseParallel,
   runCommandEntry,
   type CommandEntry
 } from "../../src/plugin/command-registry.js";
@@ -105,5 +108,57 @@ describe("command registry", () => {
     expect(first.ok).toBe(false);
     expect(second.ok).toBe(false);
     expect(second.blockers).toEqual(first.blockers);
+  });
+});
+
+describe("loop mode parsing", () => {
+  it("parses --serial with no cap", () => {
+    const invocation = parseLoopInvocation("--serial");
+    expect(invocation).toMatchObject({ serial: true, serialCap: null, serialCapError: null, parallel: null, unknownMode: null });
+  });
+
+  it.each(["--serial 3", "--serial=3"])("parses %s into a cap", (prompt) => {
+    const invocation = parseLoopInvocation(prompt);
+    expect(invocation.serial).toBe(true);
+    expect(invocation.serialCap).toBe(3);
+    expect(invocation.serialCapError).toBeNull();
+  });
+
+  it.each(["--serial 0", "--serial -2", "--serial 1.5", "--serial 3.0"])("rejects the cap in %s", (prompt) => {
+    const invocation = parseLoopInvocation(prompt);
+    expect(invocation.serial).toBe(true);
+    expect(invocation.serialCap).toBeNull();
+    expect(invocation.serialCapError).toContain("positive integer");
+  });
+
+  it("parses --parallel N unchanged", () => {
+    expect(parseParallel("--parallel 4")).toBe(4);
+    expect(parseParallel("run it")).toBeNull();
+    expect(parseLoopInvocation("--parallel=4").parallel).toBe(4);
+  });
+
+  it("reports both flags when they are combined, so the command can refuse them", () => {
+    const invocation = parseLoopInvocation("--serial 2 --parallel 3");
+    expect(invocation.serial).toBe(true);
+    expect(invocation.serialCap).toBe(2);
+    expect(invocation.parallel).toBe(3);
+  });
+
+  it("reports --auto as an unknown mode instead of accepting it", () => {
+    const invocation = parseLoopInvocation("--auto");
+    expect(invocation.serial).toBe(false);
+    expect(invocation.unknownMode).toBe("--auto");
+  });
+});
+
+describe("scheduled worker prompt", () => {
+  it("instructs completion, an operation-level approval request, and no self-approval", () => {
+    const prompt = implementationPrompt({ id: "TASK-0001", title: "Implement", description: "Do it." });
+
+    expect(prompt).toContain("hf_complete_task");
+    expect(prompt).toContain("hf_request_approval");
+    expect(prompt).toMatch(/kind and the exact resources/);
+    expect(prompt).toContain("Do not call hf_resolve_approval");
+    expect(prompt).toContain("stop without performing the operation");
   });
 });

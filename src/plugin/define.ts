@@ -57,6 +57,12 @@ export const HyperFlowPlugin = Plugin.define({
       wait: async (sessionID) => {
         await context.session.wait({ sessionID });
       },
+      // The host owns permission prompts. Reading them lets a stopped worker be
+      // reported as waiting for the user instead of as an unexplained failure.
+      pendingApprovals: async (sessionID) => {
+        const requests = await context.permission.list({ sessionID });
+        return requests.map((request) => ({ id: request.id, action: request.action, resources: request.resources }));
+      },
     };
     const commandRegistration = await context.command.transform((editor) => {
       for (const command of commands) {

@@ -93,7 +93,7 @@ export interface CompleteTaskResult {
   message: string;
 }
 
-interface TaskEvidence {
+export interface TaskEvidence {
   taskId: string;
   testCommand: string;
   red: TestRunResult | null;
@@ -175,7 +175,7 @@ export async function hf_record_attempt(options: RecordAttemptOptions): Promise<
   if (tasksFile === null) throw new Error("Cannot record an attempt: no tasks.json found.");
 
   const task = resolveTask(tasksFile.tasks, options.taskId);
-  const evidence = await readEvidence(root, task.id);
+  const evidence = await readImplementationEvidence(root, task.id);
   const testCommand = evidence?.testCommand ?? (await hf_generate_test_command({ targetDir: root, task })).command;
   if (testCommand === null || testCommand === undefined) throw new Error("No test command is configured for this task.");
 
@@ -266,7 +266,7 @@ export async function hf_complete_task(options: CompleteTaskOptions): Promise<Co
   if (tasksFile === null) throw new Error("Cannot complete a task: no tasks.json found.");
 
   const task = resolveTask(tasksFile.tasks, options.taskId);
-  const evidence = await readEvidence(root, task.id);
+  const evidence = await readImplementationEvidence(root, task.id);
   const testCommand = evidence?.testCommand ?? (await hf_generate_test_command({ targetDir: root, task })).command;
   if (testCommand === null || testCommand === undefined) throw new Error("No test command is configured for this task.");
 
@@ -453,7 +453,13 @@ async function writeEvidence(root: string, evidence: TaskEvidence): Promise<Task
   return withPath;
 }
 
-async function readEvidence(root: string, taskId: string): Promise<TaskEvidence | null> {
+/**
+ * Reads the implementation evidence a task recorded. The file is written by
+ * `hf_begin_task`, `hf_record_attempt` and `hf_complete_task`; a caller that
+ * needs to decide whether a task is really done reads it rather than trusting
+ * the task status alone.
+ */
+export async function readImplementationEvidence(root: string, taskId: string): Promise<TaskEvidence | null> {
   const path = evidencePath(root, taskId);
   try {
     const { readFile } = await import("node:fs/promises");

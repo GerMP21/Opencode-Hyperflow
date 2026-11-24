@@ -33,6 +33,10 @@ import {
  *  - a merge conflict blocks the task instead of discarding it;
  *  - a run that was interrupted resumes without repeating completed work;
  *  - concurrency is bounded and configured, never inferred;
+ *  - a worker's result is verified before it is recorded complete, and an
+ *    unverified worker blocks the run;
+ *  - new dispatch stops after a failure; work already in flight drains;
+ *  - a run may be capped at a number of dispatches and reports what it left;
  *  - every task the run selected appears exactly once in the results.
  *
  * Why batches rather than a free-running pool: a free pool merges in
@@ -96,6 +100,16 @@ export interface SchedulerTaskResult {
   error: string | null;
   /** Why the task was blocked or skipped, when it was. */
   reason: string | null;
+  /**
+   * The verifier's verdict: true when it accepted the worker, false when it
+   * rejected it, null when the run had no verifier.
+   */
+  verified: boolean | null;
+  /** A pending approval the worker stopped for, when the verifier named one. */
+  approvalId: string | null;
+  /** The kind and resources of that pending approval. */
+  approvalKind: string | null;
+  approvalResources: string[];
   /** The files the task changed, relative to its repository. */
   changedFiles: string[];
   /** The task that blocked this one: a failed prerequisite, or the task whose merge it conflicted with. */
@@ -124,6 +138,12 @@ export interface SchedulerRunResult {
   warnings: string[];
   /** The merge order the run used, so the result is reproducible. */
   mergeOrder: string[];
+  /** How many tasks the run dispatched, including tasks that later failed. */
+  dispatched: number;
+  /** True when a failure, a rejected verification or a merge block stopped new dispatch. */
+  halted: boolean;
+  /** Tasks the run selected but never dispatched, because it halted or reached its cap. */
+  remaining: string[];
 }
 
 export type SchedulerWaitKind = "prerequisite" | "file-lock" | "concurrency";
@@ -136,6 +156,32 @@ export interface SchedulerWait {
 }
 
 export type SchedulerExecutor = (task: Task, context: SchedulerTaskContext) => Promise<void> | void;
+
+/**
+ * The verdict a verifier returns for a finished worker. `ok` is the only
+ * thing the scheduler acts on: a worker whose result does not verify is never
+ * recorded as complete. `approvalId` names a pending approval the worker
+ * requested and stopped for, so the caller can report it as such rather than
+ * as a bare incomplete.
+ */
+export interface SchedulerVerification {
+  readonly ok: boolean;
+  readonly reason: string | null;
+  readonly approvalId?: string | null;
+  /** The kind of approval the worker stopped for, when it stopped for one. */
+  readonly approvalKind?: string | null;
+  /** The resources that pending approval covers. */
+  readonly approvalResources?: readonly string[];
+}
+
+/**
+ * The seam that decides whether a worker actually finished its task.
+ *
+ * It runs after the executor returns and before the task is recorded complete,
+ * and it receives the same context the executor did, so it can inspect the
+ * working directory the worker wrote to.
+ */
+export type SchedulerTaskVerifier = (task: Task, context: SchedulerTaskContext) => Promise<SchedulerVerification> | SchedulerVerification;
 
 export interface SchedulerOptions {
   repository?: ArtifactRepository | undefined;
@@ -151,6 +197,18 @@ export interface SchedulerOptions {
    * could observe each other's edits.
    */
   isolate?: boolean | undefined;
+  /**
+   * The maximum number of tasks to dispatch. The run stops adding tasks once
+   * the count is reached, lets the in-flight batch finish, and reports the
+   * tasks it left. Must be a positive integer.
+   */
+  maxTasks?: number | undefined;
+  /**
+   * Decides whether a worker finished. When omitted, a worker that returns
+   * without throwing is recorded complete, which is the behaviour every caller
+   * had before the seam existed.
+   */
+  verify?: SchedulerTaskVerifier | undefined;
   /** The project root. Defaults to the directory the scheduler was started for. */
   rootDir?: string | undefined;
   /** The workspace to schedule against. Read from the manifest when omitted. */
@@ -184,6 +242,9 @@ interface RunningTask {
   started: Date;
   error: string | null;
   ended: Date;
+  context: SchedulerTaskContext;
+  /** The verifier's verdict, or null when the run had no verifier or the executor failed. */
+  verification: SchedulerVerification | null;
 }
 
 const defaultExecutor: SchedulerExecutor = () => undefined;
@@ -321,12 +382,27 @@ export function resolveConcurrency(requested: number | undefined): number {
   return requested;
 }
 
+/**
+ * Resolves the task cap. Absent means no cap. A value that is not a positive
+ * integer is refused before any worker starts: a bound the caller did not mean
+ * is worse than no bound.
+ */
+export function resolveMaxTasks(requested: number | undefined): number | null {
+  if (requested === undefined) return null;
+  if (!Number.isFinite(requested) || !Number.isInteger(requested) || requested < 1) {
+    throw new Error(`The task cap must be a positive integer; received ${String(requested)}.`);
+  }
+  return requested;
+}
+
 export async function scheduleTasks(
   tasksFile: TasksFile,
   repository: ArtifactRepository,
   options: SchedulerOptions = {}
 ): Promise<SchedulerRunResult> {
   const concurrency = resolveConcurrency(options.concurrency);
+  const maxTasks = resolveMaxTasks(options.maxTasks);
+  const verifier = options.verify;
   const started = new Date();
   const warnings: string[] = [];
   const rootDir = resolve(options.rootDir ?? process.cwd());
@@ -417,6 +493,10 @@ export async function scheduleTasks(
   const copyParents: string[] = [];
   let executionOrder = 0;
   let batchNumber = 0;
+  /** Tasks handed to the executor, including ones that later fail. */
+  let dispatched = 0;
+  /** Set when a failure, a rejected verification or a merge block stops new dispatch. */
+  let halted = false;
 
   const recordWait = (task: Task, kind: SchedulerWaitKind, waitingFor: string[], reason: string): void => {
     const key = `${task.id}:${kind}`;
@@ -471,10 +551,33 @@ export async function scheduleTasks(
       baseRevision,
       waits,
       warnings,
-      mergeOrder
+      mergeOrder,
+      dispatched,
+      halted,
+      remaining: remaining.map((task) => task.id)
     };
     await atomicWriteJson(artifactPath, runResult);
     return runResult;
+  };
+
+  /**
+   * After a halt, classify the tasks that are still selected once more so a
+   * dependent of a failed or blocked task is recorded as blocked and names its
+   * prerequisite. Nothing is dispatched: this only reports what the failure
+   * already decided.
+   */
+  const drainBlockedDependents = (): void => {
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const task of [...remaining]) {
+        const state = dependencyState(task, outcomes, satisfied, remaining, taskById);
+        if (state.kind !== "blocked") continue;
+        remove(remaining, task);
+        recordBlocked(task, state.reason, state.prerequisites[0] ?? null);
+        changed = true;
+      }
+    }
   };
 
   try {
@@ -499,6 +602,10 @@ export async function scheduleTasks(
       const batch: Task[] = [];
       const held = new Map<string, string>();
       for (const task of ready) {
+        if (maxTasks !== null && dispatched + batch.length >= maxTasks) {
+          recordWait(task, "concurrency", [], `Queued: the dispatch cap of ${String(maxTasks)} was reached.`);
+          continue;
+        }
         const locks = locksOf(task);
         const holder = locks.map((lock) => held.get(lock)).find((id): id is string => id !== undefined);
         if (holder !== undefined) {
@@ -515,6 +622,8 @@ export async function scheduleTasks(
 
       if (batch.length === 0) {
         if (blockedThisRound) continue;
+        // The dispatch cap stopped this round before it could start a task.
+        if (maxTasks !== null && dispatched >= maxTasks) break;
         // Unreachable for a validated graph; refuse to spin rather than hang.
         for (const task of [...remaining]) {
           remove(remaining, task);
@@ -540,6 +649,16 @@ export async function scheduleTasks(
         if (copy !== null) copyParents.push(copy.parent);
         const order = ++executionOrder;
         const now = new Date();
+        const context: SchedulerTaskContext = {
+          groupId: groupOf(task).id,
+          filesLocked: locksOf(task),
+          executionOrder: order,
+          conflictsWith: groupOf(task).taskIds.filter((candidate) => candidate !== task.id),
+          repository: repo.name,
+          workingDirectory: copy?.dir ?? repo.absolutePath,
+          baseRevision: base.revision
+        };
+        dispatched += 1;
         running.push({
           task,
           repo,
@@ -549,7 +668,9 @@ export async function scheduleTasks(
           baseRevision: base.revision,
           started: now,
           error: null,
-          ended: now
+          ended: now,
+          context,
+          verification: null
         });
         outcomes.set(task.id, { status: "running", reason: null });
         results.set(task.id, {
@@ -564,20 +685,12 @@ export async function scheduleTasks(
 
       await Promise.all(
         running.map(async (entry) => {
-          const group = groupOf(entry.task);
           try {
             // Promise.resolve().then also captures an executor that throws synchronously.
-            await Promise.resolve().then(() =>
-              executor(entry.task, {
-                groupId: group.id,
-                filesLocked: locksOf(entry.task),
-                executionOrder: entry.order,
-                conflictsWith: group.taskIds.filter((candidate) => candidate !== entry.task.id),
-                repository: entry.repo.name,
-                workingDirectory: entry.copyDir ?? entry.repo.absolutePath,
-                baseRevision: entry.baseRevision
-              })
-            );
+            await Promise.resolve().then(() => executor(entry.task, entry.context));
+            if (verifier !== undefined) {
+              entry.verification = await Promise.resolve().then(() => verifier(entry.task, entry.context));
+            }
           } catch (error: unknown) {
             entry.error = errorMessage(error);
           }
@@ -598,7 +711,26 @@ export async function scheduleTasks(
           result.error = entry.error;
           result.reason = entry.error;
           outcomes.set(entry.task.id, { status: "failed", reason: entry.error });
+          halted = true;
           continue;
+        }
+
+        if (entry.verification !== null) {
+          result.verified = entry.verification.ok;
+          result.approvalId = entry.verification.approvalId ?? null;
+          result.approvalKind = entry.verification.approvalKind ?? null;
+          result.approvalResources = [...(entry.verification.approvalResources ?? [])];
+          if (!entry.verification.ok) {
+            // A worker that did not finish is not a completed task, whatever it
+            // wrote. The copy stays on disk so the partial work is not lost.
+            result.status = "blocked";
+            result.reason = entry.verification.reason ?? `${entry.task.id} did not verify as complete.`;
+            result.preservedCopy = entry.copyDir;
+            if (entry.copyParent !== null && entry.copyDir !== null) remove(copyParents, entry.copyParent);
+            outcomes.set(entry.task.id, { status: "blocked", reason: result.reason });
+            halted = true;
+            continue;
+          }
         }
 
         if (entry.copyDir === null) {
@@ -623,6 +755,7 @@ export async function scheduleTasks(
           // The copy stays on disk so the blocked task's work is not lost.
           if (entry.copyParent !== null) remove(copyParents, entry.copyParent);
           outcomes.set(entry.task.id, { status: "blocked", reason: merge.blocked.reason });
+          halted = true;
           continue;
         }
         result.status = "completed";
@@ -631,6 +764,13 @@ export async function scheduleTasks(
       }
 
       await writeProgress(false);
+
+      if (halted) {
+        drainBlockedDependents();
+        await writeProgress(false);
+        break;
+      }
+      if (maxTasks !== null && dispatched >= maxTasks) break;
     }
   } finally {
     for (const parent of copyParents) {
@@ -786,6 +926,10 @@ function baseResult(
     conflictsWith: group.taskIds.filter((candidate) => candidate !== task.id),
     error: null,
     reason: null,
+    verified: null,
+    approvalId: null,
+    approvalKind: null,
+    approvalResources: [],
     changedFiles: [],
     blockedBy: null,
     preservedCopy: null

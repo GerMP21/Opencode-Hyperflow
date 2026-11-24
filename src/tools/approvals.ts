@@ -139,6 +139,62 @@ async function audit(repository: ArtifactRepository, state: State, event: string
   });
 }
 
+/** The approval request a caller would record, if an equivalent pending one is absent. */
+export interface PendingApprovalLookup {
+  readonly id: string;
+  readonly kind: ApprovalKind;
+  readonly resources: readonly string[];
+  readonly relatedArtifacts: readonly string[];
+}
+
+/**
+ * Lists every pending request with the resources it covers. A caller that has
+ * just driven a worker reads this to tell "the worker stopped for an approval"
+ * apart from "the worker finished nothing at all".
+ */
+export async function listPendingApprovals(targetDir: string): Promise<PendingApprovalLookup[]> {
+  const repository = new ArtifactRepository(targetDir);
+  const state = await repository.readState();
+  if (state === null) return [];
+  const scopes = await readScopes(targetDir);
+  return state.approvals.records
+    .filter((record) => record.status === "pending")
+    .map((record) => ({
+      id: record.id,
+      kind: record.kind,
+      resources: scopes.scopes.find((candidate) => candidate.id === record.id)?.resources ?? [],
+      relatedArtifacts: [...record.relatedArtifacts]
+    }));
+}
+
+/**
+ * Finds an existing pending request that covers exactly the same kind and
+ * resources. A caller that is about to request an approval uses this first so a
+ * repeated run reports the original request instead of piling up duplicates.
+ */
+export async function findPendingApproval(input: {
+  readonly targetDir: string;
+  readonly kind: string;
+  readonly resources?: readonly string[];
+}): Promise<PendingApprovalLookup | null> {
+  const normalized = normalizeKind(input.kind);
+  if (!normalized.ok) return null;
+  const repository = new ArtifactRepository(input.targetDir);
+  const state = await repository.readState();
+  if (state === null) return null;
+
+  const wanted = [...new Set((input.resources ?? []).map((resource) => resource.trim()).filter((resource) => resource.length > 0))].sort();
+  const scopes = await readScopes(input.targetDir);
+  for (const record of state.approvals.records) {
+    if (record.kind !== normalized.kind || record.status !== "pending") continue;
+    const scope = scopes.scopes.find((candidate) => candidate.id === record.id);
+    const resources = scope?.resources ?? [];
+    const same = resources.length === wanted.length && [...resources].sort().every((resource, index) => resource === wanted[index]);
+    if (same) return { id: record.id, kind: record.kind, resources, relatedArtifacts: [...record.relatedArtifacts] };
+  }
+  return null;
+}
+
 /**
  * Requests an approval. A valid kind records a `pending` record and returns it;
  * a kind outside the ten is refused and nothing is written.

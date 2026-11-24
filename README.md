@@ -157,7 +157,7 @@ Illegal transitions are refused: `SPEC_DRAFTED → IMPLEMENTING`, `PLAN_DRAFTED 
 | `/hf-testmap` | Choose the test tooling for the detected stack |
 | `/hf-implement [task]` | Run the red-green-repair loop for one task |
 | `/hf-next` | Select and show the next ready task |
-| `/hf-loop` | Advance across tasks, stopping at checkpoints, blockers and the repair limit |
+| `/hf-loop [--serial [N] \| --parallel N]` | Advance across tasks: one-task starter by default, serial with an optional cap, or concurrent; verifies each worker and requests (never grants) approvals |
 | `/hf-verify` | Evaluate the 16 quality gates and write the verification report |
 | `/hf-fuzz [mode]` | Run a bounded property/fuzz smoke over the input space |
 | `/hf-ablate [target]` | Check that the tests would actually catch a removed behaviour |

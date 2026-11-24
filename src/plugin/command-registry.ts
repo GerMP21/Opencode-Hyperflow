@@ -14,7 +14,7 @@ import { runHandoffCommand } from "../workflows/commands/handoff.js";
 import { runImplementCommand } from "../workflows/commands/implement.js";
 import { runInitCommand } from "../workflows/commands/init.js";
 import { runLoadPrdCommand } from "../workflows/commands/load-prd.js";
-import { runLoopCommand } from "../workflows/commands/loop.js";
+import { runLoopCommand, recordHostPendingApprovals, type HostPendingApproval } from "../workflows/commands/loop.js";
 import { runNextCommand } from "../workflows/commands/next.js";
 import { runPlanCommand } from "../workflows/commands/plan.js";
 import { runRefactorCommand } from "../workflows/commands/refactor.js";
@@ -104,6 +104,12 @@ export interface CommandSessionDriver {
   open(input: { directory: string; title: string; prompt: string }): Promise<string>;
   /** Resolves when the session has finished its turn and gone idle. */
   wait(sessionID: string): Promise<void>;
+  /**
+   * The host's own permission prompts left open for a session, when the host
+   * exposes them. A worker that stopped at one is reported as waiting for the
+   * user rather than as a silent failure.
+   */
+  pendingApprovals?(sessionID: string): Promise<readonly HostPendingApproval[]>;
 }
 
 export interface CommandContext {
@@ -174,14 +180,67 @@ export function parseParallel(prompt: string): number | null {
   return Number.isFinite(value) ? value : null;
 }
 
+/** Mode flags a stale or mistaken invocation might still carry. */
+const UNKNOWN_MODE_FLAGS = ["auto", "concurrent", "mixed", "serial-parallel"] as const;
+
+export interface LoopInvocation {
+  readonly serial: boolean;
+  /** The parsed cap, or null when the invocation has no cap or the cap was invalid. */
+  readonly serialCap: number | null;
+  /** Why a stated cap was rejected, or null when the cap is valid or absent. */
+  readonly serialCapError: string | null;
+  readonly parallel: number | null;
+  /** A mode flag the command does not implement, such as `--auto`. */
+  readonly unknownMode: string | null;
+}
+
+/**
+ * Parses the loop's mode flags. `--serial`, `--serial N` and `--serial=N` are
+ * the serial forms; `--parallel N` is unchanged. A mode flag that no longer
+ * exists is reported rather than ignored, so a stale `--auto` does not look
+ * like a successful autonomous run.
+ */
+export function parseLoopInvocation(prompt: string): LoopInvocation {
+  const serialMatch = /--serial\b(?:([=\s])(?!--)(\S+))?/.exec(prompt);
+  const serial = serialMatch !== null;
+  let serialCap: number | null = null;
+  let serialCapError: string | null = null;
+  const separator = serialMatch?.[1];
+  const rawCap = serialMatch?.[2];
+  // An explicit `--serial=…` must be a number. A bare `--serial` followed by
+  // prose is still just the flag; only a token that looks like a number is
+  // read as the cap, so `--serial and --parallel` is not mistaken for a cap.
+  if (rawCap !== undefined && (separator === "=" || /^-?\d/.test(rawCap))) {
+    if (!/^\d+$/.test(rawCap) || Number.parseInt(rawCap, 10) < 1) {
+      serialCapError = `--serial expects a positive integer task cap; received "${rawCap}".`;
+    } else {
+      serialCap = Number.parseInt(rawCap, 10);
+    }
+  }
+
+  const unknown = UNKNOWN_MODE_FLAGS.map((flag) => new RegExp(`--${flag}\\b`).exec(prompt)).find((match) => match !== null);
+
+  return {
+    serial,
+    serialCap,
+    serialCapError,
+    parallel: parseParallel(prompt),
+    unknownMode: unknown === undefined ? null : `--${unknown[0].slice(2)}`
+  };
+}
+
 /** The instruction a child session receives for one scheduled task. */
-function implementationPrompt(task: { id: string; title: string; description: string }): string {
+export function implementationPrompt(task: { id: string; title: string; description: string }): string {
   return [
     `Implement ${task.id}: ${task.title}.`,
     "",
     task.description,
     "",
-    "Use the HyperFlow tools: hf_begin_task first, write the failing test, implement the change, record each attempt with hf_record_attempt, and finish with hf_complete_task. Do not modify files outside this task."
+    "Use the HyperFlow tools: call hf_begin_task first, write the failing test, implement the change, and record each attempt with hf_record_attempt.",
+    "Finish only when the targeted test is green: call hf_complete_task for the task. Do not report the task complete without that call.",
+    "If the work needs an approval-gated operation (installing a dependency, running a migration, deleting files, changing security-critical code), call hf_request_approval with the matching kind and the exact resources the operation covers (package names, migration names, file paths), then stop without performing the operation.",
+    "Do not call hf_resolve_approval: the user resolves the request; the worker never grants it.",
+    "Do not modify files outside this task."
   ].join("\n");
 }
 
@@ -309,12 +368,14 @@ export function buildCommandRegistry(): readonly CommandEntry[] {
       ["read", "edit-app-code"],
       async (context) => {
         const taskId = parseTaskId(context.prompt);
-        const parallel = parseParallel(context.prompt);
+        const invocation = parseLoopInvocation(context.prompt);
         const driver = context.sessions;
-        // `--parallel N` runs ready tasks through the scheduler, each in its own
-        // isolated copy, driven by a child session bound to that copy. Without
-        // the host's session API the command refuses rather than pretending.
-        const executor = parallel === null || driver === undefined
+        const scheduled = invocation.serial || (invocation.parallel !== null && invocation.parallel !== 1);
+        // A scheduled run (serial or parallel) drives each task through a child
+        // session bound to the working directory the scheduler hands over.
+        // Without the host's session API the command refuses rather than
+        // pretending to implement anything.
+        const executor = !scheduled || driver === undefined
           ? undefined
           : async (task: { id: string; title: string; description: string }, work: { workingDirectory: string }) => {
               const sessionID = await driver.open({
@@ -323,11 +384,21 @@ export function buildCommandRegistry(): readonly CommandEntry[] {
                 prompt: implementationPrompt(task)
               });
               await driver.wait(sessionID);
+              const pending = driver.pendingApprovals === undefined ? [] : await driver.pendingApprovals(sessionID);
+              if (pending.length > 0) await recordHostPendingApprovals(work.workingDirectory, task.id, pending);
             };
         return invoke("loop", {
           target: context.root,
           ...(taskId === null ? {} : { taskId }),
-          ...(parallel === null ? {} : { parallel }),
+          ...(invocation.serial
+            ? {
+                serial: true,
+                serialCap: invocation.serialCap,
+                ...(invocation.serialCapError === null ? {} : { serialCapError: invocation.serialCapError })
+              }
+            : {}),
+          ...(invocation.parallel === null ? {} : { parallel: invocation.parallel }),
+          ...(invocation.unknownMode === null ? {} : { unknownMode: invocation.unknownMode }),
           ...(executor === undefined ? {} : { executor })
         });
       }

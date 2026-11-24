@@ -21,10 +21,31 @@ Three constraints drove every architectural decision:
 
 The division of labour is the whole architecture in one paragraph:
 
-- **The host orchestrates.** OpenCode 2 runs the model loop: it decides what to do next, chooses a command or a tool, and produces the text and edits. HyperFlow never runs its own agent loop, never schedules model turns, and never shells out to a second model.
+- **The host owns turns, permissions and approvals.** OpenCode 2 runs the model loop: it owns model turns, sessions, permission prompts, and approval decisions, and it produces the text and edits. HyperFlow never starts a private model process and never shells out to a second model. The plugin may *drive host-owned sessions* — for `/hf-loop --serial` and `--parallel N` it creates a child session bound to a working directory, sends it the task instruction, and waits for it to go idle — but every turn, permission and approval still belongs to the host.
 - **HyperFlow supplies determinism.** Every operation that must produce the same artifact from the same inputs is a tool. Tools read and write `.hyperflow/` through one repository layer, validate their inputs, and return evidence.
 - **HyperFlow supplies prompts as packaged content.** Agents are markdown definitions installed into the project because the host cannot add agents at runtime. Command bodies and skills are packaged with the plugin and registered from that content, so a project does not accumulate copies.
 - **HyperFlow owns the phase.** No command, tool, or model turn writes `state.phase`. The workflow kernel does, after checking that the transition is legal and the preconditions hold.
+- **HyperFlow owns selection, scheduling and verification.** The scheduler decides which tasks may run together from dependencies and file overlap, verifies each worker's result before advancing, and stops new dispatch after a failure. It never grants an approval: a pending request is recorded and reported for the user to resolve.
+
+### Serial and concurrent task execution
+
+```
+/hf-loop --serial                 /hf-loop --parallel N
+  one ready task at a time          up to N disjoint tasks in isolated copies
+        │                                    │
+        ▼                                    ▼
+  host child session                 host child sessions (concurrent)
+  (project tree)                     (one copy each, same base revision)
+        │                                    │
+        ▼                                    ▼
+  verify: graph completed +          verify each: graph completed +
+  last attempt green                 last attempt green
+        │                                    │
+        ├─ pass → next task                ├─ pass → merge by task id → next batch
+        └─ fail → stop dispatch            └─ fail → drain in-flight, stop dispatch
+```
+
+The host supplies the session API; the plugin drives it. A run with no session driver refuses with `EXECUTOR_REQUIRED` rather than pretending to implement anything. Both modes stop at the implementation boundary and never run `/hf-verify` or `/hf-review` themselves.
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
@@ -321,7 +342,7 @@ Multi-repo is one project, one `.hyperflow/`, one task graph — not one workflo
 - **No background daemon.** HyperFlow runs inside the host's request; nothing keeps running after a command returns.
 - **No database.** `.hyperflow/` files are the store.
 - **No deployment.** HyperFlow never deploys, publishes, tags, or creates a release. It generates CI configuration, release notes, a rollback plan, and checklists; the actions remain instructions behind an explicit approval.
-- **No second agent runtime.** HyperFlow does not run model turns, schedule models, or maintain its own session store.
+- **No second agent runtime.** HyperFlow starts no model process and keeps no session store of its own. When `/hf-loop --serial` or `--parallel` needs a worker, it drives a host-owned session bound to the task's working directory; the host still owns the turn, the permissions and the approvals.
 - **No OpenCode 1 support.** The V1 plugin signature and V1 hook names are not implemented, not shimmed, and not detected at runtime beyond a diagnostic.
 - **No browser driver.** Browser automation is a host capability plus an optional gate; HyperFlow installs no browser stack.
 - **No CI platform.** Generated pipelines are configuration. HyperFlow does not become a pipeline runner.

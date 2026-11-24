@@ -64,7 +64,7 @@ A command never claims success it cannot evidence. If a required artifact was no
 | `/hf-testmap` | test-strategist | `TASKS_READY` | `TEST_STRATEGY_READY` | `.hyperflow/test-map.json`, `.hyperflow/quality-gates.json` |
 | `/hf-implement` | build-engineer | `TASKS_READY`, `TEST_STRATEGY_READY`, `IMPLEMENTING` | `IMPLEMENTING`; `IMPLEMENTED` when the last task completes | task status in `.hyperflow/tasks.json`, test evidence under `.hyperflow/verification/` |
 | `/hf-next` | build-engineer | `TASKS_READY`, `TEST_STRATEGY_READY`, `IMPLEMENTING` | as `/hf-implement` | as `/hf-implement`, for the selected task |
-| `/hf-loop` | hyper-conductor | `TASKS_READY`, `TEST_STRATEGY_READY`, `IMPLEMENTING` | `IMPLEMENTING`; `IMPLEMENTED` when the graph is finished, or `BLOCKED` when the run cannot proceed | per-task evidence, `.hyperflow/handoff.md`, scheduler results for parallel runs |
+| `/hf-loop` | hyper-conductor | `TASKS_READY`, `TEST_STRATEGY_READY`, `IMPLEMENTING` | `IMPLEMENTING`; `IMPLEMENTED` when the graph is finished, or `BLOCKED` when the run cannot proceed | per-task evidence, `.hyperflow/handoff.md`, scheduler results for serial and parallel runs |
 | `/hf-verify` | review-sentinel | `IMPLEMENTED`, `IMPLEMENTING`, `VERIFYING` | `VERIFYING` → `VERIFIED` | `.hyperflow/quality-report.json`, `.hyperflow/verification/*` |
 | `/hf-fuzz` | fuzz-smith | `IMPLEMENTED`, `VERIFIED`, `VERIFYING` | unchanged | `.hyperflow/verification/fuzz.log` |
 | `/hf-ablate` | ablation-analyst | `IMPLEMENTED`, `VERIFIED`, `VERIFYING` | unchanged | sensitivity evidence under `.hyperflow/ablation/` |
@@ -388,15 +388,24 @@ The agent performs the edits between tool calls. The tools own the state transit
 
 **Purpose.** Advance the workflow across tasks without user input, up to a boundary.
 
-**Preconditions.** The phase is `TASKS_READY`, `TEST_STRATEGY_READY`, or `IMPLEMENTING`; at least one task is eligible.
+**Preconditions.** The phase is `TASKS_READY`, `TEST_STRATEGY_READY`, or `IMPLEMENTING`; at least one task is eligible. A scheduled mode (`--serial` or `--parallel`) needs the host's session API, because each task is implemented by a child session.
 
-**What it does.** Determines the next legal action, executes it, updates the handoff after each major step, and repeats. It stops at a checkpoint, a blocker, or the repair limit, **even when more tasks are ready**. `--parallel N` (1–16, default 1) schedules ready tasks through the scheduler instead of one at a time; see [The loop and parallel execution](#the-loop-and-parallel-execution).
+**What it does.** Determines the next legal action, executes it, updates the handoff after each major step, and repeats. It stops at a checkpoint, a blocker, the repair limit, or the dispatch cap, **even when more tasks are ready**.
 
-**Writes.** The per-task artifacts of each step, `.hyperflow/handoff.md` after each major step, and scheduler results for parallel runs.
+- **No flag.** Starts one task and stops with `MODEL_STEP_REQUIRED`; this is the default one-task starter, not an autonomous run.
+- **`--serial`.** Runs ready tasks one at a time, in dependency order, until the graph is done or a boundary stops the run.
+- **`--serial N`.** The same, but stops after N dispatches. N is a positive integer; 0, a negative number, and a non-integer are rejected before dispatch. A failed dispatch counts toward the cap.
+- **`--parallel N`.** Runs up to N non-colliding tasks concurrently (1–16), each in an isolated copy, and merges results in a recorded order; see [The loop and parallel execution](#the-loop-and-parallel-execution).
+- **`--serial` with `--parallel`.** Rejected with `MODE_CONFLICT` before any worker starts; the refusal names both flags and nothing is dispatched.
+- **`--auto` or another retired flag.** Rejected with `MODE_UNKNOWN`, which names `--serial` as the replacement.
 
-**Refuses.** It never performs a transition that requires an approval without the approval, never installs a dependency or runs a migration unprompted, and never continues past a repair limit.
+Every scheduled worker is verified before the run advances: the task counts as complete only when the graph records it completed and its last recorded attempt is green. A worker that returns without that state is reported as `EXECUTOR_INCOMPLETE` and stops new dispatch; the tasks already in flight finish and merge.
 
-**How it fails.** It stops and reports the boundary that stopped it — checkpoint, blocker, or repair limit — plus the remaining ready tasks and the next legal action. It does not silently stop, and it does not skip the failing task to keep going.
+**Writes.** The per-task artifacts of each step, `.hyperflow/handoff.md` after each major step, and scheduler results for serial and parallel runs.
+
+**Refuses.** It never performs a transition that requires an approval without the approval, never installs a dependency or runs a migration unprompted, and never continues past a repair limit or a failed verification.
+
+**How it fails.** It stops and reports the boundary that stopped it — checkpoint, blocker, repair limit, or dispatch cap — plus the mode, the number of tasks dispatched, the tasks it left ready or pending, and the next legal action. It does not silently stop, and it does not skip the failing task to keep going. It does **not** run `/hf-verify` or `/hf-review`; the next action is the user's.
 
 ## Quality commands
 
@@ -524,7 +533,11 @@ Process gates are judged from authoritative records, not file presence: specific
 
 ## The loop and parallel execution
 
-`/hf-loop` is the only command that advances more than one task per invocation. Its contract is the same in serial and parallel mode: it stops at a checkpoint, a blocker, or the repair limit, even when more tasks are ready, and reports which boundary stopped it plus the next legal action.
+`/hf-loop` is the only command that advances more than one task per invocation. Without a mode flag it remains a one-task starter. `--serial` and `--parallel` are the two autonomous modes; they are mutually exclusive and share the same verification and stop-reporting contract. A run that combined them is refused with `MODE_CONFLICT` before anything starts, and the refusal names both flags.
+
+**Serial mode.** `/hf-loop --serial` runs ready tasks one at a time, in dependency order, through one child session per task, until no ready task remains or a boundary stops the run. Only one worker is active at a time, and the working tree is the project itself — no copy and no merge.
+
+**The serial cap.** `/hf-loop --serial N` stops after N tasks have been dispatched, even when more are ready, and reports the tasks it left. N is a positive integer; 0, a negative number, and a non-integer are refused before any worker starts. The cap counts dispatches, not successes, so a failed attempt consumes budget. Without N there is no cap.
 
 **Parallel mode.** `/hf-loop --parallel N` schedules tasks concurrently, where `N` is between 1 and 16 and defaults to 1. With `N` of 1 (or no flag) the loop is sequential, as before. With a larger value it runs tasks through the scheduler under five rules:
 
@@ -532,15 +545,31 @@ Process gates are judged from authoritative records, not file presence: specific
 - **Conflict-aware grouping.** Two tasks whose expected file sets overlap never run concurrently, even when their dependencies allow both to start. The run reports the pairing that forced serialization. A task's stored `parallelizable` flag cannot override either rule; scheduling is derived at run time from dependencies and file overlap.
 - **Isolated copies.** Each concurrent task runs in its own working copy, created from the same recorded base revision, so one task's edits cannot appear in another's copy before merge-back.
 - **Deterministic merge-back.** Results merge in a recorded order that does not depend on wall-clock completion. A merge conflict leaves the affected task blocked, preserves its result, and reports the conflicting paths; it is never discarded or silently resolved.
-- **Bounded concurrency.** The number of concurrent tasks is configurable and bounded by a documented maximum. A value outside the permitted range is refused or clamped with an explicit report; the run never goes unbounded.
+- **Bounded concurrency.** The number of concurrent tasks is configurable and bounded by a documented maximum. A value outside 1–16 is refused with `CONCURRENCY_INVALID`; the run never goes unbounded.
 
-**Resumability.** A run interrupted with tasks in flight resumes from the scheduler results artifact in `.hyperflow/scheduler/`. Tasks recorded complete are not re-executed; a task that started but recorded no outcome is re-run in a fresh isolated copy, and the discarded partial attempt is noted.
+**Per-task verification.** Both autonomous modes verify every worker before advancing. A task counts as complete only when the task graph records it completed and its implementation evidence records a passing last attempt. A worker that returns without that state is reported as `EXECUTOR_INCOMPLETE`, is never recorded as complete, and stops new dispatch. Missing evidence is incomplete, never a pass.
 
-**Accounting.** Every task the run selected appears exactly once in the results artifact with its final state — completed, failed, or blocked — and its reason, and the project's metrics reflect those outcomes. No task disappears from the record.
+**Failure stops new dispatch.** After a failed worker or a failed verification, no new task is dispatched. Tasks already in flight finish and merge, dependents of the failed task are recorded as blocked and name their prerequisite, and the run reports the failure and the tasks it never dispatched.
+
+**Approvals are requested, never granted.** When a worker or the preflight needs an approval, the loop records a pending request with the kind and the resources it covers, reuses an equivalent pending request instead of creating a duplicate, reports the request identifier, and stops. It never resolves, grants, or infers an approval; only the user resolves the request.
+
+**Minimal verification only.** The autonomous modes stop at the implementation boundary. They do **not** run `/hf-verify` or `/hf-review`; the result's next action points at `/hf-verify` for the user to run.
+
+**Resumability.** A run interrupted with tasks in flight resumes from the scheduler results artifact in `.hyperflow/`. Tasks recorded complete are not re-executed; a task that started but recorded no outcome is re-run in a fresh isolated copy, and the discarded partial attempt is noted.
+
+**Accounting.** Every task the run selected appears exactly once in the results artifact with its final state — completed, failed, or blocked — and its reason, and the project's metrics reflect those outcomes. The loop result also reports `mode`, `dispatched`, `completed`, `failed`, `remaining`, `stopReason`, and `nextAction`. No task disappears from the record.
 
 **Plan-only fallback.** Parallel execution is the one v1.0 feature the plan treats as probe-first: if the run probe fails, `/hf-loop` keeps the dependency- and conflict-aware plan, executes serially, and reports the mode it used. The workflow is fully usable either way, because parallel execution is not among the PRD's acceptance criteria.
 
-**Who drives a parallel run.** A concurrent task is implemented by a child session bound to the task's isolated copy: the plugin creates the session in that directory, sends it the task instruction, and waits for it to go idle. That driver is supplied by the host, so the command refuses with `EXECUTOR_REQUIRED` when no driver is available instead of scheduling work nobody will perform. Two further conditions are reported, not hidden: a concurrency outside 1–16 is refused with `CONCURRENCY_INVALID`, and a task graph where **no task declares a dependency** is serialised with a recorded warning, because an undeclared graph is not evidence of independence — parallel execution needs a graph whose dependencies are populated.
+**Who drives a run.** A scheduled task is implemented by a child session bound to the task's working directory — the project tree for `--serial`, the isolated copy for `--parallel`: the plugin creates the session in that directory, sends it the task instruction, and waits for it to go idle. That driver is supplied by the host, so the command refuses with `EXECUTOR_REQUIRED` when no driver is available instead of scheduling work nobody will perform. A task graph where **no task declares a dependency** is serialised with a recorded warning, because an undeclared graph is not evidence of independence.
+
+```text
+/hf-loop --serial            host session → verify → next task        (project tree)
+/hf-loop --serial 2          one task, verify, one task, stop at cap
+/hf-loop --parallel 4        up to 4 disjoint tasks in copies → verify → merge → next batch
+/hf-loop --serial --parallel refuse before dispatch (MODE_CONFLICT)
+```
+
 
 ## The ship boundary
 
@@ -572,7 +601,7 @@ The package ships the command surface described above. This table states how eac
 | Preconditions | Checked in code before any model turn; refusal writes nothing |
 | Phase advancement | Only the workflow kernel writes the phase; all 21 phases reachable |
 | `/hf-implement` | Red-first, three lifecycle tools, three-attempt repair bound |
-| `/hf-loop` | Stops at checkpoint, blocker, or repair limit; supports parallel mode |
+| `/hf-loop` | One-task starter by default; `--serial [N]` and `--parallel N` verify each worker before advancing |
 | `/hf-ship` | Gate-checked artifact set; never deploys |
 | `/hf-bugfix`, `/hf-refactor` | Regression-first and characterization-first, enforced by the permission layer |
 | `/hf-review` | Findings derived from evidence, each one cited |

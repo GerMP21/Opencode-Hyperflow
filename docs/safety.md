@@ -52,6 +52,10 @@ Grants are scoped. An approval for one set of paths does not authorise the same 
 
 Approval history is inspectable in chronological order, with kind, covered resources and timestamp for each entry.
 
+### The loop requests, never grants
+
+`/hf-loop` uses only the request half of the approval system, in every mode. When a worker reaches a gated operation, it calls `hf_request_approval` with the operation's kind and the exact resources it covers — a package name, a migration name, the paths to delete — then stops without performing the operation. When the loop's own preflight is blocked by a missing `specs`, `plan`, or `dependency` approval, the loop records that pending request itself. In both cases the run reports the request's identifier and its covered resources, reuses an equivalent pending request instead of creating a duplicate, and stops. It never calls the resolution path, never infers a grant, and never treats a pending request as an approval: the decision is the user's.
+
 ---
 
 ## The phase-scoped safety table
