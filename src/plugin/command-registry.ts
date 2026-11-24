@@ -1,3 +1,7 @@
+import { readFile, readdir, stat } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { ArtifactRepository } from "../core/artifacts/index.js";
 import { type State, type WorkflowPhase } from "../core/schemas/index.js";
 import { checkPhaseTransition } from "../core/workflow/command-transition.js";
@@ -105,7 +109,28 @@ export interface CommandEntry {
   /** The phase the preflight requests, or null when the command does not advance. */
   readonly targetPhase: WorkflowPhase | null;
   readonly operations: readonly WorkflowOperation[];
+  /**
+   * The packaged prompt body the host sends after a successful preflight.
+   * It is loaded from `src/assets/opencode/commands/`, not installed into the
+   * project: the plugin is the content source.
+   */
+  readonly promptBody?: string;
   readonly run: (context: CommandContext) => Promise<unknown>;
+}
+
+/** One packaged command prompt body, resolved relative to this module. */
+export interface CommandPromptBody {
+  /** The command name, taken from the file name (`hf-init.md` → `hf-init`). */
+  readonly name: string;
+  readonly description: string | null;
+  /** The agent the prompt body is meant to run as. */
+  readonly agent: string | null;
+  /** Absolute path of the packaged file. */
+  readonly path: string;
+  /** The full file, frontmatter included. */
+  readonly content: string;
+  /** The prompt body, with the frontmatter removed. */
+  readonly body: string;
 }
 
 export interface CommandOutcome {
@@ -331,6 +356,72 @@ export function buildCommandRegistry(): readonly CommandEntry[] {
       async (context) => invoke("status", { target: context.root })
     )
   ];
+}
+
+/** The packaged command prompt directory, resolved relative to this module. */
+export function packagedCommandsDirectory(): string {
+  return fileURLToPath(new URL("../assets/opencode/commands/", import.meta.url));
+}
+
+/** Splits frontmatter from the prompt body without requiring a YAML parser. */
+function splitFrontmatter(content: string): { fields: string; body: string } {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(content);
+  if (match === null) return { fields: "", body: content };
+  return { fields: match[1] ?? "", body: content.slice(match[0].length) };
+}
+
+function frontmatterValue(fields: string, field: string): string | null {
+  const match = new RegExp(`^${field}:\\s*(.+)$`, "m").exec(fields);
+  return match?.[1]?.trim() ?? null;
+}
+
+/**
+ * Loads every packaged command prompt body.
+ *
+ * A command body that cannot be read is a packaging error: every `/hf-*`
+ * command the registry exposes must ship its prompt body, so an unreadable
+ * file is reported rather than skipped.
+ */
+export async function loadCommandPromptBodies(directory: string = packagedCommandsDirectory()): Promise<CommandPromptBody[]> {
+  const entries = (await readdir(directory)).sort();
+
+  return Promise.all(
+    entries
+      .filter((entry) => entry.endsWith(".md"))
+      .map(async (entry) => {
+        const path = join(directory, entry);
+        if (!(await stat(path)).isFile()) {
+          throw new Error(`Packaged command body is not a file: ${path}`);
+        }
+        const content = await readFile(path, "utf8");
+        const { fields, body } = splitFrontmatter(content);
+        return {
+          name: entry.replace(/\.md$/, ""),
+          description: frontmatterValue(fields, "description"),
+          agent: frontmatterValue(fields, "agent"),
+          path,
+          content,
+          body,
+        };
+      }),
+  );
+}
+
+/**
+ * Builds the command registry and attaches each command's packaged prompt
+ * body. A registry entry without a body would silently register a command
+ * that sends no instructions, so the mismatch is a hard packaging error.
+ */
+export async function buildCommandRegistryWithPrompts(directory?: string): Promise<readonly CommandEntry[]> {
+  const bodies = new Map((await loadCommandPromptBodies(directory)).map((body) => [body.name, body]));
+
+  return buildCommandRegistry().map((entry) => {
+    const prompt = bodies.get(entry.name);
+    if (prompt === undefined) {
+      throw new Error(`Missing packaged prompt body for /${entry.name}`);
+    }
+    return { ...entry, promptBody: prompt.body };
+  });
 }
 
 /** The single command the registry exposes under a name. */

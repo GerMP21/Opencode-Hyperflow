@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ArtifactRepository } from "../../../src/core/artifacts/index.js";
 import { createInitialState, type State, type Task } from "../../../src/core/schemas/index.js";
 import { runImplementCommand } from "../../../src/workflows/commands/implement.js";
+import { hf_request_approval, hf_resolve_approval } from "../../../src/tools/approvals.js";
 
 const roots: string[] = [];
 const now = "2026-01-01T00:00:00.000Z";
@@ -42,6 +43,68 @@ describe("runImplementCommand", () => {
     expect(completed.ok).toBe(true);
     expect(completed.kernel.phaseAfter).toBe("IMPLEMENTED");
     await expect(new ArtifactRepository(root).readTasks()).resolves.toMatchObject({ completed: ["TASK-0001"] });
+  });
+
+  it("refuses to complete a refactor task whose behaviour drift has no approval, leaving it unfinished", async () => {
+    const root = await implementationProject("drift", "process.exit(1)");
+    await runImplementCommand({ target: root, taskId: "TASK-0001" });
+    await writeFile(join(root, "package.json"), JSON.stringify({ name: "drift", scripts: { test: "node -e \"process.exit(0)\"" } }), "utf8");
+
+    const repository = new ArtifactRepository(root);
+    const before = await repository.readState();
+    if (before === null) throw new Error("state missing");
+    await repository.writeState({
+      ...before,
+      activeChange: {
+        mode: "refactor",
+        specId: "SPEC-REFACTOR-0001",
+        taskId: "TASK-0001",
+        precondition: { characterizationSufficient: true, changesBehavior: true, approvedBehaviors: [], unapprovedBehaviors: ["src/feature.ts"] }
+      }
+    });
+
+    const completed = await runImplementCommand({ target: root, taskId: "TASK-0001", action: "complete" });
+
+    expect(completed.ok).toBe(false);
+    expect(completed.blockers.map((blocker) => blocker.code)).toContain("IMPLEMENTATION_BLOCKED");
+    expect(completed.message).toContain("src/feature.ts");
+    const tasks = await repository.readTasks();
+    expect(tasks?.completed).toEqual([]);
+    expect(tasks?.tasks[0]?.status).not.toBe("passed");
+    expect((await repository.readState())?.activeChange).toBeDefined();
+  });
+
+  it("completes the refactor task once an approval names the changed behaviour", async () => {
+    const root = await implementationProject("drift-approved", "process.exit(1)");
+    await runImplementCommand({ target: root, taskId: "TASK-0001" });
+    await writeFile(join(root, "package.json"), JSON.stringify({ name: "drift-approved", scripts: { test: "node -e \"process.exit(0)\"" } }), "utf8");
+
+    const requested = await hf_request_approval({
+      targetDir: root,
+      kind: "refactor-behavior-change",
+      resources: ["src/feature.ts"],
+      reason: "the refactor intentionally changes this behaviour"
+    });
+    await hf_resolve_approval({ targetDir: root, approvalId: requested.approval?.id ?? "", decision: "approved" });
+
+    const repository = new ArtifactRepository(root);
+    const before = await repository.readState();
+    if (before === null) throw new Error("state missing");
+    await repository.writeState({
+      ...before,
+      activeChange: {
+        mode: "refactor",
+        specId: "SPEC-REFACTOR-0001",
+        taskId: "TASK-0001",
+        precondition: { characterizationSufficient: true, changesBehavior: true, approvedBehaviors: ["src/feature.ts"], unapprovedBehaviors: ["src/feature.ts"] }
+      }
+    });
+
+    const completed = await runImplementCommand({ target: root, taskId: "TASK-0001", action: "complete" });
+
+    expect(completed.ok).toBe(true);
+    await expect(repository.readTasks()).resolves.toMatchObject({ completed: ["TASK-0001"] });
+    expect((await repository.readState())?.metrics.refactorsCompleted).toBe(1);
   });
 });
 

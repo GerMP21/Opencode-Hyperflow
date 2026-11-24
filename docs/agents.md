@@ -1,7 +1,7 @@
 > **Status: TARGET — HyperFlow v1.0 on OpenCode 2.**
-> This page describes the behaviour HyperFlow will have once the change `v1-parity-opencode-2` is implemented.
-> It is written ahead of the code. The **Current shipped state** section at the end of this page states what the released package does today and where the gap is.
-> Plan of record: `openspec/changes/v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
+> This page describes the shipped behaviour: HyperFlow v1.0 on OpenCode 2, as implemented by the change `v1-parity-opencode-2`.
+> The **Current shipped state** section at the end of this page states exactly what the package ships today.
+> Change record: `openspec/changes/v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
 
 # HyperFlow Agents
 
@@ -91,11 +91,9 @@ Read the posture column as the permission the host applies to the agent, before 
 | **`docs-librarian`** | — (delegated) | Retrieves and compresses the documentation an agent needs | allow | ask | ask |
 | `context-steward` | `/hf-handoff` | Maintains the handoff, the indexes, and the context packs | allow | ask | ask |
 
-The five agents in **bold** in the table above are new in v1.0: `product-interviewer`, `bdd-writer`, `fuzz-smith`, `release-guardian`, and `docs-librarian`. They are named by the PRD, are required by the inventory check, and are absent from the released package.
+The five agents in **bold** in the table above are new in v1.0: `product-interviewer`, `bdd-writer`, `fuzz-smith`, `release-guardian`, and `docs-librarian`. They are named by the PRD, are required by the inventory check, and ship installed like the other eleven.
 
 ---
-
-> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
 ## How agents are delivered
 
@@ -107,16 +105,16 @@ The delivery model follows from that:
 |---|---|---|
 | Agents | 16 | Copied by `install` into `.opencode/agents/` |
 | Commands | 21 | Registered by the plugin from packaged prompt bodies; never copied |
-| Skills | 34 | Registered by the plugin from packaged content; never copied |
-| Tools | 36 | Registered by the plugin under the HyperFlow tool namespace; never copied |
+| Skills | 37 | Registered by the plugin from packaged content; never copied |
+| Tools | 42 | Registered by the plugin under the `hyperflow` namespace; never copied |
 
 Consequences a reader should expect:
 
 - **`install` writes agents and the `.hyperflow/` tree, nothing else** in the prompt surface. There is no `.opencode/commands/`, `.opencode/skills/` or `.opencode/tools/` to keep in sync, and no second copy of the skills.
 - **Removing the plugin removes commands and skills but not agents.** The installed agent files stay, unmodified; the slash commands stop resolving. That is the intended split between installed content and registered content.
-- **`src/assets/agents/` is the single source.** The never-shipped `src/templates/` tree is deleted; its name list is harvested into the inventory check before deletion.
+- **`src/assets/opencode/agents/` is the single source.** The never-shipped `src/templates/` tree is deleted; its name list is harvested into the inventory check before deletion.
 - **The installer is idempotent and conservative.** A second install writes nothing; a user-edited agent file is skipped and reported, or backed up when `--force` is used.
-- **`doctor` reports what is present.** It measures the installed agent files and reports that number. It does not substitute the expected count, and eleven installed agents are reported as eleven.
+- **`doctor` reports what is present.** It measures the installed agent files and reports that number. It does not substitute the expected count, and sixteen installed agents are reported as sixteen.
 - **The inventory check is the gate.** It asserts the sixteen names, rejects extras, fails on any scaffold marker or placeholder body, and fails when a command's declared agent is missing. A broken binding is an installation error, not a runtime surprise.
 
 ---
@@ -201,8 +199,6 @@ Every section below has the same shape: role, when the host engages the agent, t
 - A valid path produces atomic specs, questions, decisions, and an index that resolves back to source sections.
 - Ambiguous sections become questions; explicit decisions become decision records.
 - A stack-less repository is asked for language, framework, runtime, datastore and deployment target.
-
-> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
 ### `product-interviewer`
 
@@ -308,8 +304,6 @@ Every section below has the same shape: role, when the host engages the agent, t
 - No detectable stack produces stack questions, not a guess.
 - Missing dependencies are listed and not installed.
 - Every configured command is executable or explicitly marked as requiring setup.
-
-> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
 ### `bdd-writer`
 
@@ -464,8 +458,6 @@ Every section below has the same shape: role, when the host engages the agent, t
 - Each finding names the file and line class it concerns.
 - A clean review states the surfaces it checked.
 
-> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
-
 ### `release-guardian`
 
 **Role.** Turns a verified project into a releasable one: CI configuration, release notes, rollback plan, and the checklists a human needs. It never ships anything itself.
@@ -491,8 +483,6 @@ Every section below has the same shape: role, when the host engages the agent, t
 - A failing required gate blocks shipping and names the gates; an unmet non-required gate is reported as a warning.
 - An undetected provider is omitted and the absence is stated, not fabricated.
 - The audit trail records the transition, the artifacts written, the time, and any dirty-tree confirmation.
-
-> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
 ### `docs-librarian`
 
@@ -578,8 +568,6 @@ Three agents own no command and exist only as delegates: `bdd-writer`, `security
 
 ---
 
-> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
-
 ## How agent behaviour is enforced
 
 A prompt cannot refuse. Every rule on this page that matters is therefore enforced outside the prompt, in the plugin, before and around the agent's turn. The agent supplies judgement; the surrounding layers decide what is permitted.
@@ -622,22 +610,22 @@ Then wire it in:
 
 ## Current shipped state
 
-The released package is not the system described above. This table states the measured gap.
+The package ships the system described above. This table states what is installed and enforced today.
 
-| Area | Released today | Target (v1.0) |
-|---|---|---|
-| Agent inventory | 11 agents installed under `.opencode/agents/`; `product-interviewer`, `bdd-writer`, `fuzz-smith`, `release-guardian` and `docs-librarian` exist only as stubbed outlines in the never-shipped `src/templates/` tree | 16 installed agents, all with substantive bodies, asserted by an inventory check |
-| Command → agent bindings | 21 command templates; three declare an agent that is not installed — `/hf-clarify` → `product-interviewer`, `/hf-fuzz` → `fuzz-smith`, `/hf-ship` → `release-guardian` — so those commands cannot route | Every declared agent exists; a dangling binding fails the inventory check as an installation error |
-| Command registration | Commands are markdown files installed into `.opencode/commands/`; the plugin registers none | 21 commands registered by the plugin, each with a stable name, a description, an owning agent and kernel preflight |
-| Edit posture | 9 of the 11 agents declare `edit: allow`; only `review-sentinel` and `security-auditor` deny edits | Every agent declares `edit: ask`, except the two read-only reviewers, which deny |
-| Shell posture | `build-engineer` and `test-strategist` declare `bash: allow`; the rest ask per command | Every agent declares `bash: ask`; installs, deletions, migrations and commits are separately approved |
-| Read-only reviewers | `review-sentinel` and `security-auditor` deny edits, and this is the shipped behaviour | Unchanged: review and security remain non-editing |
-| Agent delivery | `install` copies agents, commands, skills and tools into `.opencode/{agents,commands,skills,tools}` | `install` copies agents only; commands, skills and tools come from the registered plugin |
-| Permission enforcement | The permission block is declared in the agent frontmatter but there is no phase-scoped rule layer or approval record behind it | Phase-scoped path and operation rules, ten approval kinds, refusals that block instead of advancing |
-| Deploy guard | No deploy guard: the plugin entrypoint exports no plugin factory, so no hook refuses a deploy | Deployment denied in every phase, by resolved action rather than substring, with the refusal audited |
-| Conductor steering | The conductor checks illegal transitions and failing gates but does not steer the model to clarification when the specs are incomplete | Incomplete specs route to `/hf-clarify` and `product-interviewer` instead of implementation |
-| Session context | No session hook injects workflow facts, so the model's guidance is prose rather than measured state | Each session receives the phase, the blockers, the next legal actions and the phase's permission rules |
-| Doc alignment | Guides state counts and bindings that do not match the installed set | Every documented count, command and agent matches the shipped surface, enforced by a documentation check |
+| Area | Shipped today |
+|---|---|
+| Agent inventory | 16 agents installed under `.opencode/agents/`, all with substantive bodies, asserted by an inventory check |
+| Command → agent bindings | Every declared agent exists; a dangling binding fails the inventory check as an installation error |
+| Command registration | 21 commands registered by the plugin, each with a stable name, a description, an owning agent and kernel preflight |
+| Edit posture | Every agent declares `edit: ask`, except the two read-only reviewers, which deny |
+| Shell posture | Every agent declares `bash: ask`; installs, deletions, migrations and commits are separately approved |
+| Read-only reviewers | `review-sentinel` and `security-auditor` deny edits |
+| Agent delivery | `install` copies agents only; commands, skills and tools come from the registered plugin |
+| Permission enforcement | Phase-scoped path and operation rules, ten approval kinds, and refusals that block instead of advancing |
+| Deploy guard | Deployment denied in every phase, by resolved action rather than substring, with the refusal audited |
+| Conductor steering | Incomplete specs route to `/hf-clarify` and `product-interviewer` instead of implementation |
+| Session context | Each session receives the phase, the blockers, the next legal actions and the phase's permission rules |
+| Doc alignment | Every documented count, command and agent matches the shipped surface, enforced by a documentation check |
 
 ## See also
 

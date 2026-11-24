@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 
 import { managedVersion } from "./conflict-policy.js";
 import { planPluginRemoval, writePluginRemoval } from "./config-merge.js";
-import { renderTemplateAssets } from "./template-renderer.js";
+import { renderPluginManifestAsset, renderTemplateAssets } from "./template-renderer.js";
 
 export interface UninstallOptions {
   target?: string;
@@ -43,7 +43,7 @@ export async function uninstall(options: UninstallOptions = {}): Promise<Uninsta
   };
 
   try {
-    const assets = await renderTemplateAssets({ minimal: false });
+    const assets = [...(await renderTemplateAssets({ minimal: false })), await renderPluginManifestAsset()];
 
     for (const asset of assets) {
       const targetPath = join(target, asset.path);

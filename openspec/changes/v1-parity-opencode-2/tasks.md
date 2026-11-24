@@ -14,8 +14,8 @@ Scope is fixed: all 17 capabilities ship. If a group overruns, the estimate move
 - [x] 1.1 Replace the V1 SDK dependency with `@opencode/plugin` 2.x, and verify `npm ci` exits 0 and no source file references the retired SDK
 - [x] 1.2 Create the host adapter runtime that resolves the project root and the shared artifact/kernel handles, and verify a unit test resolves the root from the host location and falls back to an explicit argument
 - [x] 1.3 Build the tool registry as one entry table with a zod-to-JSON-Schema conversion, and verify a table-driven test enumerates every entry and converts every schema without error
-- [ ] 1.4 Export a real plugin definition from the package entry point that registers the tool registry on load, and verify a scratch project on OpenCode 2 loads the plugin and lists its tools
-- [ ] 1.5 Give every tool a single stable name under one namespace, and verify the host listing contains no duplicates and no tool outside the registry
+- [x] 1.4 Export a real plugin definition from the package entry point that registers the tool registry on load, and verify a scratch project on OpenCode 2 loads the plugin and lists its tools
+- [x] 1.5 Give every tool a single stable name under one namespace, and verify the host listing contains no duplicates and no tool outside the registry
 - [x] 1.6 Delete the broken V1-shaped tool wrappers and plugin stubs, and verify no file in `src/` references the retired hook names
 - [x] 1.7 Add a registry contract test that invokes every entry against a fixture root, and verify the test fails when one entry's argument shape is deliberately wrong
 - [x] 1.8 Replace the single implementation tool with the three lifecycle tools, and verify the first refuses to start when the target test already passes and the third stops after the repair limit
@@ -26,7 +26,7 @@ Scope is fixed: all 17 capabilities ship. If a group overruns, the estimate move
 - [x] 2.1 Harvest the PRD name lists for agents, command prompt bodies, and skills into a checklist file, and verify the checklist matches the PRD's mandated counts
 - [x] 2.2 Write the five missing agents, and verify a test asserts all sixteen agent names resolve to an installed file with valid frontmatter
 - [x] 2.3 Write the twenty-one missing skills, and verify each skill directory contains a skill file above the minimum length and with valid frontmatter
-- [ ] 2.4 Package the command prompt bodies and skill content with the plugin while keeping agents as installed files, and verify the installer copies only agent files into a project
+- [x] 2.4 Package the command prompt bodies and skill content with the plugin while keeping agents as installed files, and verify the installer copies only agent files into a project
 - [x] 2.5 Delete the never-shipped stub tree and its inventory test, and verify no source file references the deleted path
 - [x] 2.6 Add an inverted inventory test that fails on any scaffold marker and on any missing agent, command body, or skill, and verify it fails against a planted marker. It must also assert that every command's declared agent resolves to an installed agent
 - [x] 2.7 Fix the three command templates that reference agents which do not exist, and verify every command's declared agent resolves
@@ -43,7 +43,7 @@ Scope is fixed: all 17 capabilities ship. If a group overruns, the estimate move
 
 ## 4. Installer and CLI — installer-cli
 
-- [ ] 4.1 Shrink the installer to agent files and create the full PRD artifact directory set, and verify a fresh install produces the PRD tree
+- [x] 4.1 Shrink the installer to agent files and create the full PRD artifact directory set, and verify a fresh install produces the PRD tree
 - [x] 4.2 Replace the fabricated asset counts with measured counts, and verify a test asserts the real installed count rather than a floor
 - [x] 4.3 Implement the three missing doctor checks — plugin registration, configured test command, configured lint command — and verify each has its own test
 - [x] 4.4 Make the config merge preserve comments and existing plugin entries while writing the current key, and verify a config with comments and a legacy entry survives unchanged apart from the new entry
@@ -60,8 +60,8 @@ Scope is fixed: all 17 capabilities ship. If a group overruns, the estimate move
 - [x] 5.5 Persist per-gate evidence and reference it from the verification report, and verify every reported gate resolves to an existing evidence path. `setup-required` is distinct from `failed`: it is never listed as a failure, and a required gate that has not passed keeps the project out of `VERIFIED`
 - [x] 5.6 Make all ten approval kinds requestable and record the grants durably, and verify each kind has a test and survives a restart
 - [x] 5.7 Enforce the phase-scoped permission table, and verify each of the nine rows has a test asserting the permitted and refused operations
-- [ ] 5.8 Implement the bugfix workflow so a production-code edit is refused until the regression test has been observed failing, and verify the refusal names the missing precondition
-- [ ] 5.9 Implement the refactor workflow so a production-code edit is refused until characterisation tests exist and are judged sufficient, and verify the workflow emits behaviour-drift evidence
+- [x] 5.8 Implement the bugfix workflow so a production-code edit is refused until the regression test has been observed failing, and verify the refusal names the missing precondition
+- [x] 5.9 Implement the refactor workflow so a production-code edit is refused until characterisation tests exist and are judged sufficient, and verify the workflow emits behaviour-drift evidence
 - [x] 5.10 Feed fuzz inputs to the project's target instead of generating strings beside it, and verify the harness receives the recorded cases and the run is reproducible from its seed
 - [x] 5.11 Add AST-aware ablation with the string-based path retained as a fallback, and verify the mode used is recorded and the source file is provably restored even when the run fails partway
 - [x] 5.12 Wire the ablation-sensitivity gate into verification so a surviving mutant fails the project, and verify a fixture with a surviving mutant does not reach the verified phase
@@ -100,7 +100,7 @@ Scope is fixed: all 17 capabilities ship. If a group overruns, the estimate move
 - [x] 7.4 Document the minimum supported host version and mark older major versions unsupported, and verify the documentation check fails when the stated version is below the package requirement
 - [x] 7.5 Distinguish supported features from scaffolded or unsupported ones across the documentation, and verify every scaffolded feature in the tree is listed as unsupported
 - [x] 7.6 Publish the release history for this change with the versions, dates, and behaviour changes, and verify each entry corresponds to a released package version
-- [ ] 7.7 Re-baseline the shipped-state columns, the asset inventory, and the documentation check once the implementation lands, and verify the check passes against the implemented inventory rather than the current one
+- [x] 7.7 Re-baseline the shipped-state columns, the asset inventory, and the documentation check once the implementation lands, and verify the check passes against the implemented inventory rather than the current one
 
 ## 8. Integration and release qualification
 

@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import { ArtifactRepository, atomicWriteFile, atomicWriteJson } from "../../core/artifacts/index.js";
 import { CURRENT_SCHEMA_VERSION, type Task } from "../../core/schemas/index.js";
+import { hf_has_approval } from "../../tools/approvals.js";
 import { hf_detect_behavior_drift } from "../../tools/drift.js";
 import { rootOf } from "./shared.js";
 
@@ -71,11 +72,47 @@ export async function runRefactorCommand(options: RefactorCommandOptions) {
   };
   await appendTask(repository, task);
 
-  const sufficient = options.sufficient === true;
+  // The gate needs characterization tests to exist AND be judged sufficient.
+  // A bare `sufficient: true` with no tests is not evidence.
+  const sufficient = options.sufficient === true && characterizationTests.length > 0;
   const drift = await hf_detect_behavior_drift({ targetDir: root, ...(options.changedFiles === undefined ? {} : { changedFiles: options.changedFiles }) });
-  const blockers = sufficient
-    ? []
-    : [{ code: "CHARACTERIZATION_REQUIRED", message: `Characterization tests for ${refactorSpecId} must exist and be judged sufficient before editing application code.` }];
+  // Check coverage per behaviour, not just "any grant exists": an approval
+  // that names a different path does not authorize this one.
+  const observedBehaviorChanges = [
+    ...new Set([...drift.report.approvedChanges, ...drift.report.unapprovedChanges.map((change) => change.path)])
+  ];
+  const approvedBehaviors: string[] = [];
+  const unapprovedBehaviors: string[] = [];
+  for (const behavior of observedBehaviorChanges) {
+    const grant = await hf_has_approval({ targetDir: root, kind: "refactor-behavior-change", resource: behavior });
+    (grant.allowed ? approvedBehaviors : unapprovedBehaviors).push(behavior);
+  }
+  const changesBehavior = approvedBehaviors.length > 0 || unapprovedBehaviors.length > 0;
+  const driftStatus = unapprovedBehaviors.length > 0 ? "unapproved" : approvedBehaviors.length > 0 ? "approved" : "zero";
+
+  const blockers: Array<{ code: string; message: string }> = [];
+  if (!sufficient) {
+    blockers.push({ code: "CHARACTERIZATION_REQUIRED", message: `Characterization tests for ${refactorSpecId} must exist and be judged sufficient before editing application code.` });
+  }
+  if (unapprovedBehaviors.length > 0) {
+    blockers.push({
+      code: "REFACTOR_DRIFT_UNAPPROVED",
+      message: `Behavior drift is not covered by a refactor-behavior-change approval: ${unapprovedBehaviors.join(", ")}. Record an approval naming each changed behavior before the refactor can complete.`
+    });
+  }
+
+  const appCodeEditsAllowed = sufficient && unapprovedBehaviors.length === 0;
+  const activeChange = {
+    mode: "refactor" as const,
+    specId: refactorSpecId,
+    taskId,
+    precondition: {
+      characterizationSufficient: sufficient,
+      changesBehavior,
+      approvedBehaviors,
+      unapprovedBehaviors
+    }
+  };
 
   const evidence = {
     version: CURRENT_SCHEMA_VERSION,
@@ -87,6 +124,10 @@ export async function runRefactorCommand(options: RefactorCommandOptions) {
     comparedBehaviors: characterizationTests,
     expectedDrift: 0,
     observedDrift: drift.report.changedFiles.length,
+    approvedBehaviors,
+    unapprovedBehaviors,
+    driftStatus,
+    appCodeEditsAllowed,
     driftPath: drift.path,
     recordedAt: new Date().toISOString()
   };
@@ -102,6 +143,7 @@ export async function runRefactorCommand(options: RefactorCommandOptions) {
       "",
       `Expected drift: 0`,
       `Observed drift: ${String(evidence.observedDrift)}`,
+      `Drift status: ${driftStatus}`,
       "",
       "## Compared behaviors",
       "",
@@ -111,25 +153,78 @@ export async function runRefactorCommand(options: RefactorCommandOptions) {
       "",
       ...(drift.report.changedFiles.length === 0 ? ["- No behavior-affecting changes were observed."] : drift.report.changedFiles.map((file) => `- ${file}`)),
       "",
+      ...(approvedBehaviors.length === 0
+        ? []
+        : ["## Approved behaviors", "", "The drift is reported as approved rather than as zero:", "", ...approvedBehaviors.map((file) => `- ${file}`), ""]),
+      ...(unapprovedBehaviors.length === 0
+        ? []
+        : ["## Unapproved behaviors", "", "Completion is blocked until a refactor-behavior-change approval names each behavior:", "", ...unapprovedBehaviors.map((file) => `- ${file}`), ""]),
       `Raw report: ${drift.path}`,
       ""
     ].join("\n")
   );
+
+  // Record the active change so the guard enforces the characterization gate
+  // and the behaviour-change approval. Re-read state because allocating the
+  // task id has already advanced the artifact counters.
+  const current = state === null ? null : await repository.readState();
+  if (current !== null) {
+    await repository.appendAuditEvent({
+      id: auditId(),
+      runId: null,
+      event: "refactor.started",
+      phase: current.phase,
+      occurredAt: new Date().toISOString(),
+      actor: "tool",
+      details: { mode: "refactor", specId: refactorSpecId, taskId }
+    });
+    await repository.appendAuditEvent({
+      id: auditId(),
+      runId: null,
+      event: appCodeEditsAllowed ? "refactor.permission.granted" : "refactor.permission.withheld",
+      phase: current.phase,
+      occurredAt: new Date().toISOString(),
+      actor: "tool",
+      details: {
+        precondition: "characterizationSufficient",
+        characterizationSufficient: sufficient,
+        changesBehavior,
+        driftStatus,
+        approvedBehaviors,
+        unapprovedBehaviors,
+        blockers: blockers.map((blocker) => blocker.code)
+      }
+    });
+    await repository.writeState({ ...current, updatedAt: new Date().toISOString(), activeChange });
+  }
 
   return {
     ok: true,
     command: "hf-refactor" as const,
     refactorSpec: { id: refactorSpecId, path: join(root, ".hyperflow", "specs", `${refactorSpecId}.md`) },
     task,
+    activeChange,
     characterizationTests,
     sufficient,
     drift: drift.report,
+    driftStatus,
+    approvedBehaviors,
+    unapprovedBehaviors,
     evidencePath,
     evidenceJsonPath,
-    appCodeEditsAllowed: sufficient,
+    appCodeEditsAllowed,
+    completionAllowed: appCodeEditsAllowed,
     blockers,
-    nextAction: sufficient ? `Run hf-implement for ${taskId}.` : `Write characterization tests for the target and rerun hf-refactor with sufficient: true.`
+    nextAction: appCodeEditsAllowed
+      ? `Run hf-implement for ${taskId}.`
+      : sufficient
+        ? `Record a refactor-behavior-change approval naming ${unapprovedBehaviors.join(", ")} before completing the refactor.`
+        : `Write characterization tests for the target and rerun hf-refactor with sufficient: true.`
   };
+}
+
+function auditId(): string {
+  return `AUD-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 async function appendTask(repository: ArtifactRepository, task: Task): Promise<void> {

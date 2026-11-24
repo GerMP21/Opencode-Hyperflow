@@ -171,6 +171,16 @@ describe("tool registry", () => {
     expect(new Set(names).size).toBe(names.length);
   });
 
+  it("gives every tool one stable name under the hf_ prefix", () => {
+    for (const tool of registry) {
+      expect(tool.name, `${tool.name} is a stable namespaced name`).toMatch(/^hf_[a-z0-9_]+$/);
+    }
+  });
+
+  it("holds exactly the 42 declared entries", () => {
+    expect(registry).toHaveLength(42);
+  });
+
   it("gives every tool a description and a schema", () => {
     for (const tool of registry) {
       expect(tool.description.length, `${tool.name} description`).toBeGreaterThan(10);

@@ -161,6 +161,24 @@ describe("phase-scoped permission table", () => {
     expect(verdict.approvalKind).toBe("refactor-behavior-change");
   });
 
+  it("names the missing regression test when a bugfix edit has no observed failure", () => {
+    const verdict = evaluatePermission({ phase: "BUGFIX", operation: "edit-app-code", target: "src/invoice.ts" });
+
+    expect(verdict.allowed).toBe(false);
+    expect(verdict.reason).toContain("requires a regression test reproducing the defect to exist and be observed failing");
+    expect(verdict.reason).toContain("BUGFIX");
+    expect(verdict.reason).toContain("src/invoice.ts");
+  });
+
+  it("names the missing characterization tests when a refactor edit is premature", () => {
+    const verdict = evaluatePermission({ phase: "REFACTOR", operation: "edit-app-code", target: "src/billing.ts" });
+
+    expect(verdict.allowed).toBe(false);
+    expect(verdict.reason).toContain("requires characterization tests to exist or be confirmed sufficient");
+    expect(verdict.reason).toContain("REFACTOR");
+    expect(verdict.reason).toContain("src/billing.ts");
+  });
+
   it("requires the security-critical grant for a security-critical path, whatever the phase", () => {
     const verdict = evaluatePermission({
       phase: "REFACTOR",

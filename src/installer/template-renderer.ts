@@ -17,7 +17,7 @@ export const RenderTemplateOptionsSchema = z.object({
 
 export type RenderTemplateOptions = z.infer<typeof RenderTemplateOptionsSchema>;
 
-export type TemplateAssetKind = "agent" | "command" | "skill" | "plugin-manifest" | "seed";
+export type TemplateAssetKind = "agent" | "plugin-manifest" | "seed";
 
 export interface TemplateAsset {
   path: string;
@@ -30,62 +30,44 @@ export interface TemplateAsset {
 /**
  * Renders the assets the installer writes into a project.
  *
- * Only agent files are installed outside the plugin directory. Commands and
- * skills ride along inside the plugin directory because the host loads them
- * from packaged content; tools are registered programmatically and have no
- * file form at all.
+ * The installer's whole job is the agent surface: the host's agent API can
+ * list, get, update and remove agents but cannot add one, so agents must be
+ * installed files. Command prompt bodies and skills are packaged with the
+ * plugin and registered from the package, and tools have no file form at all.
  */
 export async function renderTemplateAssets(options: RenderTemplateOptions = { minimal: false }): Promise<TemplateAsset[]> {
   const parsed = RenderTemplateOptionsSchema.parse(options);
   const sourceRoot = assetsRoot();
   const agents = await readFlatAssets(join(sourceRoot, "agents"), ".md");
-  const commands = await readFlatAssets(join(sourceRoot, "commands"), ".md");
-  const skills = await readFlatAssets(join(sourceRoot, "skills"), null);
-  const manifest = await readFile(join(sourceRoot, "package.json"), "utf8");
 
-  const assets: TemplateAsset[] = [];
-
-  for (const agent of agents) {
-    assets.push({
-      path: `${AGENTS_DIRECTORY}/${agent.relativePath}`,
+  return agents
+    .map((agent) => ({
+      path: normalizeRelativePath(`${AGENTS_DIRECTORY}/${agent.relativePath}`),
       content: withManagedMarker(agent.body, agent.relativePath),
       version: TEMPLATE_VERSION,
       optional: false,
-      kind: "agent",
-    });
-  }
+      kind: "agent" as const,
+    }))
+    .filter((asset) => !parsed.minimal || !asset.optional);
+}
 
-  for (const command of commands) {
-    assets.push({
-      path: `${PLUGIN_DIRECTORY}/commands/${command.relativePath}`,
-      content: withManagedMarker(command.body, command.relativePath),
-      version: TEMPLATE_VERSION,
-      optional: false,
-      kind: "command",
-    });
-  }
-
-  for (const skill of skills) {
-    assets.push({
-      path: `${PLUGIN_DIRECTORY}/skills/${skill.relativePath}`,
-      content: withManagedMarker(skill.body, skill.relativePath),
-      version: TEMPLATE_VERSION,
-      optional: true,
-      kind: "skill",
-    });
-  }
-
-  assets.push({
-    path: `${PLUGIN_DIRECTORY}/package.json`,
+/**
+ * Renders the plugin manifest the installer writes to
+ * `.opencode/plugins/hyperflow/package.json`.
+ *
+ * It is a distinct asset kind, not a command or a skill: the directory is what
+ * makes the host load the plugin, and the manifest inside it is what tells the
+ * host how to do so. Commands and skills stay out of the project entirely.
+ */
+export async function renderPluginManifestAsset(): Promise<TemplateAsset> {
+  const manifest = await readFile(join(assetsRoot(), "package.json"), "utf8");
+  return {
+    path: normalizeRelativePath(`${PLUGIN_DIRECTORY}/package.json`),
     content: withManagedMarker(manifest, "package.json"),
     version: TEMPLATE_VERSION,
     optional: false,
     kind: "plugin-manifest",
-  });
-
-  return assets
-    .filter((asset) => !parsed.minimal || !asset.optional)
-    .map((asset) => ({ ...asset, path: normalizeRelativePath(asset.path) }));
+  };
 }
 
 /**

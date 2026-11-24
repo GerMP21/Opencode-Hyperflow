@@ -1,6 +1,6 @@
 import { ArtifactRepository } from "../core/artifacts/index.js";
 import { evaluatePermission, type PermissionOperation, type PermissionVerdict } from "../core/permissions.js";
-import { ApprovalKindSchema, type ApprovalKind } from "../core/schemas/index.js";
+import { ApprovalKindSchema, type ApprovalKind, type State } from "../core/schemas/index.js";
 import { hf_has_approval } from "../tools/approvals.js";
 import type { PluginRuntime } from "./runtime.js";
 
@@ -241,8 +241,7 @@ export function createToolGuard(runtime?: PluginRuntime) {
     }
 
     const resolved = resolveToolOperation(input.tool, input.input);
-    if (resolved === null) return;
-    if (resolved.operation === "deploy") throw new Error(DEPLOY_REFUSAL);
+    if (resolved !== null && resolved.operation === "deploy") throw new Error(DEPLOY_REFUSAL);
 
     // Without a runtime there is no project to read. The deploy denial above
     // still applies; everything else is left to the host.
@@ -250,6 +249,39 @@ export function createToolGuard(runtime?: PluginRuntime) {
 
     const state = await runtime.repository().readState();
     if (state === null) return;
+
+    // A refactor with unapproved behaviour drift must not be completed. The
+    // approval may have been granted after the refactor started, so the grant
+    // is checked here rather than trusting the recorded drift status.
+    if (isCompletionTool(input.tool)) {
+      await refuseUnapprovedRefactorCompletion(runtime, state);
+    }
+
+    if (resolved === null) return;
+
+    // While a bugfix or refactor is active, its precondition decides whether
+    // application code may be edited. The BUGFIX/REFACTOR permission rows carry
+    // the regression-test and characterization-test gates, so the active
+    // workflow's context is what the table must see. Projects with no active
+    // change keep the ordinary phase-table behaviour below.
+    const active = state.activeChange;
+    if (active !== undefined && resolved.operation === "edit-app-code") {
+      const verdict = evaluatePermission({
+        phase: active.mode === "bugfix" ? "BUGFIX" : "REFACTOR",
+        operation: resolved.operation,
+        target: resolved.target,
+        context: active.precondition
+      });
+
+      if (!verdict.allowed) {
+        if (verdict.approvalKind !== null) {
+          const grant = await hf_has_approval({ targetDir: runtime.root, kind: verdict.approvalKind, resource: resolved.target });
+          if (grant.allowed) return;
+        }
+        throw new Error(renderPermissionRefusal(verdict));
+      }
+      return;
+    }
 
     const verdict = evaluatePermission({ phase: state.phase, operation: resolved.operation, target: resolved.target });
     if (verdict.operation === "deploy") throw new Error(DEPLOY_REFUSAL);
@@ -262,6 +294,35 @@ export function createToolGuard(runtime?: PluginRuntime) {
 
     throw new Error(renderPermissionRefusal(verdict));
   };
+}
+
+/** True when the host is invoking the task-completion tool. */
+function isCompletionTool(tool: string): boolean {
+  return /hf_complete_task$/.test(tool);
+}
+
+/**
+ * Refuses a refactor completion when behaviour drift is still uncovered by an
+ * approved `refactor-behavior-change` grant, naming every uncovered behaviour.
+ */
+async function refuseUnapprovedRefactorCompletion(runtime: PluginRuntime, state: State): Promise<void> {
+  const active = state.activeChange;
+  if (active === undefined || active.mode !== "refactor") return;
+
+  const unapproved = active.precondition.unapprovedBehaviors ?? [];
+  if (unapproved.length === 0) return;
+
+  const uncovered: string[] = [];
+  for (const behavior of unapproved) {
+    const grant = await hf_has_approval({ targetDir: runtime.root, kind: "refactor-behavior-change", resource: behavior });
+    if (!grant.allowed) uncovered.push(behavior);
+  }
+  if (uncovered.length === 0) return;
+
+  throw new Error(
+    `Refused: the refactor cannot complete because behavior drift is not approved: ${uncovered.join(", ")}. ` +
+      `Request and record a refactor-behavior-change approval naming each changed behavior.`
+  );
 }
 
 /** The artifact repository for a root, used by the hooks. */

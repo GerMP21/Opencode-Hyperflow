@@ -1,6 +1,6 @@
 import { type ArtifactRepository } from "../artifacts/index.js";
 import { assertLegalPhaseTransition, isLegalPhaseTransition } from "../schemas/transitions.js";
-import { createInitialState, type State, type WorkflowPhase } from "../schemas/index.js";
+import { createInitialState, type ActiveChange, type State, type WorkflowPhase } from "../schemas/index.js";
 
 export type WorkflowOperation = "read" | "edit-hyperflow" | "edit-app-code" | "dependency-install" | string;
 
@@ -116,13 +116,57 @@ export class WorkflowKernel {
     }
 
     const updated = update === undefined ? { state } : await update(state);
+    const active = updated.state.activeChange;
+
+    // A refactor with drift that no approval covers must not reach completion.
+    // The refusal names each uncovered behaviour and leaves the active change
+    // in place so the approval can be recorded and the completion retried.
+    if (active !== undefined && active.mode === "refactor" && request.targetPhase === "IMPLEMENTED" && hasUnapprovedRefactorDrift(active, updated.state)) {
+      const blockers: WorkflowBlocker[] = [
+        {
+          code: "REFACTOR_DRIFT_UNAPPROVED",
+          message:
+            `Refactor ${active.specId} cannot complete: behavior drift is not covered by a refactor-behavior-change approval: ` +
+            `${(active.precondition.unapprovedBehaviors ?? []).join(", ")}. Record an approval naming each changed behavior.`
+        }
+      ];
+      await this.audit("workflow.command.blocked", phaseBefore, { command: request.command, phaseBefore, phaseAfter: phaseBefore, blockers, telemetry: "local-only" });
+      await this.audit(`${active.mode}.completion.blocked`, phaseBefore, {
+        specId: active.specId,
+        taskId: active.taskId,
+        unapprovedBehaviors: active.precondition.unapprovedBehaviors ?? [],
+        blockers: blockers.map((blocker) => blocker.code),
+        telemetry: "local-only"
+      });
+      return { ok: false, command: request.command, phaseBefore, phaseAfter: phaseBefore, state, blockers };
+    }
+
+    // Completion and blocking of an active change are the workflow's outcome.
+    // It is recorded in the audit trail and counted in its own metric, never
+    // folded into ordinary task completion. A blocked run is not a success.
+    const outcome = active === undefined ? null : changeOutcome(request.targetPhase);
+    const sourceState = active !== undefined && outcome !== null ? applyChangeOutcome(updated.state, active, outcome) : updated.state;
+
     const nextState: State = {
-      ...updated.state,
+      ...sourceState,
       phase: request.targetPhase,
-      currentTaskId: request.targetPhase === "IMPLEMENTING" && request.taskId !== undefined ? request.taskId : updated.state.currentTaskId,
+      currentTaskId: request.targetPhase === "IMPLEMENTING" && request.taskId !== undefined ? request.taskId : sourceState.currentTaskId,
       updatedAt: new Date().toISOString()
     };
     await this.options.repository.writeState(nextState);
+
+    if (outcome !== null && active !== undefined) {
+      await this.audit(`${active.mode}.${outcome}`, request.targetPhase, {
+        specId: active.specId,
+        taskId: active.taskId,
+        mode: active.mode,
+        outcome,
+        approvedBehaviors: active.precondition.approvedBehaviors ?? [],
+        unapprovedBehaviors: active.precondition.unapprovedBehaviors ?? [],
+        telemetry: "local-only"
+      });
+    }
+
     await this.audit("workflow.command.completed", request.targetPhase, {
       command: request.command,
       phaseBefore,
@@ -169,4 +213,40 @@ export class WorkflowKernel {
       details
     });
   }
+}
+
+/** A workflow's terminal transition, when the request is one. */
+function changeOutcome(targetPhase: WorkflowPhase): "completed" | "blocked" | null {
+  if (targetPhase === "IMPLEMENTED") return "completed";
+  if (targetPhase === "BLOCKED") return "blocked";
+  return null;
+}
+
+/**
+ * True when a refactor recorded unapproved drift and no approved
+ * `refactor-behavior-change` grant exists yet. The per-behaviour coverage is
+ * enforced by the tool guard; the kernel only needs to know whether any grant
+ * has cleared the drift before it may count the run as completed.
+ */
+function hasUnapprovedRefactorDrift(active: ActiveChange, state: State): boolean {
+  const unapproved = active.precondition.unapprovedBehaviors ?? [];
+  if (unapproved.length === 0) return false;
+  return !state.approvals.records.some((record) => record.kind === "refactor-behavior-change" && record.status === "approved");
+}
+
+/**
+ * Clears the active change and, for a completed run, increments the workflow's
+ * own metric. A blocked run is recorded as such and is never counted as a
+ * completed change.
+ */
+function applyChangeOutcome(state: State, active: ActiveChange, outcome: "completed" | "blocked"): State {
+  const next: State = { ...state };
+  delete next.activeChange;
+  if (outcome === "completed") {
+    next.metrics =
+      active.mode === "bugfix"
+        ? { ...state.metrics, bugfixesCompleted: (state.metrics.bugfixesCompleted ?? 0) + 1 }
+        : { ...state.metrics, refactorsCompleted: (state.metrics.refactorsCompleted ?? 0) + 1 };
+  }
+  return next;
 }

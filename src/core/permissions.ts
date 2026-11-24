@@ -43,11 +43,11 @@ export type PermissionOperation = (typeof permissionOperations)[number];
 
 export interface PermissionContext {
   /** Bugfix gate: a regression test reproducing the defect has been observed failing. */
-  readonly regressionTestObserved?: boolean;
+  readonly regressionTestObserved?: boolean | undefined;
   /** Refactor gate: characterization tests exist or are confirmed sufficient. */
-  readonly characterizationSufficient?: boolean;
+  readonly characterizationSufficient?: boolean | undefined;
   /** Refactor gate: the edit changes observable behaviour and needs an explicit grant. */
-  readonly changesBehavior?: boolean;
+  readonly changesBehavior?: boolean | undefined;
 }
 
 export interface PermissionInput {

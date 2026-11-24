@@ -3,9 +3,9 @@
 **Structured workflow automation for OpenCode.** HyperFlow turns a PRD into a gated, auditable engineering workflow — atomic specs, an approved plan, a task graph, test-first implementation, and a verification report — with every artifact committed to your repository and every destructive step behind an approval.
 
 > **Status: TARGET — HyperFlow v1.0 on OpenCode 2.**
-> This page describes the behaviour HyperFlow will have once the change `v1-parity-opencode-2` is implemented.
-> It is written ahead of the code. The [Current shipped state](#current-shipped-state) section states what the released package does today and where the gap is.
-> Plan of record: `openspec/changes/v1-parity-opencode-2/` — [`proposal.md`](openspec/changes/v1-parity-opencode-2/proposal.md) · [`design.md`](openspec/changes/v1-parity-opencode-2/design.md) · [`specs/`](openspec/changes/v1-parity-opencode-2/specs/) · [`tasks.md`](openspec/changes/v1-parity-opencode-2/tasks.md).
+> This page describes the shipped behaviour: HyperFlow v1.0 on OpenCode 2, as implemented by the change `v1-parity-opencode-2`.
+> The [Current shipped state](#current-shipped-state) section states exactly what the package ships today.
+> Change record: `openspec/changes/v1-parity-opencode-2/` — [`proposal.md`](openspec/changes/v1-parity-opencode-2/proposal.md) · [`design.md`](openspec/changes/v1-parity-opencode-2/design.md) · [`specs/`](openspec/changes/v1-parity-opencode-2/specs/) · [`tasks.md`](openspec/changes/v1-parity-opencode-2/tasks.md).
 
 ## Overview
 
@@ -15,7 +15,7 @@ HyperFlow is an **OpenCode plugin**. It extends the host through the host's own 
 |---|---|
 | **Commands** | 21 `/hf-*` commands, registered programmatically, each with preconditions checked in code before the model runs |
 | **Agents** | 16 prompt configurations, installed into `.opencode/agents/` |
-| **Tools** | 36 deterministic functions in one registry, under one namespace |
+| **Tools** | 42 registry entries (the PRD's 36 plus six declared additions) in one registry, under one namespace |
 | **Skills** | 34 playbook modules plus 3 project extensions, registered from packaged content |
 | **Plugins** | One plugin, identity `hyperflow`, that wires the above together |
 
@@ -221,28 +221,26 @@ The test suite runs headless — no host required. Host-dependent behaviour is t
 
 ## Current shipped state
 
-The released package is v0.1.0 and predates the v1.0 plan. This is the honest gap:
+The package ships HyperFlow v1.0 on OpenCode 2. There is no remaining target gap in the areas below.
 
-| Area | Released today | Target (v1.0) |
-|---|---|---|
-| Host | OpenCode 1 SDK; the package exports no plugin factory, so it exposes zero hooks | OpenCode 2 plugin, identity `hyperflow`, installed as a directory entry |
-| Tools | 37 copied wrapper files, 20 of which call the real functions with the wrong arguments | One registry of 42 entries (the PRD's 36 plus six declared additions) with declared arguments and stable results |
-| Commands | 14 of 21 implemented; the rest are prompt text that asks the model to behave | 21 registered programmatically, each with preconditions checked in code |
-| Agents | 11 installed; 5 named by the PRD are missing | 16 installed |
-| Skills | 16 installed (13 of the PRD's 34) | 34 plus 3 extensions, registered from packaged content |
-| Workflow kernel | Written but not called by any command; 6 phases unreachable | The only writer of the phase; all 21 phases reachable |
-| Quality gates | 11 evaluated, 6 missing, 3 decided by file existence | All 16, with thresholds and setup-required distinct from failure |
-| Safety | Deploy denial is a string match; 4 of 9 phase rules unenforced | Ten approval kinds, phase-scoped rules, deploy denied outright |
-| Doctor | Fabricates asset counts by reporting the larger of the real count and a fixed minimum | Reports measured counts |
-| Documentation | Counts and claims that do not match the code | This page and the pages it links |
+| Area | Shipped today |
+|---|---|
+| Host | OpenCode 2 plugin (`@opencode/plugin` 2.x), identity `hyperflow`, installed as a directory entry |
+| Tools | One registry of 42 entries (the PRD's 36 plus six declared additions) under the `hyperflow` namespace, with declared arguments and stable results |
+| Commands | 21 registered programmatically, each with preconditions checked in code; never copied into the project |
+| Agents | 16 installed as files under `.opencode/agents/` |
+| Skills | 37 (the PRD's 34 plus 3 declared extensions), registered from packaged content; never copied |
+| Workflow kernel | The only writer of the phase; all 21 phases reachable |
+| Quality gates | All 16, with thresholds and setup-required distinct from failure |
+| Safety | Ten approval kinds, phase-scoped rules, deploy denied outright |
+| Doctor | Reports measured counts |
+| Installed structure | The installer writes the 16 agent files, the full `.hyperflow/` artifact tree, and the plugin manifest `.opencode/plugins/hyperflow/package.json`; it creates no `.opencode/commands/`, `.opencode/skills/`, or `.opencode/tools/` |
+| BUGFIX and REFACTOR | Permission-table rows, not state phases; the active change is tracked in `state.activeChange` |
+| Documentation | Counts and claims match the shipped surface, enforced by `npm run docs:check` |
 
 ## Version
 
-Target version: **1.0.0**, released when the v1.0 plan lands.
-
-Released version: **0.1.0** — the deterministic core (artifact repository, schemas, migrations, installer, doctor, adapters, and the tool implementations) with a partial command surface, built for the OpenCode 1 SDK.
-
-Release history: [CHANGELOG.md](CHANGELOG.md) — and the [v1.0 plan](openspec/changes/v1-parity-opencode-2/tasks.md) for what comes next.
+The v1.0 parity change (`v1-parity-opencode-2`) is implemented on OpenCode 2: the host, command, agent, skill, tool, workflow, gate and safety surfaces above are the shipped behaviour. Package version remains **0.1.0**; release history is in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
