@@ -48,10 +48,6 @@ export interface PermissionContext {
   readonly characterizationSufficient?: boolean | undefined;
   /** Refactor gate: the edit changes observable behaviour and needs an explicit grant. */
   readonly changesBehavior?: boolean | undefined;
-  /** The bug or refactor spec the active change workflow belongs to. */
-  readonly workflowSpecId?: string | undefined;
-  /** Human-readable statement of the precondition that is still unmet. */
-  readonly missingPrecondition?: string | undefined;
 }
 
 export interface PermissionInput {
