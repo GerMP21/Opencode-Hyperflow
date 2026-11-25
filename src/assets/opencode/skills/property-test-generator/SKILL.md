@@ -2,7 +2,7 @@
 name: property-test-generator
 description: Generates invariant-based property tests whose inputs are executed by a real harness
 version: 1.0.0
-status: v1.0-target
+status: released
 ---
 
 ## Purpose

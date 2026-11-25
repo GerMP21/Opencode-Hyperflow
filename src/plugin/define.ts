@@ -49,8 +49,8 @@ export const HyperFlowPlugin = Plugin.define({
     // The host's session API, narrowed to what a command may drive: a child
     // session bound to a working directory, one prompt, and a wait.
     const sessions: CommandSessionDriver = {
-      open: async ({ directory, title, prompt }) => {
-        const session = await context.session.create({ title, location: { directory } });
+      open: async ({ directory, title, prompt, agent }) => {
+        const session = await context.session.create({ title, location: { directory }, agent });
         await context.session.prompt({ sessionID: session.id, text: prompt });
         return session.id;
       },
@@ -79,6 +79,12 @@ export const HyperFlowPlugin = Plugin.define({
             if (!outcome.ok) {
               throw new Error(renderCommandBlockers(outcome));
             }
+            if (command.agent === null) {
+              throw new Error(`/${command.name} has no owning agent; registration is incomplete.`);
+            }
+            // Preflight passed. The deterministic module has run; switch the
+            // session to the owning agent before the model sees the body.
+            await context.session.switchAgent({ sessionID: input.sessionID, agent: command.agent });
             // The host's command API has no prompt/template field in 2.3.x:
             // a command is a name, a description and an execute callback. The
             // closest equivalent is to deliver the packaged prompt body to the

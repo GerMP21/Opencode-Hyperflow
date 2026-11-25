@@ -15,9 +15,19 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  approvalKindsFromSource,
+  documentedSchemaVersion,
+  findBrokenLinks,
+  findStaleMarkers,
+  missingApprovalKinds,
+  schemaVersionFromSource
+} from "./docs-check-lib.mjs";
+
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 const BANNER = "**Status: TARGET — HyperFlow v1.0 on OpenCode 2.**";
+const README_BANNER = "**Status: 0.1.0 — HyperFlow v1.0 feature set on OpenCode 2; the 1.0.0 release is pending.**";
 const REQUIRED_SECTIONS = ["## Current shipped state", "## See also"];
 
 const EXPECTED = {
@@ -67,13 +77,20 @@ const documentationPages = [
 
 for (const page of documentationPages) {
   const content = read(page);
-  if (!content.includes(BANNER)) {
-    fail(page, `missing the target-state banner ("${BANNER}")`);
+  const requiredBanner = page === "README.md" ? README_BANNER : BANNER;
+  if (!content.includes(requiredBanner)) {
+    fail(page, `missing the status banner ("${requiredBanner}")`);
   }
   for (const section of REQUIRED_SECTIONS) {
     if (!content.includes(section)) {
       fail(page, `missing the closing section "${section}"`);
     }
+  }
+  for (const marker of findStaleMarkers(content)) {
+    fail(page, `still contains the stale marker /${marker}/`);
+  }
+  for (const broken of findBrokenLinks(root, page, content)) {
+    fail(page, `links to a missing target: ${broken.target}`);
   }
 }
 
@@ -170,13 +187,13 @@ for (const { page, keyword, expected } of documentedInventories) {
   }
 }
 
-// The tool registry carries the PRD's 36 tools plus six declared additions.
+// The tool registry carries the PRD's 36 tools plus seven declared additions.
 // Both halves are declared, and the total is stated.
 const toolsPage = read("docs/tools.md");
-if (!/42 entries/.test(toolsPage)) {
-  fail("docs/tools.md", "does not state the 42-entry registry total");
+if (!/43 entries/.test(toolsPage)) {
+  fail("docs/tools.md", "does not state the 43-entry registry total");
 }
-for (const addition of ["hf_begin_task", "hf_record_attempt", "hf_complete_task", "hf_verify_project", "hf_security_audit", "hf_write_bdd"]) {
+for (const addition of ["hf_begin_task", "hf_record_attempt", "hf_complete_task", "hf_request_approval", "hf_verify_project", "hf_security_audit", "hf_write_bdd"]) {
   if (!toolsPage.includes(addition)) {
     fail("docs/tools.md", `does not declare the registry addition "${addition}"`);
   }
@@ -257,6 +274,34 @@ if (!retraction.includes("RETRACTED")) {
 
 if (existsSync(join(root, "src", "templates"))) {
   fail("src/templates", "the superseded stub tree was deleted and must not return; assets live in src/assets/opencode");
+}
+
+// ---------------------------------------------------------------------------
+// 6. The schemas page states the version and kinds the code actually writes,
+//    and every shipped asset is marked released.
+// ---------------------------------------------------------------------------
+
+const schemaSource = read("src/core/schemas/index.ts");
+const codeVersion = schemaVersionFromSource(schemaSource);
+const documentedVersion = documentedSchemaVersion(read("docs/schemas.md"));
+if (codeVersion === null || documentedVersion === null || codeVersion !== documentedVersion) {
+  fail(
+    "docs/schemas.md",
+    `documents state version ${String(documentedVersion)}, but CURRENT_SCHEMA_VERSION is ${String(codeVersion)}`
+  );
+}
+const kinds = approvalKindsFromSource(schemaSource);
+const missingKinds = missingApprovalKinds(read("docs/schemas.md"), kinds);
+if (kinds.length === 0 || missingKinds.length > 0) {
+  fail("docs/schemas.md", `does not list every approval kind (missing: ${missingKinds.join(", ") || "all"})`);
+}
+if (/^status:\s*active\s*$/m.test(read("docs/skills.md"))) {
+  fail("docs/skills.md", 'uses "status: active"; shipped assets use "released"');
+}
+for (const file of [...agents, ...commands, ...skills]) {
+  if (/^status:\s*v1\.0-target\s*$/m.test(read(file))) {
+    fail(file, "is shipped but still marked v1.0-target");
+  }
 }
 
 // ---------------------------------------------------------------------------

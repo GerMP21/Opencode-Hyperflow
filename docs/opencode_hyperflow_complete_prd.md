@@ -1,7 +1,7 @@
 # Product Requirements Document: OpenCode HyperFlow Addon
 
 > **Document status: baseline contract for the v1.0 plan.**
-> This PRD (v1.1, Draft) is the requirement source for the change [`v1-parity-opencode-2`](../openspec/changes/v1-parity-opencode-2/proposal.md). Sixteen decisions recorded in that change's proposal close the questions this PRD leaves open — most importantly: the target is **OpenCode 2.x only**, browser automation is delivered as an MCP registration plus an optional end-to-end gate, multi-repository support is one task graph with a per-task repository field, and the release capability never deploys. Where this document and those decisions disagree, the decisions win and this document is amended at archive time.
+> This PRD (v1.1, Draft) is the requirement source for the change [`v1-parity-opencode-2`](../openspec/changes/archive/2026-11-24-v1-parity-opencode-2/proposal.md). Sixteen decisions recorded in that change's proposal close the questions this PRD leaves open — most importantly: the target is **OpenCode 2.x only**, browser automation is delivered as an MCP registration plus an optional end-to-end gate, multi-repository support is one task graph with a per-task repository field, and the release capability never deploys. Where this document and those decisions disagree, the decisions win and this document is amended at archive time.
 > The PRD's own acceptance criteria (§27) are the release floor for v1.0; the seven v1.0 scope lines in §23.4 are one-liners that the change implements as minimal, explicitly-scoped capabilities.
 
 ## 1. Product identity

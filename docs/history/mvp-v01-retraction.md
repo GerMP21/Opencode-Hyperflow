@@ -5,7 +5,7 @@
 
 **Original document**: `MVP_V01_COMPLETION.md`, dated 2026-05-19, titled "MVP v0.1 Implementation Completion", status "✅ COMPLETE".
 **Retracted**: 2026-11-19, during the v1.0 parity work.
-**Replacement**: [`openspec/changes/v1-parity-opencode-2/`](openspec/changes/v1-parity-opencode-2/) — the proposal, design, 17 capability specs and 80 tasks that describe the real state and the path forward.
+**Replacement**: [`openspec/changes/archive/2026-11-24-v1-parity-opencode-2/`](openspec/changes/archive/2026-11-24-v1-parity-opencode-2/) — the proposal, design, 17 capability specs and 80 tasks that describe the real state and the path forward.
 
 ## What the original document claimed
 
@@ -58,4 +58,4 @@ Both are now addressed structurally: the v1.0 plan replaces the stub tree with o
 
 - [README.md](../../README.md) — the current state of the project, and the gap to the target
 - [architecture.md](../architecture.md) — the architecture as it will be
-- [openspec/changes/v1-parity-opencode-2/proposal.md](../../openspec/changes/v1-parity-opencode-2/proposal.md) — what the v1.0 change covers, and the sixteen decisions behind it
+- [openspec/changes/archive/2026-11-24-v1-parity-opencode-2/proposal.md](../../openspec/changes/archive/2026-11-24-v1-parity-opencode-2/proposal.md) — what the v1.0 change covers, and the sixteen decisions behind it

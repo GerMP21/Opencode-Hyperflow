@@ -4,7 +4,8 @@ description: Specialized agent for breaking down plans into executable tasks wit
 mode: subagent
 temperature: 0.2
 permission:
-  edit: allow
+  bash: ask
+  edit: ask
   read: allow
   glob: allow
   grep: allow

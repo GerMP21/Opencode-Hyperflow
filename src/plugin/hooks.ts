@@ -3,6 +3,7 @@ import { evaluatePermission, type PermissionOperation, type PermissionVerdict } 
 import { ApprovalKindSchema, type ApprovalKind, type State } from "../core/schemas/index.js";
 import { hf_has_approval } from "../tools/approvals.js";
 import type { PluginRuntime } from "./runtime.js";
+import { classifyCommand, isDeployCommand } from "./shell-classifier.js";
 
 /**
  * Session hooks.
@@ -25,16 +26,43 @@ const DEPLOY_REFUSAL =
   "HyperFlow does not deploy. The release command produces CI configuration, release notes, a rollback plan and a " +
   "migration checklist; running it is your decision, not the plugin's.";
 
-const DEPLOY_PATTERNS = [
-  /\bdeploy\b/i,
-  /\bkubectl\s+(apply|rollout|delete)\b/i,
-  /\bterraform\s+apply\b/i,
-  /\baws\s+.*\sdeploy\b/i,
-  /\bnpm\s+publish\b/i,
-  /\bpnpm\s+publish\b/i,
-  /\bdocker\s+push\b/i,
-  /\bgh\s+release\s+create\b/i,
-];
+const APPROVAL_RESOLUTION_REFUSAL =
+  "Approvals are resolved by the user, not by the model. Run `npx opencode-hyperflow approvals approve <id>` " +
+  "(or `reject`) and leave the decision to the human.";
+
+const APPROVAL_SELF_GRANT_REFUSAL =
+  "The model cannot grant an approval. Request one with hf_request_approval; the user resolves it.";
+
+/**
+ * State/lifecycle/approval tools are not read operations. Each is evaluated
+ * against the phase that governs the state file it writes, so a phase that
+ * cannot write state refuses it.
+ */
+const PRIVILEGED_HYPERFLOW_TARGETS: Readonly<Record<string, string>> = {
+  hf_write_state: ".hyperflow/state.json",
+  hf_update_task: ".hyperflow/tasks.json",
+  hf_begin_task: ".hyperflow/state.json",
+  hf_record_attempt: ".hyperflow/state.json",
+  hf_complete_task: ".hyperflow/state.json",
+  hf_request_approval: ".hyperflow/state.json"
+};
+
+const APPROVAL_PAYLOAD_KEYS = ["specsApproved", "planApproved", "dependenciesApproved"] as const;
+
+/** Strips the host namespace so `hyperflow_hf_write_state` and `hf_write_state` classify alike. */
+function hyperflowToolName(name: string): string | null {
+  const lower = name.toLowerCase();
+  if (lower.startsWith("hyperflow_")) return lower.slice("hyperflow_".length);
+  if (lower.startsWith("hf_")) return lower;
+  return null;
+}
+
+function carriesApprovalPayload(input: unknown): boolean {
+  if (typeof input !== "object" || input === null) return false;
+  const record = input as Record<string, unknown>;
+  const nested = typeof record.approvals === "object" && record.approvals !== null ? (record.approvals as Record<string, unknown>) : null;
+  return APPROVAL_PAYLOAD_KEYS.some((key) => record[key] !== undefined || nested?.[key] !== undefined);
+}
 
 /** The ten approval kinds the workflow recognises, taken from the state schema. */
 export const APPROVAL_KINDS = ApprovalKindSchema.options;
@@ -130,9 +158,9 @@ export function renderContextBlock(summary: WorkflowContextSummary): string {
   return lines.join("\n");
 }
 
-/** True when a command looks like a deployment. */
+/** True when a command resolves to a deployment operation. */
 export function isDeployShaped(command: string): boolean {
-  return DEPLOY_PATTERNS.some((pattern) => pattern.test(command));
+  return isDeployCommand(command);
 }
 
 /** Extracts a shell command from an arbitrary tool input, when there is one. */
@@ -158,19 +186,9 @@ export function pathOf(input: unknown): string | null {
   return null;
 }
 
-const INSTALL_PATTERN = /\b(?:npm|pnpm|yarn|bun)\s+(?:install|add|update)\b|\bpip3?\s+install\b|\bapt(?:-get)?\s+install\b|\bcargo\s+(?:install|add)\b|\bgo\s+get\b|\bcomposer\s+require\b/i;
-const MIGRATION_PATTERN = /\b(?:migrate|migration|db:migrate|prisma\s+migrate|knex\s+migrate|sequelize\s+db:migrate)\b/i;
-const DELETE_PATTERN = /\b(?:rm|rmdir|del)\s+-\S|\bgit\s+rm\b|\bfind\b[^\n]*-delete\b/i;
-const COMMIT_PATTERN = /\bgit\s+(?:commit|push|tag)\b/i;
-
 /** Resolves a shell command to the operation category its grant would cover. */
 export function resolveShellOperation(command: string): PermissionOperation {
-  if (isDeployShaped(command)) return "deploy";
-  if (INSTALL_PATTERN.test(command)) return "dependency-install";
-  if (MIGRATION_PATTERN.test(command)) return "migration";
-  if (DELETE_PATTERN.test(command)) return "delete-files";
-  if (COMMIT_PATTERN.test(command)) return "commit";
-  return "shell";
+  return classifyCommand(command).operation;
 }
 
 /** Resolves a host tool call to the operation the permission table evaluates. */
@@ -188,6 +206,9 @@ export function resolveToolOperation(tool: string, input: unknown): { operation:
   // shell operation and is judged as one.
   if (isHyperflowTool(name)) {
     if (command !== null) return { operation: resolveShellOperation(command), target };
+    const tool = hyperflowToolName(name);
+    const privileged = tool === null ? undefined : PRIVILEGED_HYPERFLOW_TARGETS[tool];
+    if (privileged !== undefined) return { operation: "edit-hyperflow", target: privileged };
     return { operation: "read", target };
   }
 
@@ -241,6 +262,29 @@ export function createContextHook(runtime: PluginRuntime) {
 }
 
 /**
+ * Records a deploy refusal without masking it when the project cannot be read.
+ * A refusal is evidence, so it belongs in the audit log when a runtime exists.
+ */
+async function auditDeployRefusal(runtime: PluginRuntime | undefined, tool: string, target: string | null): Promise<void> {
+  if (runtime === undefined) return;
+  try {
+    const repository = runtime.repository();
+    const state = await repository.readState();
+    await repository.appendAuditEvent({
+      id: `AUD-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+      runId: null,
+      event: "deploy.refused",
+      phase: state?.phase ?? "EMPTY",
+      occurredAt: new Date().toISOString(),
+      actor: "system",
+      details: { tool, target, outcome: "denied" }
+    });
+  } catch {
+    // The refusal itself is the contract; an unwritable audit log must not hide it.
+  }
+}
+
+/**
  * The tool guard.
  *
  * Deploy-shaped commands are refused in every phase, before any other rule.
@@ -253,10 +297,19 @@ export function createToolGuard(runtime?: PluginRuntime) {
   return async (input: { tool: string; input: unknown }): Promise<void> => {
     const command = shellCommandOf(input.input);
     if (command !== null && isDeployShaped(command)) {
+      await auditDeployRefusal(runtime, input.tool, command);
       throw new Error(DEPLOY_REFUSAL);
     }
 
+    const hyperflowTool = hyperflowToolName(input.tool);
+    if (hyperflowTool === "hf_resolve_approval") throw new Error(APPROVAL_RESOLUTION_REFUSAL);
+    if (hyperflowTool !== null && carriesApprovalPayload(input.input)) throw new Error(APPROVAL_SELF_GRANT_REFUSAL);
+
     const resolved = resolveToolOperation(input.tool, input.input);
+    if (resolved !== null && resolved.operation === "deploy") {
+      await auditDeployRefusal(runtime, input.tool, command ?? resolved.target);
+      throw new Error(DEPLOY_REFUSAL);
+    }
     if (resolved !== null && resolved.operation === "deploy") throw new Error(DEPLOY_REFUSAL);
 
     // Without a runtime there is no project to read. The deploy denial above
@@ -300,7 +353,10 @@ export function createToolGuard(runtime?: PluginRuntime) {
     }
 
     const verdict = evaluatePermission({ phase: state.phase, operation: resolved.operation, target: resolved.target });
-    if (verdict.operation === "deploy") throw new Error(DEPLOY_REFUSAL);
+    if (verdict.operation === "deploy") {
+      await auditDeployRefusal(runtime, input.tool, command ?? resolved.target);
+      throw new Error(DEPLOY_REFUSAL);
+    }
     if (verdict.allowed) return;
 
     if (verdict.approvalKind !== null) {

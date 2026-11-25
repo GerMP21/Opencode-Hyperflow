@@ -84,6 +84,32 @@ describe("approval kinds", () => {
     const state = await new ArtifactRepository(root).readState();
     expect(state?.approvals.records.find((record) => record.id === resolved.approval?.id)?.status).toBe("rejected");
   });
+
+  it("refuses an already-resolved approval", async () => {
+    const root = await project();
+    const request = await hf_request_approval({ targetDir: root, kind: "dependency", resources: ["left-pad"] });
+    const id = request.approval?.id ?? "";
+    await hf_resolve_approval({ targetDir: root, approvalId: id, decision: "approved" });
+
+    const again = await hf_resolve_approval({ targetDir: root, approvalId: id, decision: "rejected" });
+
+    expect(again.ok).toBe(false);
+    expect(again.message).toContain("already approved");
+    const state = await new ArtifactRepository(root).readState();
+    expect(state?.approvals.records.find((record) => record.id === id)?.status).toBe("approved");
+  });
+
+  it("refuses an unknown decision and leaves the request pending", async () => {
+    const root = await project();
+    const request = await hf_request_approval({ targetDir: root, kind: "migration", resources: ["0001_init"] });
+
+    const result = await hf_resolve_approval({ targetDir: root, approvalId: request.approval?.id ?? "", decision: "maybe" });
+
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain("Unknown decision");
+    const state = await new ArtifactRepository(root).readState();
+    expect(state?.approvals.records.find((record) => record.id === request.approval?.id)?.status).toBe("pending");
+  });
 });
 
 describe("durable grants", () => {

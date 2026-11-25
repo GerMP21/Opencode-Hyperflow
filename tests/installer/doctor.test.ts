@@ -15,6 +15,7 @@ import { writeDoctorText } from "../../src/cli/commands/doctor.js";
 import { createInitialState } from "../../src/core/schemas/index.js";
 import { runDoctor, PRD_DOCTOR_CHECKS } from "../../src/installer/doctor.js";
 import { installHyperflow } from "../../src/installer/install.js";
+import { provideResolvablePackage, removeResolvablePackage } from "../helpers/package-fixture.js";
 
 const tempRoots: string[] = [];
 
@@ -22,6 +23,7 @@ async function tempProject(name = "project"): Promise<string> {
 	const root = await mkdtemp(join(tmpdir(), `hyperflow-doctor-${name}-`));
 	tempRoots.push(root);
 	await writeFile(join(root, "package.json"), '{"name":"fixture"}\n', "utf8");
+	await provideResolvablePackage(root);
 	return root;
 }
 
@@ -105,14 +107,35 @@ describe("runDoctor", () => {
 		expect(PRD_DOCTOR_CHECKS).toHaveLength(18);
 	});
 
+	it("fails when an installed agent widens the edit posture", async () => {
+		const root = await installedProject("posture", { unit: null, lint: null });
+		const agentPath = join(root, ".opencode", "agents", "build-engineer.md");
+		const content = await readFile(agentPath, "utf8");
+		await writeFile(agentPath, content.replace(/^ {2}edit: ask$/m, "  edit: allow"), "utf8");
+
+		const result = await runDoctor({ target: root, json: true });
+		const posture = result.checks.find((check) => check.code === "AGENT_POSTURE_INVALID");
+
+		expect(posture?.severity).toBe("fail");
+		expect(posture?.message).toContain("edit");
+		expect(result.ok).toBe(false);
+	});
+
 	it("checks the plugin shim's entry module and whether the package resolves from it", async () => {
 		const root = await installedProject("shim", { unit: null, lint: null });
 
 		const installed = await runDoctor({ target: root, json: true });
 		const codes = installed.checks.map((check) => check.code);
 		expect(codes).toContain("PLUGIN_DIRECTORY_PRESENT");
-		// A temp project has no opencode-hyperflow dependency installed.
-		expect(installed.checks.find((check) => check.code === "PLUGIN_PACKAGE_UNRESOLVED")?.severity).toBe("warn");
+		expect(installed.checks.find((check) => check.code === "PLUGIN_PACKAGE_RESOLVED")?.severity).toBe("pass");
+
+		// Without the dependency the host loads the entry into nothing: a failure.
+		await removeResolvablePackage(root);
+		const unresolved = await runDoctor({ target: root, json: true });
+		const unresolvedCheck = unresolved.checks.find((check) => check.code === "PLUGIN_PACKAGE_UNRESOLVED");
+		expect(unresolvedCheck?.severity).toBe("fail");
+		expect(unresolvedCheck?.message).toContain("npm install --save-dev opencode-hyperflow");
+		expect(unresolved.ok).toBe(false);
 
 		await rm(join(root, ".opencode", "plugins", "hyperflow", "index.js"));
 		const broken = await runDoctor({ target: root, json: true });

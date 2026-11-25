@@ -2,7 +2,7 @@
 name: fixture-factory
 description: Builds deterministic fixtures and factories that keep tests isolated and readable
 version: 1.0.0
-status: v1.0-target
+status: released
 ---
 
 ## Purpose

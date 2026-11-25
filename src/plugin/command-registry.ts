@@ -100,8 +100,8 @@ export const commandModuleExports: Record<CommandModuleKey, CommandModule> = {
  * about the host leaks into a command module.
  */
 export interface CommandSessionDriver {
-  /** Creates a session in `directory`, sends it `prompt`, and returns its id. */
-  open(input: { directory: string; title: string; prompt: string }): Promise<string>;
+  /** Creates a session in `directory`, as `agent`, sends it `prompt`, and returns its id. */
+  open(input: { directory: string; title: string; prompt: string; agent: string }): Promise<string>;
   /** Resolves when the session has finished its turn and gone idle. */
   wait(sessionID: string): Promise<void>;
   /**
@@ -126,6 +126,8 @@ export interface CommandEntry {
   readonly name: string;
   readonly description: string;
   readonly module: CommandModuleKey;
+  /** The agent that owns the command, resolved from its packaged body. */
+  readonly agent: string | null;
   /** The workflow phases in which the command is meant to run. */
   readonly requiresPhase: readonly WorkflowPhase[];
   /** The phase the preflight requests, or null when the command does not advance. */
@@ -239,7 +241,7 @@ export function implementationPrompt(task: { id: string; title: string; descript
     "Use the HyperFlow tools: call hf_begin_task first, write the failing test, implement the change, and record each attempt with hf_record_attempt.",
     "Finish only when the targeted test is green: call hf_complete_task for the task. Do not report the task complete without that call.",
     "If the work needs an approval-gated operation (installing a dependency, running a migration, deleting files, changing security-critical code), call hf_request_approval with the matching kind and the exact resources the operation covers (package names, migration names, file paths), then stop without performing the operation.",
-    "Do not call hf_resolve_approval: the user resolves the request; the worker never grants it.",
+    "Do not call hf_resolve_approval: the user resolves the request with `npx opencode-hyperflow approvals approve <id>` (or reject); the worker never grants it.",
     "Do not modify files outside this task."
   ].join("\n");
 }
@@ -267,11 +269,12 @@ function parseChangeWorkflowPrompt(prompt: string, kind: "BUG" | "REFACTOR", idK
 }
 
 function describe(description: string, module: CommandModuleKey, requiresPhase: readonly WorkflowPhase[], targetPhase: WorkflowPhase | null, operations: readonly WorkflowOperation[], run: (context: CommandContext) => Promise<unknown>): CommandEntry {
-  return { name: `hf-${module}`, description, module, requiresPhase, targetPhase, operations, run };
+  return { name: `hf-${module}`, description, module, agent: null, requiresPhase, targetPhase, operations, run };
 }
 
-export function buildCommandRegistry(): readonly CommandEntry[] {
-  return [
+export function buildCommandRegistry(agents: ReadonlyMap<string, string> = new Map()): readonly CommandEntry[] {
+  const implementationAgent = agents.get("hf-implement") ?? "build-engineer";
+  const entries: readonly CommandEntry[] = [
     describe(
       "Initialize a HyperFlow project: detect the stack, write the artifact tree and record the starting phase.",
       "init",
@@ -381,7 +384,8 @@ export function buildCommandRegistry(): readonly CommandEntry[] {
               const sessionID = await driver.open({
                 directory: work.workingDirectory,
                 title: `${task.id}: ${task.title}`,
-                prompt: implementationPrompt(task)
+                prompt: implementationPrompt(task),
+                agent: implementationAgent
               });
               await driver.wait(sessionID);
               const pending = driver.pendingApprovals === undefined ? [] : await driver.pendingApprovals(sessionID);
@@ -406,7 +410,7 @@ export function buildCommandRegistry(): readonly CommandEntry[] {
     describe(
       "Evaluate every quality gate, write the verification report and move the project to VERIFIED when it passes.",
       "verify",
-      ["IMPLEMENTING", "IMPLEMENTED", "VERIFYING"],
+      ["IMPLEMENTED", "VERIFYING", "VERIFIED"],
       "VERIFIED",
       ["read", "edit-hyperflow"],
       async (context) => invoke("verify", { target: context.root })
@@ -430,7 +434,7 @@ export function buildCommandRegistry(): readonly CommandEntry[] {
     describe(
       "Write the compact handoff a later session continues from.",
       "handoff",
-      ["VERIFIED", "SHIP_READY", "HANDOFF_READY"],
+      ["IMPLEMENTED", "VERIFIED", "SHIP_READY", "HANDOFF_READY"],
       "HANDOFF_READY",
       ["read", "edit-hyperflow"],
       async (context) => invoke("handoff", { target: context.root, summary: context.prompt.trim() === "" ? "Workflow reached handoff readiness." : context.prompt })
@@ -438,7 +442,7 @@ export function buildCommandRegistry(): readonly CommandEntry[] {
     describe(
       "Run the regression-first bugfix workflow for a reported defect.",
       "bugfix",
-      ["STACK_SELECTED", "IMPLEMENTING", "IMPLEMENTED", "VERIFYING", "BLOCKED"],
+      ["STACK_SELECTED", "TASKS_READY", "TEST_STRATEGY_READY", "IMPLEMENTING", "IMPLEMENTED", "VERIFYING", "VERIFIED", "HANDOFF_READY", "BLOCKED"],
       null,
       ["read", "edit-hyperflow"],
       async (context) => invoke("bugfix", { target: context.root, ...parseChangeWorkflowPrompt(context.prompt, "BUG", "bugSpecId", "description", "regressionTest") })
@@ -446,7 +450,7 @@ export function buildCommandRegistry(): readonly CommandEntry[] {
     describe(
       "Run the characterization-first refactor workflow for a stated goal.",
       "refactor",
-      ["STACK_SELECTED", "IMPLEMENTING", "IMPLEMENTED", "VERIFYING", "BLOCKED"],
+      ["STACK_SELECTED", "TASKS_READY", "TEST_STRATEGY_READY", "IMPLEMENTING", "IMPLEMENTED", "VERIFYING", "VERIFIED", "HANDOFF_READY", "BLOCKED"],
       null,
       ["read", "edit-hyperflow"],
       async (context) => invoke("refactor", { target: context.root, ...parseChangeWorkflowPrompt(context.prompt, "REFACTOR", "refactorSpecId", "goal", "characterizationTests") })
@@ -454,7 +458,7 @@ export function buildCommandRegistry(): readonly CommandEntry[] {
     describe(
       "Run a bounded fuzz or property smoke over the project's input space.",
       "fuzz",
-      ["IMPLEMENTING", "IMPLEMENTED", "VERIFYING"],
+      ["IMPLEMENTING", "IMPLEMENTED", "VERIFYING", "VERIFIED"],
       null,
       ["read", "shell"],
       async (context) => {
@@ -465,7 +469,7 @@ export function buildCommandRegistry(): readonly CommandEntry[] {
     describe(
       "Remove a behaviour, run the tests and confirm they notice, restoring the source afterwards.",
       "ablate",
-      ["IMPLEMENTING", "IMPLEMENTED", "VERIFYING"],
+      ["IMPLEMENTING", "IMPLEMENTED", "VERIFYING", "VERIFIED"],
       null,
       ["read", "edit-app-code", "shell"],
       async (context) => {
@@ -496,11 +500,17 @@ export function buildCommandRegistry(): readonly CommandEntry[] {
       async (context) => invoke("status", { target: context.root })
     )
   ];
+  return entries.map((entry) => ({ ...entry, agent: agents.get(entry.name) ?? null }));
 }
 
 /** The packaged command prompt directory, resolved relative to this module. */
 export function packagedCommandsDirectory(): string {
   return fileURLToPath(new URL("../assets/opencode/commands/", import.meta.url));
+}
+
+/** The packaged agent directory, used to validate a command's owning agent. */
+export function packagedAgentsDirectory(): string {
+  return fileURLToPath(new URL("../assets/opencode/agents/", import.meta.url));
 }
 
 /** Splits frontmatter from the prompt body without requiring a YAML parser. */
@@ -553,10 +563,26 @@ export async function loadCommandPromptBodies(directory: string = packagedComman
  * that sends no instructions, so the mismatch is a hard packaging error.
  */
 export async function buildCommandRegistryWithPrompts(directory?: string): Promise<readonly CommandEntry[]> {
-  const bodies = new Map((await loadCommandPromptBodies(directory)).map((body) => [body.name, body]));
+  const bodies = await loadCommandPromptBodies(directory);
+  const installedAgents = new Set(
+    (await readdir(packagedAgentsDirectory()))
+      .filter((entry) => entry.endsWith(".md"))
+      .map((entry) => entry.replace(/\.md$/, ""))
+  );
+  const agents = new Map<string, string>();
+  for (const body of bodies) {
+    if (body.agent === null || body.agent === "") {
+      throw new Error(`Packaged command /${body.name} declares no owning agent`);
+    }
+    if (!installedAgents.has(body.agent)) {
+      throw new Error(`Packaged command /${body.name} names agent "${body.agent}", which is not installed`);
+    }
+    agents.set(body.name, body.agent);
+  }
 
-  return buildCommandRegistry().map((entry) => {
-    const prompt = bodies.get(entry.name);
+  const byName = new Map(bodies.map((body) => [body.name, body]));
+  return buildCommandRegistry(agents).map((entry) => {
+    const prompt = byName.get(entry.name);
     if (prompt === undefined) {
       throw new Error(`Missing packaged prompt body for /${entry.name}`);
     }
@@ -570,8 +596,19 @@ export function findCommandEntry(registry: readonly CommandEntry[], name: string
 }
 
 /**
- * The read-only kernel preflight. It reads state, asks the kernel whether the
- * requested transition is legal, and returns the blockers without writing.
+ * The read-only kernel preflight. It reads state, checks whether the command is
+ * declared for the current phase, and — only for a command that advances the
+ * phase — asks the kernel whether the requested transition is legal.
+ *
+ * Two modes, because a command that does not advance the phase has no target to
+ * request:
+ *
+ *  - advancing: `targetPhase !== null`; the kernel evaluates the transition and
+ *    a task id is supplied only when the target is `IMPLEMENTING`.
+ *  - inspecting: `targetPhase === null`; the command is legal in its declared
+ *    phases and must never inherit `IMPLEMENTING` and its task requirement.
+ *
+ * Nothing is written in either mode.
  */
 export async function preflightCommand(root: string, entry: CommandEntry, prompt = ""): Promise<WorkflowCheckResult> {
   const repository = new ArtifactRepository(root);
@@ -585,18 +622,29 @@ export async function preflightCommand(root: string, entry: CommandEntry, prompt
     };
   }
 
-  const targetPhase = entry.targetPhase ?? state.phase;
-  const taskId = needsTask(entry) ? parseTaskId(prompt) ?? state.currentTaskId ?? "next" : null;
+  if (!entry.requiresPhase.includes(state.phase)) {
+    return {
+      ok: false,
+      phaseBefore: state.phase,
+      phaseAfter: state.phase,
+      blockers: [{
+        code: "PHASE_NOT_ALLOWED",
+        message: `/${entry.name} runs in ${entry.requiresPhase.join(", ")}; the project is in ${state.phase}.`
+      }]
+    };
+  }
+
+  if (entry.targetPhase === null) {
+    return { ok: true, phaseBefore: state.phase, phaseAfter: state.phase, blockers: [] };
+  }
+
+  const taskId = entry.targetPhase === "IMPLEMENTING" ? parseTaskId(prompt) ?? state.currentTaskId ?? "next" : null;
   return checkPhaseTransition(root, {
     command: entry.name,
-    targetPhase,
+    targetPhase: entry.targetPhase,
     operations: [...entry.operations],
     ...(taskId === null ? {} : { taskId })
   });
-}
-
-function needsTask(entry: CommandEntry): boolean {
-  return entry.targetPhase === "IMPLEMENTING";
 }
 
 /**

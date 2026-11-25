@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { ArtifactRepository } from "../../src/core/artifacts/index.js";
 import { createInitialState, CURRENT_SCHEMA_VERSION, type SpecFrontmatter, type Task } from "../../src/core/schemas/index.js";
-import { hf_compact_context, hf_next_task, hf_validate_tasks, hf_write_tasks } from "../../src/tools/index.js";
+import { hf_compact_context, hf_next_task, hf_update_task, hf_validate_tasks, hf_write_tasks } from "../../src/tools/index.js";
 
 const roots: string[] = [];
 const now = "2026-01-01T00:00:00.000Z";
@@ -66,8 +66,21 @@ describe("task tools", () => {
     expect(typescriptTasks.tasks.every((generated) => generated.filesLikelyTouched.every((file) => file.endsWith(".ts")))).toBe(true);
   });
 
+  it("refuses to complete a task through hf_update_task", async () => {
+    const root = await projectWithPlan("update-task-terminal");
+    await hf_write_tasks({ targetDir: root });
+    const repository = new ArtifactRepository(root);
+
+    const result = await hf_update_task({ targetDir: root, taskId: "TASK-0001", status: "completed" as never });
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("hf_complete_task");
+    const tasks = await repository.readTasks();
+    expect(tasks?.tasks.find((candidate) => candidate.id === "TASK-0001")?.status).toBe("pending");
+  });
+
   it("compacts context by excluding logs, unrelated specs, and completed tasks", async () => {
-    const root = await projectWithPlan("compact-context");
+    const root = await projectWithPlan("compact-context", { "SPEC-0001": [], "SPEC-0002": [] });
     const repository = new ArtifactRepository(root);
     await hf_write_tasks({ targetDir: root });
     const tasks = await repository.readTasks();
@@ -84,7 +97,83 @@ describe("task tools", () => {
   });
 });
 
-async function projectWithPlan(name: string): Promise<string> {
+describe("task graph generation", () => {
+  it("maps declared spec dependencies to task ids on both dependency fields", async () => {
+    const root = await projectWithPlan("declared-edges");
+
+    const result = await hf_write_tasks({ targetDir: root });
+
+    const second = result.tasks.find((task) => task.id === "TASK-0002");
+    expect(second?.dependencies).toEqual(["TASK-0001"]);
+    expect(second?.depends_on).toEqual(["TASK-0001"]);
+    expect(second?.parallelizable).toBe(false);
+  });
+
+  it("accepts declared independence and marks disjoint tasks parallelizable", async () => {
+    const root = await projectWithPlan("declared-independent", { "SPEC-0001": [], "SPEC-0002": [] });
+
+    const result = await hf_write_tasks({ targetDir: root });
+
+    expect(result.tasks.every((task) => task.dependencies.length === 0)).toBe(true);
+    expect(result.tasks.every((task) => task.parallelizable)).toBe(true);
+  });
+
+  it("refuses an undeclared multi-task plan before writing anything", async () => {
+    const root = await projectWithPlan("undeclared", null);
+
+    await expect(hf_write_tasks({ targetDir: root })).rejects.toThrow(/SPEC-0001, SPEC-0002/);
+    await expect(new ArtifactRepository(root).readTasks()).resolves.toBeNull();
+  });
+
+  it("refuses a partially declared plan, naming the missing spec", async () => {
+    const root = await projectWithPlan("partial-declaration", { "SPEC-0001": [] });
+
+    await expect(hf_write_tasks({ targetDir: root })).rejects.toThrow(/no entry for SPEC-0002/);
+  });
+
+  it("derives parallelizable false when two tasks expect the same file", async () => {
+    const root = await projectWithPlan("overlapping-files", { "SPEC-0001": [], "SPEC-0002": [] });
+    const repository = new ArtifactRepository(root);
+    const second = await repository.readSpec("SPEC-0002");
+    if (second === null) throw new Error("missing SPEC-0002");
+    await repository.writeSpec({ frontmatter: { ...second.frontmatter, title: "Create task DAG" }, body: second.body });
+
+    const result = await hf_write_tasks({ targetDir: root });
+
+    expect(result.tasks.every((task) => task.parallelizable)).toBe(false);
+  });
+
+  it("binds every generated task to the primary repository", async () => {
+    const root = await projectWithPlan("primary-binding");
+
+    const result = await hf_write_tasks({ targetDir: root });
+
+    expect(result.tasks.map((task) => task.repo)).toEqual(["root", "root"]);
+  });
+
+  it("binds a spec-declared repository and refuses an unregistered name", async () => {
+    const root = await projectWithPlan("declared-repository");
+    await writeFile(join(root, ".hyperflow", "workspace.json"), JSON.stringify({
+      version: 1,
+      repositories: [
+        { name: "root", path: ".", role: "primary", stack: null },
+        { name: "api", path: "services/api", role: "secondary", stack: null }
+      ]
+    }));
+    const repository = new ArtifactRepository(root);
+    const second = await repository.readSpec("SPEC-0002");
+    if (second === null) throw new Error("missing SPEC-0002");
+    await repository.writeSpec({ frontmatter: { ...second.frontmatter, repo: "api" }, body: second.body });
+
+    const bound = await hf_write_tasks({ targetDir: root });
+    expect(bound.tasks.find((task) => task.id === "TASK-0002")?.repo).toBe("api");
+
+    await repository.writeSpec({ frontmatter: { ...second.frontmatter, repo: "missing-repo" }, body: second.body });
+    await expect(hf_write_tasks({ targetDir: root })).rejects.toThrow(/not registered/);
+  });
+});
+
+async function projectWithPlan(name: string, dependencies: Record<string, string[]> | null = { "SPEC-0001": [], "SPEC-0002": ["SPEC-0001"] }): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), `hyperflow-${name}-`));
   roots.push(root);
   await mkdir(join(root, ".hyperflow", "plans"), { recursive: true });
@@ -100,7 +189,7 @@ async function projectWithPlan(name: string): Promise<string> {
   });
   await repository.writeSpec({ frontmatter: spec("SPEC-0001", "Create task DAG"), body: "# Create task DAG\n\nGenerate implementation tasks." });
   await repository.writeSpec({ frontmatter: spec("SPEC-0002", "Select next task"), body: "# Select next task\n\nChoose an unblocked task." });
-  await repository.writePlan({ frontmatter: { id: "PLAN-0001", title: "Plan", status: "active", version: 1, related_specs: ["SPEC-0001", "SPEC-0002"], related_decisions: [], blocked_by: [], createdAt: now, updatedAt: now }, body: "# Plan\n\n## Spec Coverage\n\n- SPEC-0001: TASK-0001\n- SPEC-0002: TASK-0002\n" });
+  await repository.writePlan({ frontmatter: { id: "PLAN-0001", title: "Plan", status: "active", version: 1, related_specs: ["SPEC-0001", "SPEC-0002"], related_decisions: [], blocked_by: [], ...(dependencies === null ? {} : { task_dependencies: dependencies }), createdAt: now, updatedAt: now }, body: "# Plan\n\n## Spec Coverage\n\n- SPEC-0001: TASK-0001\n- SPEC-0002: TASK-0002\n" });
   return root;
 }
 

@@ -81,17 +81,26 @@ While the workflow is in the refactor phase, edits to application code SHALL be 
 - **THEN** the edit is refused, and after the grant is recorded the same edit is permitted and the grant is linked to it
 
 ### Requirement: Deployment denied in release
-Deployment SHALL be denied while the workflow is in the release phase and in every other phase. No deploy command, deploy script invocation, composed command, or deploy approval is permitted to result in a deployment; release is limited to generating CI and release artifacts, and a deploy attempt MUST be reported as out of scope.
+
+Deployment SHALL be denied while the workflow is in the release phase and in every other phase. No deploy command, deploy script invocation, composed command, tool-routed command, or deploy approval is permitted to result in a deployment; release is limited to generating CI and release artifacts, and a deploy attempt MUST be reported as out of scope. Denial SHALL be decided from the parsed operation (executable and subcommand), not from a substring match.
 
 #### Scenario: Direct deploy attempt
+
 - **WHEN** the model attempts a deploy command during the release phase
 - **THEN** the deployment does not run and the report states that release produces artifacts only and never deploys
 
 #### Scenario: Composed deploy attempt
+
 - **WHEN** a deploy action is reached through a composed or indirect command rather than a literal deploy command
 - **THEN** the deployment is denied in the same way, because denial is decided by the resolved action rather than by matching a substring
 
+#### Scenario: Tool-routed deploy attempt
+
+- **WHEN** a deploy-adjacent command is passed to a HyperFlow tool instead of the host's shell tool
+- **THEN** the tool refuses the command and the deployment does not run
+
 #### Scenario: Deploy approval does not enable deployment
+
 - **WHEN** a deploy approval has been recorded
 - **THEN** deployment still does not run and the recorded approval is reported as having no deployment effect
 
@@ -116,3 +125,74 @@ At the start of a session the system SHALL place the effective permission rules 
 #### Scenario: Injected rules match enforcement
 - **WHEN** the model acts on a rule shown in its session context
 - **THEN** the outcome matches that rule, and no allowed action is refused or refused action is allowed without the rule changing
+
+### Requirement: Approval resolution is human-only
+
+Only a human-initiated path SHALL resolve an approval: the CLI approve/reject command, or a host permission assertion when the host exposes one. The model MUST NOT be able to call a resolution tool. A resolution SHALL record the decision, the covered resources, and the time, and SHALL append an audit event. An unresolved request remains pending.
+
+#### Scenario: User approves a pending request
+
+- **WHEN** the user runs the approve command with a pending approval identifier
+- **THEN** the record becomes approved with its resources and timestamp, and the grant is usable by the permission layer
+
+#### Scenario: Model cannot self-resolve
+
+- **WHEN** the model attempts to resolve an approval through any registered tool
+- **THEN** the attempt is refused; the request stays pending
+
+#### Scenario: Unknown approval id
+
+- **WHEN** the user resolves an identifier that does not exist
+- **THEN** nothing is written and the refusal names the identifier
+
+### Requirement: Privileged tools are not read operations
+
+The tool guard SHALL classify approval, state-writing, task-status, and lifecycle tools as privileged rather than read. A privileged tool MUST pass the phase rules that govern its effect, and a tool that would grant an approval MUST be refused for the model.
+
+#### Scenario: Approval tool is privileged
+
+- **WHEN** the model invokes a tool that would change an approval
+- **THEN** the guard refuses it before the tool runs
+
+#### Scenario: Ordinary state reads stay allowed
+
+- **WHEN** the model calls a read-only HyperFlow tool such as `hf_read_state`
+- **THEN** the call proceeds without an approval prompt
+
+### Requirement: Command classification avoids false positives
+
+A read-only command that merely mentions a deploy or migration word SHALL be classified as a read. Classification MUST inspect the executable and its subcommand, not any occurrence of a keyword in the arguments.
+
+#### Scenario: Searching for the word deploy
+
+- **WHEN** the model runs `rg deploy docs/`
+- **THEN** the command is treated as a read and is not refused as a deployment
+
+#### Scenario: Reading a migration document
+
+- **WHEN** the model reads a file whose path contains `migration`
+- **THEN** the operation is a read, not a migration
+
+### Requirement: Agent posture is enforced, not only documented
+
+The system SHALL parse each packaged and installed agent's permission block and reject any agent that declares `edit: allow` or `bash: allow`, including an allow value inside a glob map. `edit` MAY be `ask` or `deny`; `bash` MAY be `ask` or `deny`; `read` MAY be `allow`. A rejected agent MUST fail the asset check, the install, and the doctor rather than become the effective host rule.
+
+#### Scenario: Shipped agent asks before editing
+
+- **WHEN** the inventory inspects an implementation agent
+- **THEN** its `edit` value is `ask` (or `deny` for a read-only agent), and the check passes
+
+#### Scenario: Broader edit declaration is rejected
+
+- **WHEN** an agent file declares `edit: allow`
+- **THEN** the asset check fails and names the file and the offending value
+
+#### Scenario: Broader shell declaration is rejected
+
+- **WHEN** an agent file declares `bash: allow` or `bash: { "*": allow }`
+- **THEN** the asset check fails and names the file and the offending value
+
+#### Scenario: Planted violation proves the check
+
+- **WHEN** a test fixture adds an agent with `edit: allow`
+- **THEN** the check fails, so the passing case is meaningful

@@ -11,7 +11,7 @@ Steps:
 1. Use `hf_read_state` and refuse to continue if HyperFlow is not initialized.
 2. Use `hf_validate_specs` to verify specs are atomic, testable, and not blocked by unresolved questions.
 3. If stack status is unknown, use `hf_detect_stack`; if still unknown, stop and ask the user for stack details before planning.
-4. Use `hf_write_plan` to create a new `PLAN-XXXX` that covers architecture, data/contracts, task sequencing, dependencies, risks, and verification strategy.
+4. Use `hf_write_plan` to create a new `PLAN-XXXX` that covers architecture, data/contracts, task sequencing, dependencies, risks, and verification strategy. Pass `taskDependencies` with one entry per related spec, mapping each spec id to the specs that must complete first; use an empty list only when the spec is genuinely independent. Omitting the map makes the plan's spec order the execution order.
 5. Use `hf_validate_plan` to verify plan coverage against all relevant specs and decisions.
 6. If coverage is acceptable and no blockers remain, use `hf_activate_plan` and `hf_write_state` with `phase: PLAN_CONFIRMED` and `activePlanId`.
 

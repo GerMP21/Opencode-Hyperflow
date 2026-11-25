@@ -310,6 +310,17 @@ export async function hf_resolve_approval(input: ApprovalResolveInput): Promise<
     };
   }
 
+  if (existing.status !== "pending") {
+    return {
+      ok: false,
+      kind: existing.kind,
+      approval: existing,
+      resources: [],
+      acceptedKinds: approvalKinds,
+      message: `Approval ${input.approvalId} is already ${existing.status}; nothing was resolved.`
+    };
+  }
+
   const scopes = await readScopes(input.targetDir);
   const scope = scopes.scopes.find((candidate) => candidate.id === existing.id);
   const now = new Date().toISOString();

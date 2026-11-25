@@ -66,15 +66,23 @@ The repository SHALL maintain a release history that records each shipped versio
 - **THEN** the release check fails and names the missing version
 
 ### Requirement: Documented install path is executable
-Installation, upgrade, and troubleshooting instructions SHALL match what the installer and the host actually do. Every documented command, flag, and resulting path MUST be reproducible as written, and instructions for behavior the installer does not perform MUST be removed.
+
+Installation, upgrade, and troubleshooting instructions SHALL match what the installer and the host actually do. Every documented command, flag, and resulting path MUST be reproducible as written, and instructions for behavior the installer does not perform MUST be removed. The install path MUST include adding the implementation package as a project dependency before the installer registers the plugin directory.
 
 #### Scenario: Following the README reproduces the documented tree
+
 - **WHEN** a reader follows the documented install steps in a clean repository
-- **THEN** the resulting files and directories are the ones the documentation lists, with none extra and none missing
+- **THEN** the resulting files and directories are the ones the documentation lists, with none extra and none missing, and the installed plugin entry imports successfully
 
 #### Scenario: Documented path is never created
+
 - **WHEN** a document claims the installer creates a specific package file inside the OpenCode directory
 - **THEN** that claim is removed or corrected, because no install path creates it
+
+#### Scenario: Package step is missing
+
+- **WHEN** a reader runs the installer without adding the package dependency
+- **THEN** the installer refuses and names the missing step
 
 ### Requirement: Documented configuration is the written configuration
 Documentation SHALL show the configuration the installer writes and the host reads, including the plugin key and the local plugin path form. Where the supported host version changes either, the documentation MUST state the supported form and label the older form as legacy.
@@ -112,3 +120,50 @@ Documentation SHALL distinguish features that are fully supported, features that
 #### Scenario: Scaffolded work is marked
 - **WHEN** an artifact ships as a stub or placeholder
 - **THEN** the documentation marks it as scaffolded and does not count it toward a supported capability
+
+### Requirement: Shipped-state pages describe the current release
+
+A page that describes shipped behavior SHALL NOT claim the package lacks a capability it ships, and MUST NOT carry a "Not yet shipped" marker or a V1-era released-state table for a capability the current package provides. The "Current shipped state" section MUST match the code and the installed surface.
+
+#### Scenario: Architecture page matches the plugin
+
+- **WHEN** the architecture page's shipped-state section is read
+- **THEN** it describes the OpenCode 2 `Plugin.define` registration, the 42-entry tool registry, and the 21 registered commands
+
+#### Scenario: Stale target marker is rejected
+
+- **WHEN** a page that describes shipped behavior contains "Not yet shipped" or a V1 wrapper claim
+- **THEN** the documentation check fails and names the page and the claim
+
+### Requirement: Documentation links resolve
+
+Every relative link in the README, guides, and examples SHALL resolve to an existing file or anchor. A link to a change or artifact that has been archived or removed MUST be updated to its current location.
+
+#### Scenario: Archived change link
+
+- **WHEN** the README links to the `v1-parity-opencode-2` change
+- **THEN** the link resolves to its archived path or the release record, not to a missing directory
+
+#### Scenario: Broken link blocks the check
+
+- **WHEN** a relative link points at no file
+- **THEN** the documentation check fails and names the source page and target
+
+### Requirement: Schema documentation matches the schema version
+
+The schemas page SHALL state the `CURRENT_SCHEMA_VERSION` the code writes and the actual location of workspace data. It MUST NOT describe a state field, approval-kind name, or version that the code does not implement.
+
+#### Scenario: State version is current
+
+- **WHEN** `docs/schemas.md` states the state version
+- **THEN** it equals `CURRENT_SCHEMA_VERSION`, and the workspace is documented as `.hyperflow/workspace.json` when that is how it is stored
+
+#### Scenario: Approval kind is real
+
+- **WHEN** the page lists an approval kind
+- **THEN** the name is one of the ten `ApprovalKindSchema` values, including `replan`
+
+#### Scenario: Version drift is caught
+
+- **WHEN** the documented state version differs from the code constant
+- **THEN** the documentation check fails and names both values

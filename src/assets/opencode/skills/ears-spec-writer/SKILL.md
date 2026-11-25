@@ -2,7 +2,7 @@
 name: ears-spec-writer
 description: Writes atomic requirements in EARS obligation form with explicit triggers and responses
 version: 1.0.0
-status: v1.0-target
+status: released
 ---
 
 ## Purpose

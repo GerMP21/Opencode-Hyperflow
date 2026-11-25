@@ -55,6 +55,7 @@ const DECLARED_ADDITIONS = [
   "hf_begin_task",
   "hf_complete_task",
   "hf_record_attempt",
+  "hf_request_approval",
   "hf_security_audit",
   "hf_verify_project",
   "hf_write_bdd",
@@ -79,7 +80,7 @@ const SAMPLES: Record<string, Record<string, unknown>> = {
   // Two cases keep the contract run fast: an earlier tool configures a real fuzz target,
   // and the default smoke budget would spawn it a hundred times.
   hf_run_fuzz: { runs: 2 },
-  hf_run_tests: { command: "echo ok" },
+  hf_run_tests: { kind: "unit" },
   hf_update_task: { taskId: "TASK-0001", status: "in_progress" },
   hf_validate_plan: { planId: "PLAN-0001" },
   hf_write_atomic_decision: { title: "A decision" },
@@ -91,6 +92,7 @@ const SAMPLES: Record<string, Record<string, unknown>> = {
   hf_begin_task: { taskId: "TASK-0001" },
   hf_record_attempt: { taskId: "TASK-0001" },
   hf_complete_task: { taskId: "TASK-0001" },
+  hf_request_approval: { kind: "commit", resources: ["src/a.ts"] },
 };
 
 async function fixtureProject(): Promise<string> {
@@ -125,6 +127,26 @@ async function fixtureProject(): Promise<string> {
     "utf8",
   );
   await writeFile(join(root, "package.json"), JSON.stringify({ name: "fixture", version: "1.0.0" }, null, 2), "utf8");
+  await writeFile(
+    join(root, ".hyperflow", "test-map.json"),
+    JSON.stringify({
+      version: 1,
+      language: "TypeScript",
+      framework: "Vitest",
+      packageManager: "npm",
+      unit: "echo unit-ok",
+      integration: null,
+      bdd: null,
+      property: null,
+      fuzz: null,
+      coverage: null,
+      lint: "echo lint-ok",
+      typecheck: "echo typecheck-ok",
+      commands: {},
+      missingDependencies: []
+    }),
+    "utf8"
+  );
   return root;
 }
 
@@ -177,8 +199,8 @@ describe("tool registry", () => {
     }
   });
 
-  it("holds exactly the 42 declared entries", () => {
-    expect(registry).toHaveLength(42);
+  it("holds exactly the 43 declared entries", () => {
+    expect(registry).toHaveLength(43);
   });
 
   it("gives every tool a description and a schema", () => {
@@ -251,5 +273,73 @@ describe("tool registry", () => {
 
     expect(result.ok).toBe(false);
     expect(result.refused).toContain("phase");
+  });
+
+  it("rejects approval fields and terminal task statuses at the schema boundary", () => {
+    const writeState = registry.find((tool) => tool.name === "hf_write_state") as ToolEntry;
+    const updateTask = registry.find((tool) => tool.name === "hf_update_task") as ToolEntry;
+
+    expect(writeState.args.safeParse({ targetDir: "/tmp/x", approvals: { specsApproved: true } }).success).toBe(false);
+    expect(updateTask.args.safeParse({ targetDir: "/tmp/x", taskId: "TASK-0001", status: "completed" }).success).toBe(false);
+    expect(updateTask.args.safeParse({ targetDir: "/tmp/x", taskId: "TASK-0001", status: "passed" }).success).toBe(false);
+    expect(updateTask.args.safeParse({ targetDir: "/tmp/x", taskId: "TASK-0001", status: "blocked" }).success).toBe(true);
+  });
+
+  it("registers the approval request and not the resolution path", () => {
+    const names = registry.map((tool) => tool.name);
+
+    expect(names).toContain("hf_request_approval");
+    expect(names).not.toContain("hf_resolve_approval");
+  });
+
+  it("creates one pending approval through the request tool", async () => {
+    const root = await fixtureProject();
+    const context = { root, signal: new AbortController().signal };
+    const request = registry.find((tool) => tool.name === "hf_request_approval") as ToolEntry;
+
+    const result = (await request.run({ targetDir: root, kind: "commit", resources: ["src/a.ts"] }, context)) as {
+      ok: boolean;
+      approval?: { id: string; status: string };
+    };
+
+    expect(result.ok).toBe(true);
+    expect(result.approval?.status).toBe("pending");
+  });
+
+  it("runs only a configured test kind, never a raw command", async () => {
+    const root = await fixtureProject();
+    const context = { root, signal: new AbortController().signal };
+    const runTests = registry.find((tool) => tool.name === "hf_run_tests") as ToolEntry;
+
+    expect(runTests.args.safeParse({ targetDir: root, command: "docker compose up -d" }).success).toBe(false);
+    expect(runTests.args.safeParse({ targetDir: root, kind: "unit" }).success).toBe(true);
+
+    const ran = (await runTests.run({ targetDir: root, kind: "unit" }, context)) as {
+      ok: boolean;
+      command: string | null;
+      result: { ok: boolean } | null;
+    };
+    expect(ran.ok).toBe(true);
+    expect(ran.command).toBe("echo unit-ok");
+    expect(ran.result?.ok).toBe(true);
+
+    const refused = (await runTests.run({ targetDir: root, kind: "integration" }, context)) as {
+      ok: boolean;
+      result: null;
+      message: string;
+    };
+    expect(refused.ok).toBe(false);
+    expect(refused.result).toBeNull();
+    expect(refused.message).toContain("No integration command");
+  });
+
+  it("rejects a raw command on every command-running tool schema", () => {
+    for (const name of ["hf_run_lint", "hf_run_typecheck", "hf_run_coverage", "hf_run_bdd", "hf_run_fuzz", "hf_run_ablation"]) {
+      const tool = registry.find((candidate) => candidate.name === name) as ToolEntry;
+      const sample = name === "hf_run_ablation"
+        ? { targetDir: "/tmp/x", target: "a", targetFile: "src/a.ts", find: "a", replace: "b", command: "docker compose up -d" }
+        : { targetDir: "/tmp/x", command: "docker compose up -d" };
+      expect(tool.args.safeParse(sample).success, `${name} rejects a raw command`).toBe(false);
+    }
   });
 });

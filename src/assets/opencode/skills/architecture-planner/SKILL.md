@@ -2,7 +2,7 @@
 name: architecture-planner
 description: Produces a minimal architecture covering modules, boundaries, interfaces, data flow, failure modes, and deployment
 version: 1.0.0
-status: v1.0-target
+status: released
 ---
 
 ## Purpose

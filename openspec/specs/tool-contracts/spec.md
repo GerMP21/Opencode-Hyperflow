@@ -93,3 +93,69 @@ An automated contract check SHALL invoke every registry entry against a fixture 
 #### Scenario: Coverage of the registry
 - **WHEN** the contract check runs
 - **THEN** it reports one outcome per registry entry, and an entry with no exercised outcome fails the check
+
+### Requirement: Approval request is part of the model tool surface
+
+`hf_request_approval` SHALL be a registered tool with declared arguments for the approval kind and the resources it covers. A valid request SHALL record one pending approval and return its identifier and covered resources. An unknown kind MUST be refused and MUST write nothing. The resolution path MUST NOT be registered as a model tool.
+
+#### Scenario: Worker requests an operation approval
+
+- **WHEN** a worker calls `hf_request_approval` with kind `dependency` and the package name
+- **THEN** a pending approval is recorded, its identifier is returned, and the approval is not resolved
+
+#### Scenario: Model cannot resolve an approval
+
+- **WHEN** the model looks for a tool that resolves approvals
+- **THEN** no such tool is registered; resolution is available only through the human path
+
+#### Scenario: Unknown kind is refused
+
+- **WHEN** `hf_request_approval` is called with a kind outside the ten
+- **THEN** the call is refused, no record is written, and the accepted kinds are listed
+
+### Requirement: State writes cannot grant approvals
+
+`hf_write_state` SHALL accept only non-approval state fields. It MUST NOT accept or write `specsApproved`, `planApproved`, or `dependenciesApproved`. A caller that needs an approval MUST use the approval request and human resolution path.
+
+#### Scenario: Approval fields are absent
+
+- **WHEN** `hf_write_state` is invoked with an `approvals` payload
+- **THEN** no approval is granted, the payload is rejected or ignored, and the state approval flags are unchanged
+
+#### Scenario: Self-approval is refused
+
+- **WHEN** the model attempts to grant `specsApproved` through a HyperFlow tool
+- **THEN** the operation is refused and the refusal names the approval path as the only route
+
+### Requirement: Task completion stays inside the lifecycle
+
+`hf_update_task` SHALL NOT accept `passed` or `completed`. Those statuses MUST be reachable only through `hf_complete_task`, which requires recorded red-first evidence and the kernel transition. `hf_update_task` MAY still set `pending`, `in_progress`, `blocked`, or `failed`.
+
+#### Scenario: Direct completion is refused
+
+- **WHEN** `hf_update_task` is called with `status: completed`
+- **THEN** the call is refused, the task status is unchanged, and the refusal names `hf_complete_task`
+
+#### Scenario: Lifecycle completion still works
+
+- **WHEN** a task is green with recorded evidence and `hf_complete_task` is called
+- **THEN** the task becomes completed through the lifecycle and the kernel records the transition
+
+### Requirement: Command-running tools accept only configured commands
+
+A HyperFlow tool that runs a command SHALL accept a named test kind or a command that matches the project's test map or an approved quality-gate command. It MUST NOT execute an arbitrary command string. A command outside that set MUST be refused with the accepted commands named.
+
+#### Scenario: Configured test command runs
+
+- **WHEN** `hf_run_tests` is called with the unit test kind and the test map configures a unit command
+- **THEN** the configured command runs and its result is returned
+
+#### Scenario: Arbitrary command is refused
+
+- **WHEN** `hf_run_tests` is called with `docker compose up -d`
+- **THEN** the tool refuses the command and does not execute it
+
+#### Scenario: Unknown kind is refused
+
+- **WHEN** a command-running tool is called with a kind the test map does not configure
+- **THEN** the call is refused and the configured kinds are listed

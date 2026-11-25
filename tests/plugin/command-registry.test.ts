@@ -1,16 +1,19 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
 import { ArtifactRepository } from "../../src/core/artifacts/index.js";
-import { createInitialState, type WorkflowPhase } from "../../src/core/schemas/index.js";
+import { createInitialState, type Task, type WorkflowPhase } from "../../src/core/schemas/index.js";
 import {
   buildCommandRegistry,
+  buildCommandRegistryWithPrompts,
   commandModuleExports,
   findCommandEntry,
   implementationPrompt,
+  packagedAgentsDirectory,
+  packagedCommandsDirectory,
   parseLoopInvocation,
   parseParallel,
   runCommandEntry,
@@ -93,7 +96,7 @@ describe("command registry", () => {
 
     expect(outcome.ok).toBe(false);
     expect(outcome.ran).toBe(false);
-    expect(outcome.blockers.map((blocker) => blocker.code)).toContain("ILLEGAL_PHASE_TRANSITION");
+    expect(outcome.blockers.map((blocker) => blocker.code)).toContain("PHASE_NOT_ALLOWED");
     expect(outcome.result).toBeNull();
     expect(before.equals(after)).toBe(true);
   });
@@ -159,6 +162,121 @@ describe("scheduled worker prompt", () => {
     expect(prompt).toContain("hf_request_approval");
     expect(prompt).toMatch(/kind and the exact resources/);
     expect(prompt).toContain("Do not call hf_resolve_approval");
+    expect(prompt).toContain("approvals approve");
     expect(prompt).toContain("stop without performing the operation");
   });
 });
+
+describe("command agent routing", () => {
+  it("attaches each command's packaged owning agent", async () => {
+    const entries = await buildCommandRegistryWithPrompts();
+    const agents = new Set(
+      (await readdir(packagedAgentsDirectory()))
+        .filter((file) => file.endsWith(".md"))
+        .map((file) => file.replace(/\.md$/, ""))
+    );
+
+    for (const entry of entries) {
+      expect(entry.agent, `${entry.name} has an agent`).toBeTruthy();
+      expect(agents.has(entry.agent ?? ""), `${entry.name} agent is installed`).toBe(true);
+    }
+    expect(entries.find((entry) => entry.name === "hf-plan")?.agent).toBe("planning-master");
+    expect(entries.find((entry) => entry.name === "hf-implement")?.agent).toBe("build-engineer");
+    expect(entries.find((entry) => entry.name === "hf-loop")?.agent).toBe("hyper-conductor");
+  });
+
+  it("rejects a command whose declared agent is not installed", async () => {
+    const parent = await mkdtemp(join(tmpdir(), "hyperflow-command-bodies-"));
+    roots.push(parent);
+    const directory = join(parent, "commands");
+    await cp(packagedCommandsDirectory(), directory, { recursive: true });
+    const plan = join(directory, "hf-plan.md");
+    const content = await readFile(plan, "utf8");
+    await writeFile(plan, content.replace(/^agent:\s*\S+$/m, "agent: ghost"), "utf8");
+
+    await expect(buildCommandRegistryWithPrompts(directory)).rejects.toThrow(/ghost/);
+  });
+
+  it("creates a scheduled worker with the implementation agent", async () => {
+    const root = await project("TEST_STRATEGY_READY");
+    await new ArtifactRepository(root).writeTasks({ version: 1, tasks: [task()], blocked: [], completed: [] });
+    const opened: Array<{ directory: string; agent: string }> = [];
+    const sessions = {
+      open: async ({ directory, agent }: { directory: string; agent: string }) => {
+        opened.push({ directory, agent });
+        const repository = new ArtifactRepository(directory);
+        const tasks = await repository.readTasks();
+        if (tasks === null) throw new Error("no tasks.json");
+        await repository.writeTasks({
+          ...tasks,
+          completed: [...tasks.completed, "TASK-0001"],
+          tasks: tasks.tasks.map((candidate) => (candidate.id === "TASK-0001" ? { ...candidate, status: "passed" } : candidate))
+        });
+        await mkdir(join(directory, ".hyperflow", "verification"), { recursive: true });
+        await writeFile(
+          join(directory, ".hyperflow", "verification", "TASK-0001-implementation.json"),
+          JSON.stringify({
+            taskId: "TASK-0001",
+            testCommand: "npm test",
+            red: null,
+            attempts: [{ attempt: 1, changedFiles: [], summary: null, test: greenTest(), failure: null }],
+            changedFiles: [],
+            evidencePath: ""
+          }),
+          "utf8"
+        );
+        return "ses-worker";
+      },
+      wait: async () => undefined,
+      pendingApprovals: async () => []
+    };
+    const loop = (await buildCommandRegistryWithPrompts()).find((entry) => entry.name === "hf-loop") as CommandEntry;
+
+    const result = (await loop.run({ root, prompt: "--serial", sessions })) as { mode: string; completed: number };
+
+    expect(result.mode).toBe("serial");
+    expect(result.completed).toBe(1);
+    expect(opened).toEqual([{ directory: root, agent: "build-engineer" }]);
+  });
+});
+
+function task(): Task {
+  return {
+    id: "TASK-0001",
+    title: "Implement",
+    description: "Implement the feature.",
+    type: "implementation",
+    priority: "high",
+    status: "pending",
+    planId: "PLAN-0001",
+    specIds: [],
+    decisionIds: [],
+    dependencies: [],
+    expectedTests: [],
+    risk: "low",
+    parallelizable: true,
+    acceptanceCriteria: ["Done."],
+    filesLikelyTouched: ["src/one.ts"],
+    related_specs: [],
+    related_decisions: [],
+    depends_on: [],
+    blocked_by: [],
+    files: [],
+    testRefs: []
+  };
+}
+
+function greenTest() {
+  return {
+    ok: true,
+    command: "npm test",
+    exitCode: 0,
+    signal: null,
+    stdout: "",
+    stderr: "",
+    durationMs: 1,
+    startedAt: "2026-01-01T00:00:00.000Z",
+    finishedAt: "2026-01-01T00:00:00.000Z",
+    logPath: null
+  };
+}

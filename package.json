@@ -11,10 +11,6 @@
       "types": "./dist/index.d.ts"
     },
     "./package.json": "./package.json",
-    "./dist/*": {
-      "import": "./dist/*",
-      "types": "./dist/*"
-    },
     "./dist/*.js": {
       "import": "./dist/*.js",
       "types": "./dist/*.d.ts"
@@ -25,7 +21,6 @@
   },
   "files": [
     "dist",
-    "src/assets",
     "README.md",
     "docs",
     "examples",
@@ -58,8 +53,9 @@
     "build:ts": "tsc",
     "build:assets": "node scripts/copy-assets.js",
     "build": "npm run clean && npm run build:ts && npm run build:assets",
-    "prepublishOnly": "npm run build",
-    "release:check": "node scripts/run-release-check.mjs"
+    "prepublishOnly": "npm run verify",
+    "release:check": "node scripts/run-release-check.mjs",
+    "verify": "npm run typecheck && npm run lint && npm run docs:check && npm run check:phases && npm test && npm run build && npm run release:check"
   },
   "dependencies": {
     "@opencode/plugin": "^2.3.2",
@@ -77,10 +73,10 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/anomalyco/opencode-hyperflow"
+    "url": "https://github.com/GerMP21/Opencode-Hyperflow"
   },
   "bugs": {
-    "url": "https://github.com/anomalyco/opencode-hyperflow/issues"
+    "url": "https://github.com/GerMP21/Opencode-Hyperflow/issues"
   },
-  "homepage": "https://github.com/anomalyco/opencode-hyperflow#readme"
+  "homepage": "https://github.com/GerMP21/Opencode-Hyperflow#readme"
 }

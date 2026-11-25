@@ -31,7 +31,7 @@ Expected output:
 Approvals:
 - An operation that needs an approval (install a dependency, run a migration, delete files, change security-critical code) is never performed by the loop. A worker calls `hf_request_approval` with the matching kind and the exact resources, then stops.
 - If the preflight is blocked by a missing `specs`, `plan`, or `dependency` approval, the loop records a pending request (reusing an equivalent one) and reports its id.
-- Never resolve, grant, or infer an approval. Only the user resolves a request.
+- Never resolve, grant, or infer an approval. The user resolves a request with `npx opencode-hyperflow approvals approve <id>` (or `reject`).
 
 Parallel mode:
 - `--parallel N` accepts N between 1 and 16. Each concurrent task runs in its own isolated copy, driven by a child session, and results merge back in a recorded order.

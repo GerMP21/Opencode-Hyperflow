@@ -5,10 +5,7 @@ mode: subagent
 temperature: 0.2
 permission:
   edit: deny
-  bash:
-    "*": ask
-    "git diff": allow
-    "git log": allow
+  bash: ask
   read: allow
   glob: allow
   grep: allow

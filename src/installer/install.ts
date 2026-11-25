@@ -6,9 +6,11 @@ import { ArtifactRepository, createBackup } from "../core/artifacts/index.js";
 import { createInitialState } from "../core/schemas/index.js";
 import { AGENT_MODELS_PATH, planAgentModelMerge, writeAgentModelRecord } from "./agent-models.js";
 import { decideFileConflict, type ConflictDecision } from "./conflict-policy.js";
-import { planPluginRegistration, writePluginRegistration, writeAgentModels } from "./config-merge.js";
+import { PLUGIN_DIRECTORY, planPluginRegistration, writePluginRegistration, writeAgentModels } from "./config-merge.js";
+import { resolvePluginPackage, unresolvedPluginPackageMessage } from "./package-resolution.js";
 import { DEFAULT_PRESET, loadPreset } from "./presets.js";
 import { renderPluginEntryAsset, renderPluginManifestAsset, renderTemplateAssets, TEMPLATE_VERSION, withManagedMarker, type TemplateAsset } from "./template-renderer.js";
+import { describePostureViolation, validateAgentPosture } from "./agent-posture.js";
 import { PartialInstallRecovery, rollbackPartialInstall } from "./partial-recovery.js";
 
 export interface InstallHyperflowOptions {
@@ -17,6 +19,12 @@ export interface InstallHyperflowOptions {
   dryRun?: boolean;
   minimal?: boolean;
   preset?: string;
+  /**
+   * Continue when the plugin directory cannot resolve the implementation
+   * package. The registration is written but `doctor` keeps failing until the
+   * package is added; the default is a hard failure.
+   */
+  allowUnresolved?: boolean;
 }
 
 export interface InstallAction {
@@ -35,6 +43,16 @@ export interface InstallHyperflowResult {
   actions: InstallAction[];
   conflicts: InstallAction[];
   errors: string[];
+  /** Non-fatal notices, such as an unresolved package during a dry run. */
+  warnings: string[];
+  /** Whether the plugin directory can resolve the implementation package. */
+  packageResolved?: boolean;
+  /** The resolved `opencode-hyperflow/package.json` path, when it resolves. */
+  packagePath?: string | null;
+  /** True when a failed install could not be rolled back cleanly. */
+  partial?: boolean;
+  /** Paths written before a failure, when the state is partial. */
+  writtenPaths?: string[];
 }
 
 export const HYPERFLOW_DIRS = [
@@ -112,6 +130,7 @@ export async function installHyperflow(options: InstallHyperflowOptions): Promis
   const dryRun = options.dryRun ?? false;
   const minimal = options.minimal ?? false;
   const presetName = options.preset ?? DEFAULT_PRESET;
+  const allowUnresolved = options.allowUnresolved ?? false;
 
   const result: InstallHyperflowResult = {
     ok: true,
@@ -121,10 +140,18 @@ export async function installHyperflow(options: InstallHyperflowOptions): Promis
     actions: [],
     conflicts: [],
     errors: [],
+    warnings: [],
   };
+  let recovery: PartialInstallRecovery | null = null;
 
   try {
     const rendered = await renderTemplateAssets({ minimal });
+    const postureViolations = validateAgentPosture(rendered.map((asset) => ({ path: asset.path, content: asset.content })));
+    if (postureViolations.length > 0) {
+      result.ok = false;
+      result.errors.push(...postureViolations.map(describePostureViolation));
+      return result;
+    }
     const agentNames = rendered.map((asset) => basename(asset.path, ".md"));
     const preset = await loadPreset(presetName, agentNames);
 
@@ -134,6 +161,60 @@ export async function installHyperflow(options: InstallHyperflowOptions): Promis
       const rolledBack = await rollbackPartialInstall(target).catch(() => []);
       for (const operation of rolledBack) {
         result.actions.push({ type: "rollback", path: operation.path, reason: operation.type });
+      }
+    }
+
+    const manifest = await renderPluginManifestAsset();
+    const entry = await renderPluginEntryAsset();
+    const seeds: TemplateAsset[] = SEED_ASSETS.map((seed) => ({
+      path: seed.path,
+      content: withManagedMarker(seed.body, seed.path),
+      version: TEMPLATE_VERSION,
+      optional: false,
+      kind: "seed" as const,
+    }));
+    const assets = [...rendered, manifest, entry, ...seeds];
+
+    // Plan every asset before writing anything. A conflict returns here with
+    // zero writes: no directory, no configuration, no model update.
+    const decisions: Array<{ asset: TemplateAsset; absPath: string; action: InstallAction }> = [];
+    for (const asset of assets) {
+      const absPath = join(target, asset.path);
+      if (asset.kind === "seed" && await fileExists(absPath)) {
+        decisions.push({ asset, absPath, action: { type: "skip", path: asset.path, reason: "existing-artifact" } });
+        continue;
+      }
+      const decision = await decideFileConflict({
+        path: absPath,
+        desiredContent: asset.content,
+        desiredVersion: TEMPLATE_VERSION,
+        force,
+      });
+      decisions.push({ asset, absPath, action: decisionToAction(decision, asset) });
+    }
+    const conflicts = decisions.map((decision) => decision.action).filter((action) => action.type === "conflict");
+    if (conflicts.length > 0) {
+      result.conflicts.push(...conflicts);
+      result.ok = false;
+      return result;
+    }
+
+    // The host loads the directory, not the package: an entry that cannot
+    // resolve its implementation registers nothing. Check before any write so
+    // a failed install leaves no registration behind.
+    const packageResolution = resolvePluginPackage(join(target, PLUGIN_DIRECTORY));
+    result.packageResolved = packageResolution.resolved;
+    result.packagePath = packageResolution.resolvedPath;
+    if (!packageResolution.resolved) {
+      const message = unresolvedPluginPackageMessage(PLUGIN_DIRECTORY, packageResolution);
+      if (dryRun) {
+        result.warnings.push(`${message} A real install would fail until the package is added.`);
+      } else if (allowUnresolved) {
+        result.warnings.push(`${message} Continuing because --allow-unresolved was passed; doctor reports a failure until the package is added.`);
+      } else {
+        result.ok = false;
+        result.errors.push(message);
+        return result;
       }
     }
 
@@ -147,22 +228,11 @@ export async function installHyperflow(options: InstallHyperflowOptions): Promis
       }
     }
 
-    const recovery = new PartialInstallRecovery(target);
+    recovery = new PartialInstallRecovery(target);
     await recovery.begin(dryRun);
     if (!dryRun && plannedDirectories.has(hyperflowDirectory)) {
       await recovery.recordCreatedDirectory(hyperflowDirectory, dryRun);
     }
-
-    const manifest = await renderPluginManifestAsset();
-    const entry = await renderPluginEntryAsset();
-    const seeds: TemplateAsset[] = SEED_ASSETS.map((seed) => ({
-      path: seed.path,
-      content: withManagedMarker(seed.body, seed.path),
-      version: TEMPLATE_VERSION,
-      optional: false,
-      kind: "seed" as const,
-    }));
-    const assets = [...rendered, manifest, entry, ...seeds];
 
     for (const dir of [...OPENCODE_DIRS, ...HYPERFLOW_DIRS.filter((directory) => directory !== ".hyperflow")]) {
       const dirPath = join(target, dir);
@@ -177,8 +247,7 @@ export async function installHyperflow(options: InstallHyperflowOptions): Promis
       }
     }
 
-    for (const asset of assets) {
-      const absPath = join(target, asset.path);
+    for (const { asset, absPath, action } of decisions) {
       const dir = dirname(absPath);
 
       if (!(await fileExists(dir)) && !plannedDirectories.has(dir)) {
@@ -188,25 +257,6 @@ export async function installHyperflow(options: InstallHyperflowOptions): Promis
           await mkdir(dir, { recursive: true });
           await recovery.recordCreatedDirectory(dir, dryRun);
         }
-      }
-
-      if (asset.kind === "seed" && await fileExists(absPath)) {
-        result.actions.push({ type: "skip", path: asset.path, reason: "existing-artifact" });
-        continue;
-      }
-
-      const decision = await decideFileConflict({
-        path: absPath,
-        desiredContent: asset.content,
-        desiredVersion: TEMPLATE_VERSION,
-        force,
-      });
-
-      const action = decisionToAction(decision, asset);
-
-      if (action.type === "conflict") {
-        result.conflicts.push(action);
-        continue;
       }
 
       result.actions.push(action);
@@ -304,6 +354,20 @@ export async function installHyperflow(options: InstallHyperflowOptions): Promis
     }
     result.errors.push(msg);
     result.ok = false;
+    if (recovery !== null && !dryRun) {
+      try {
+        const rolledBack = await recovery.rollback(false);
+        for (const operation of rolledBack) {
+          result.actions.push({ type: "rollback", path: operation.path, reason: operation.type });
+        }
+      } catch (rollbackError) {
+        result.partial = true;
+        result.writtenPaths = recovery.recorded
+          .filter((operation) => operation.type === "created-file" || operation.type === "created-directory")
+          .map((operation) => operation.path);
+        result.errors.push(`Rollback failed: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`);
+      }
+    }
     return result;
   }
 }
@@ -362,6 +426,7 @@ export interface InstallOptions {
   force?: boolean;
   minimal?: boolean;
   preset?: string;
+  allowUnresolved?: boolean;
 }
 
 export interface InstallResult {
@@ -372,6 +437,7 @@ export interface InstallResult {
   filesUpdated: number;
   filesBackedUp: number;
   errors: string[];
+  warnings: string[];
   actions: InstallAction[];
 }
 
@@ -384,6 +450,7 @@ export async function install(options: InstallOptions = {}): Promise<InstallResu
     force: options.force ?? false,
     dryRun: options.dryRun ?? false,
     minimal: options.minimal ?? false,
+    allowUnresolved: options.allowUnresolved ?? false,
     ...(options.preset === undefined ? {} : { preset: options.preset }),
   });
 
@@ -398,6 +465,7 @@ export async function install(options: InstallOptions = {}): Promise<InstallResu
       ...inner.errors,
       ...inner.conflicts.map((conflict) => "Conflict at " + conflict.path + ": " + (conflict.reason ?? "user file") + " (use --force to overwrite)"),
     ],
+    warnings: inner.warnings,
     actions: inner.actions,
   };
 }

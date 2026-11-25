@@ -1,16 +1,16 @@
 # Schemas and Data Contracts
 
 > **Status: TARGET — HyperFlow v1.0 on OpenCode 2.**
-> This page describes the artifact and record formats HyperFlow will use once the change `v1-parity-opencode-2` is implemented.
-> It is written ahead of the code. The **Current shipped state** section at the end of this page states what the released package writes today and where the gap is.
-> Plan of record: `openspec/changes/v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
+> This page describes the artifact and record formats shipped in package version `0.1.0`.
+> The **Current shipped state** section at the end states what the package writes today.
+> Change record: `openspec/changes/archive/2026-11-24-v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
 
 Every HyperFlow artifact is a file under `.hyperflow/`, readable without the host, committable, and diffable. This page is the field-level contract: what each file contains, which values are legal, what a migration does, and what happens when a file cannot be read.
 
 ## How to read this page
 
-- **Present tense describes the target contract.** Where a format is genuinely new, the section is marked `Not yet shipped.`
-- **Schema version 2** is the v1.0 on-disk workflow state version: `state.json`, `tasks.json`, `test-map.json`, `quality-gates.json`, and `quality-report.json` carry `2` after migration. The telemetry, fuzz, scheduler, and ablation records version their own formats separately at `1`.
+- **Present tense describes the shipped contract.** A section about a future capability is labelled explicitly.
+- **Schema version 1** is the on-disk workflow state version: `state.json`, `tasks.json`, `test-map.json`, `quality-gates.json`, and `quality-report.json` carry `1`. The workspace manifest is a separate file at version 1; the telemetry, fuzz, scheduler, and ablation records version their own formats at `1`.
 - **Field names are part of the contract.** The tool layer, the gates, and the commands read these names; renaming a field is a breaking change.
 - **Validation happens on read and on write.** A JSON artifact is parsed against its zod schema before it is trusted, and again before it replaces an older file.
 - **Markdown artifacts are frontmatter plus body.** The frontmatter is validated; the body is prose the model may write.
@@ -38,45 +38,47 @@ Two rules hold everywhere:
 1. **Filename and ID agree.** For Markdown artifacts, the filename without `.md` equals the frontmatter `id`.
 2. **Task IDs stay `TASK-####`.** The PRD's task sample uses `HF-001`; the project keeps its existing `TASK-####` scheme rather than migrating every artifact for a documentation sample (decision D8). Only new tasks follow the existing scheme; nothing is renumbered.
 
-## `state.json` — schema v2
+## `state.json` — schema v1
 
 **File**: `.hyperflow/state.json` — the single source of truth for phase, approvals, counters, gate status, and metrics.
 
 ```ts
 interface State {
-  version: 2;
+  version: 1;
   phase: WorkflowPhase;                 // exactly one of the 21 phases
-  createdAt: string;                    // ISO 8601
-  updatedAt: string;                    // ISO 8601
+  createdAt: string;
+  updatedAt: string;
   project: {
     name: string;
-    root: string;                       // retained for single-repository projects
+    root: string;
     languages: string[];
     frameworks: string[];
     packageManager: string | null;
     ci: string | null;
     stackStatus: "unknown" | "detected" | "selected";
   };
-  workspace: {
-    repos: WorkspaceRepo[];             // new in v2; exactly one is primary
-  };
   activePlanId: PlanId | null;
   currentTaskId: TaskId | null;
+  activeChange?: {
+    mode: "bugfix" | "refactor";
+    specId: string;
+    taskId: TaskId;
+    precondition: { regressionTestObserved?: boolean; characterizationSufficient?: boolean; changesBehavior?: boolean };
+  };
   approvals: {
     specsApproved: boolean;
     planApproved: boolean;
     dependenciesApproved: string[];
     records: ApprovalRecord[];
   };
-  artifactCounters: {
-    spec: number;
-    question: number;
-    decision: number;
-    plan: number;
-  };
+  artifactCounters: { spec: number; question: number; decision: number; plan: number };
   gates: Record<string, QualityGateStatus>;
   metrics: {
     tasksCompleted: number;
+    tasksFailed?: number;
+    tasksBlocked?: number;
+    bugfixesCompleted?: number;
+    refactorsCompleted?: number;
     repairLoops: number;
     fuzzRuns: number;
     ablationRuns: number;
@@ -85,59 +87,38 @@ interface State {
 }
 ```
 
-Example of the added section:
-
-```json
-{
-  "version": 2,
-  "project": { "name": "acme", "root": ".", "stackStatus": "detected" },
-  "workspace": {
-    "repos": [
-      {
-        "id": "primary",
-        "root": ".",
-        "role": "primary",
-        "languages": ["typescript"],
-        "frameworks": ["node"]
-      },
-      {
-        "id": "api",
-        "root": "../acme-api",
-        "role": "service",
-        "languages": ["python"],
-        "frameworks": ["fastapi"]
-      }
-    ]
-  }
-}
-```
-
-### Workspace manifest
-
-**Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
+Multi-repository data is **not** in this file. It lives in `.hyperflow/workspace.json`, manifest version 1:
 
 ```ts
-interface WorkspaceRepo {
-  id: string;                 // stable slug; Task.repo references this value
-  root: string;               // path to the repository root
-  role: string;               // declared label; exactly one repository has role "primary"
-  languages: string[];        // detected for this repository only
-  frameworks: string[];       // detected for this repository only
+interface WorkspaceManifest {
+  version: 1;
+  repositories: Array<{
+    name: string;                 // stable id; Task.repo references it
+    path: string;                 // repository root, relative to the project
+    role: "primary" | "secondary";
+    stack: {
+      status: "detected" | "unknown";
+      languages: string[];
+      frameworks: string[];
+      packageManager: string | null;
+      testRunners: string[];
+      buildTools: string[];
+      missingDependencies: string[];
+      evidence: string[];
+      packages?: string[];
+    } | null;
+  }>;
 }
 ```
-
-Rules:
 
 | Rule | Behaviour |
 |---|---|
-| Single-repository project | `workspace.repos` contains exactly one entry whose `root` equals `project.root` and whose `role` is `primary`. `project.root` is kept and no command requires new configuration. |
-| Primary repository | Exactly one entry is primary. It holds the aggregate quality report and the `.hyperflow/` tree. |
-| Duplicate registration | Registering the same root twice is refused; the manifest is unchanged. |
-| Unknown repository | A task naming an id absent from the manifest is refused at creation or execution, and the refusal names the id. |
-| Authority | Repository membership is answered from the manifest, not by re-scanning the filesystem. |
+| Single-repository project | No manifest is required; the root repository is implicit and primary. |
+| Primary repository | Exactly one repository is primary; it holds `.hyperflow/` and the aggregate quality report. |
+| Duplicate registration | Registering the same path twice is refused; the manifest is unchanged. |
+| Unknown repository | A task naming a repository absent from the manifest is refused at execution. |
+| Task binding | A generated task binds the repository its spec declares, or the primary repository when it declares none. An unregistered name is refused. |
 | Detection | Stacks are detected per repository and never merged into one project-wide answer. |
-
-`role` is a project-declared label carried through artifacts; the plan fixes no enumeration beyond the single `primary` designation.
 
 ## Phases and transitions
 
@@ -206,7 +187,7 @@ Ten approval kinds exist. Each is requestable, and each grant is recorded durabl
 |---|---|---|---|
 | Accept atomic specs | `specs` | Specs are ready to leave draft | The spec set |
 | Accept architecture plan | `plan` | A plan version should become active | The plan version |
-| Activate re-planned plan | `activate-replanned-plan` | A new plan version replaces an active one | The new version and its predecessor |
+| Activate re-planned plan | `replan` | A new plan version replaces an active one | The new version and its predecessor |
 | Install dependency | `dependency` | A package, SDK, or tool must be added | The named dependencies |
 | Run migration | `migration` | A state or data migration must run | The migration target |
 | Modify security-critical code | `security-critical-code` | Auth, crypto, permissions, or secret handling changes | The named paths |
@@ -226,15 +207,15 @@ interface ApprovalRecord {
   resolvedAt: string | null;          // ISO 8601
   reason: string | null;
   relatedArtifacts: string[];         // SPEC/Q/DEC/PLAN/TASK ids
-  resources: string[];                // paths or globs the grant covers
 }
 ```
 
 Durability and scope rules:
 
 - A grant covers the resources it names. The same operation against another path is refused and names the missing coverage.
-- The boolean shortcuts (`specsApproved`, `planApproved`, `dependenciesApproved`) remain for fast reads; the `records` array is the evidence.
-- `activate-replanned-plan` is distinct from `plan`: approving a plan for the first time and replacing an active plan are different decisions.
+- The covered resources live in `.hyperflow/approval-scopes.json`, keyed by approval id; the `records` array is the durable evidence.
+- The boolean shortcuts (`specsApproved`, `planApproved`, `dependenciesApproved`) remain for fast reads.
+- `replan` is distinct from `plan`: approving a plan for the first time and replacing an active plan are different decisions.
 - `deploy` may be requested and recorded, but it never enables a deployment. Release produces artifacts and instructions only.
 
 ## Gates and metrics
@@ -260,7 +241,7 @@ The file stays an **array** of gate records — decision D9 keeps the code's sha
 
 ```ts
 interface QualityGatesFile {
-  version: 2;
+  version: 1;
   gates: QualityGate[];
 }
 
@@ -314,7 +295,7 @@ Comparison rules:
 
 ```ts
 interface QualityReport {
-  version: 2;
+  version: 1;
   overall: "passed" | "failed" | "warning" | null;
   gates: QualityGate[];               // one record for every evaluated gate
   failures: string[];                 // required gates that did not pass
@@ -339,10 +320,11 @@ Rules:
 
 ```ts
 interface TasksFile {
-  version: 2;
+  version: 1;
   tasks: Task[];
   blocked: TaskId[];
   completed: TaskId[];
+  dependenciesDeclared?: boolean;     // true when generated from a declared plan
 }
 
 interface Task {
@@ -353,7 +335,7 @@ interface Task {
   priority: "low" | "medium" | "high";
   status: "pending" | "in_progress" | "blocked" | "failed" | "passed" | "skipped" | "completed";
   planId: string;
-  repo: string;                       // new in v2: registered workspace repository id
+  repo?: string | null;               // optional registered workspace repository; primary when absent
   specIds: string[];
   decisionIds: string[];
   dependencies: string[];             // populated from the plan, never assumed empty
@@ -375,11 +357,12 @@ Rules:
 
 | Field | Contract |
 |---|---|
-| `repo` | Names a repository in the workspace manifest. A task without a repository is assigned the primary one; a task naming an unregistered repository is refused. |
-| `dependencies` | Written from the plan's ordering. A dependency on an unknown task, or a cycle, rejects the graph and preserves the previous one. |
+| `repo` | Names a repository in the workspace manifest. A task without a repository is assigned the primary one; a task naming an unregistered repository is refused. Generated tasks bind the spec's `repo` when it declares one. |
+| `dependencies` | Written from the plan's `task_dependencies`, mapped from spec ids to task ids. A dependency on an unknown task, or a cycle, rejects the graph and preserves the previous one. `/hf-tasks` refuses a multi-task plan that declares no dependencies rather than writing a flat graph. |
 | `parallelizable` | Derived from declared dependencies plus file overlap. It is a stored snapshot for reporting, never the scheduling decision: an incomplete dependency or an overlapping file set overrides it. |
 | `acceptanceCriteria` | The done condition. An empty list fails `tasksAtomic`. |
 | Task status | Set by the task-lifecycle tools, not by the model directly. Completion requires recorded red-phase evidence; exceeding the repair bound marks the task `blocked`. |
+| `dependenciesDeclared` | Set by `/hf-tasks` when the plan declared dependencies. Without it, an all-empty graph carries no dependency information and the scheduler serialises its tasks instead of inferring independence. |
 
 ## `test-map.json`
 
@@ -387,7 +370,7 @@ Rules:
 
 ```ts
 interface TestMap {
-  version: 2;
+  version: 1;
   language: string | null;
   framework: string | null;
   packageManager: string | null;
@@ -399,10 +382,7 @@ interface TestMap {
   coverage: string | null;
   lint: string | null;
   typecheck: string | null;
-  browser: {                          // new in v2: optional browser E2E slot
-    framework: string | null;
-    command: string | null;
-  } | null;
+  browser: string | null;             // optional browser E2E command
   commands: Record<string, string>;
   missingDependencies: string[];
 }
@@ -442,6 +422,7 @@ edge_cases:
 |---|---|
 | `type` | `feature`, `bugfix`, `refactor`, `constraint`, `non_goal`, `quality` |
 | `status` | `draft`, `confirmed`, `implemented`, `verified` |
+| `repo` | Optional registered workspace repository. The task generated from this spec binds it; when absent, the primary repository is used. An unregistered name is refused |
 | ID prefixes | `SPEC-`, `SPEC-BUG-`, `SPEC-REFACTOR-` for the three origins |
 
 `specsAtomic` judges the artifact's content, not its existence: a spec without acceptance criteria fails the gate and is named.
@@ -504,6 +485,9 @@ supersedes: PLAN-0001
 related_specs: [SPEC-0001, SPEC-0002]
 related_decisions: [DEC-0001, DEC-0002]
 blocked_by: []
+task_dependencies:
+  SPEC-0001: []
+  SPEC-0002: [SPEC-0001]
 createdAt: "2026-01-15T10:00:00Z"
 updatedAt: "2026-01-16T09:30:00Z"
 ---
@@ -514,16 +498,16 @@ updatedAt: "2026-01-16T09:30:00Z"
 | `status` | `draft`, `rejected`, `confirmed`, `active`, `completed`, `superseded` |
 | `supersedes` | The plan version this one replaces, or `null` for the first version |
 | `version` | Monotonic per project; earlier versions are preserved unmodified |
+| `task_dependencies` | One entry per related spec, mapping the spec to the specs that must complete first. An empty list declares independence; a missing map is "not declared", never "independent" |
 
 Rules:
 
 - Exactly one plan version is `active`. The chain of `supersedes` references is traversable back to version 1.
-- Writing a new draft does not change the active plan. Activation requires the `plan` or `activate-replanned-plan` approval.
+- Writing a new draft does not change the active plan. Activation requires the `plan` or `replan` approval.
 - `.hyperflow/active-plan.md` is a regenerated mirror, never an authority.
+- `/hf-tasks` refuses a multi-task plan with no `task_dependencies` entry for every spec. A plan written without a declaration uses the plan's spec order (each spec after the one before it); independence is only ever recorded explicitly.
 
 ## Plan comparison artifact
-
-**Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
 A re-plan writes a comparison beside the plan versions under `.hyperflow/plans/`. The comparison is computed from the recorded structures of the two versions, never from their prose.
 
@@ -548,8 +532,6 @@ The body must contain these sections, and a section with no change says so rathe
 A re-plan that cannot produce its comparison fails without changing the active plan. The feedback that triggered the re-plan is a decision record linked to the new plan version.
 
 ## Telemetry artifacts
-
-**Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
 Telemetry is local-only. Capture, aggregation, and reporting make no network request, and no data leaves the project except by the user's own copy of the files.
 
@@ -619,41 +601,65 @@ Rules:
 
 ## Scheduler run artifact
 
-**Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
-
-One record per parallel execution under `.hyperflow/scheduler/`. It is the resumable record of the run: resuming reads it and never re-executes a task it records as complete.
+**File**: `.hyperflow/scheduler-results.json` — one record per serial or parallel run. Resuming reads it and does not re-execute a task it records as complete.
 
 ```ts
-interface SchedulerRun {
-  runId: string;                   // RUN-* linking to the audit run
+interface SchedulerRunResult {
+  version: 1;
+  finished: boolean;
   startedAt: string;
-  finishedAt: string | null;
-  baseRevision: string;            // every isolated copy starts from this revision
-  concurrencyLimit: number;
-  mergeOrder: string[];            // TaskIds, deterministic and independent of finish time
-  tasks: Array<{
-    id: TaskId;
-    repo: string;
-    state: "queued" | "running" | "completed" | "failed" | "blocked";
-    reason: string | null;
-    waitedOn: string[];            // unmet dependencies that delayed the start
-    serializedWith: string[];      // tasks whose file sets forced serialisation
-    conflictingPaths: string[];    // paths that caused a merge conflict
-    worktree: string | null;       // isolated copy, null once merged and removed
+  endedAt: string;
+  durationMs: number;
+  groups: Array<{
+    id: string;
+    taskIds: string[];
+    files: string[];
+    serialized: boolean;
+    conflicts: Array<{ taskId: string; files: string[] }>;
   }>;
+  results: Array<{
+    taskId: string;
+    groupId: string;
+    status: "completed" | "failed" | "blocked" | "skipped" | "running";
+    repository: string;
+    startedAt: string;
+    endedAt: string;
+    durationMs: number;
+    executionOrder: number;
+    batch: number;
+    filesLocked: string[];
+    conflictsWith: string[];
+    error: string | null;
+    reason: string | null;
+    verified: boolean | null;
+    approvalId: string | null;
+    approvalKind: string | null;
+    approvalResources: string[];
+    changedFiles: string[];
+    blockedBy: string | null;
+    preservedCopy: string | null;
+  }>;
+  artifactPath: string;
+  concurrency: number;
+  baseRevision: string;
+  waits: Array<{ taskId: string; kind: "prerequisite" | "file-lock" | "concurrency"; waitingFor: string[]; reason: string }>;
+  warnings: string[];
+  mergeOrder: string[];
+  dispatched: number;
+  halted: boolean;
+  remaining: string[];
 }
 ```
 
 Rules:
 
 - Every task the run selected appears exactly once, with its final state and reason.
-- A merge conflict leaves the affected task `blocked` and keeps its result; it is never discarded or silently resolved.
-- A task recorded `running` with no outcome is treated as unfinished on resume and re-executed in a fresh isolated copy; the partial attempt is noted.
-- Completed and failed counts feed `metrics.tasksCompleted` and the blocked list.
+- A merge conflict leaves the affected task `blocked` and preserves its copy; it is never discarded.
+- A task recorded `running` with no outcome is treated as unfinished on resume and re-executed.
+- `dispatched` counts attempts, including failures; `remaining` lists the tasks the run did not dispatch.
+- A worker is recorded complete only when the verifier accepted it (`verified: true`); an approval stop names the pending request.
 
 ## Ablation run artifact
-
-**Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
 One record per ablation run under `.hyperflow/ablation/`, with the run's log at `.hyperflow/verification/ablation.log`.
 
@@ -852,62 +858,46 @@ The handoff states the phase, the active plan, the decisions in force, completed
 
 ## Schema versioning and migration
 
-| Schema | Package versions | Notes |
-|---|---|---|
-| 1 | 0.x releases | Single-repository state; no workspace manifest, no gate limits, no browser slot |
-| 2 | 1.0 and later | Workspace manifest, gate `threshold`/`maximum`, task `repo`, plan `supersedes` |
+The package writes **schema version 1** for `state.json`, `tasks.json`, `test-map.json`, `quality-gates.json`, and `quality-report.json`. The workspace manifest is a separate file at version 1; the telemetry, fuzz, scheduler, and ablation records carry their own version 1.
 
-### v1 → v2 migration
-
-The migration runs on read, before validation, and is recorded as a `MigrationRecord` plus an audit event.
-
-| Change | Rule |
+| Area | Shipped today |
 |---|---|
-| `version` | Set to `2`. |
-| `workspace` | Created with one repository: `id: "primary"`, `root: project.root`, `role: "primary"`, and the project's existing languages and frameworks. No recorded repository is lost. |
-| `project` | Unchanged. `project.root` is retained for single-repository projects. |
-| `tasks.json` | Every task gains `repo: "primary"`. `dependencies` is recomputed from the plan where it is available; existing empty arrays are not treated as proof of independence. `parallelizable` is recomputed from dependencies and file overlap. |
-| `test-map.json` | `browser` is added as `null`; existing test slots are untouched. |
-| Plans | `supersedes` is `null` for the first version and points at the predecessor for every later version. Earlier files are not rewritten. |
-| Decisions | `supersedes` is populated when the migration can detect a conflict from existing records; otherwise it stays empty and the first future conflict populates it. |
-| `quality-gates.json` | Existing records load with the documented defaults for the missing `threshold`/`maximum`. `coverageMinimum` gets `threshold: 80`; `specDrift` and `behaviorDriftForRefactor` get `maximum: 0`. |
-| New directories | `architecture/`, `contracts/`, `ci/`, `telemetry/`, `scheduler/`, `ablation/` are created if absent, as are `release.md` and `rollback.md`. |
-| Artifact names | Divergent verification paths are replaced by the specified ones: `verification/coverage.json`, `verification/security-review.md`, `verification/fuzz.log`. |
+| Migration registry | One registered v1 migration: it scrubs legacy `project` keys and recovers unreadable state into `BLOCKED`. |
+| Workspace | `.hyperflow/workspace.json` at manifest version 1; the root repository is implicit. |
+| New directories | The installer creates `architecture/`, `contracts/`, `ci/`, `telemetry/`, `scheduler/`, `ablation/`, plus `release.md`, `rollback.md`, and `handoff.md`. |
+| Verification files | `verification/coverage.json`, `verification/security-review.md`, `verification/fuzz.log` at canonical paths. |
+| Gates | `threshold`/`maximum` and per-gate duration and evidence are present. |
+| Task graph | `repo` binds the spec's registered repository or the primary; `dependencies` are written from the plan's `task_dependencies`; `parallelizable` is derived and stored as a reporting snapshot. |
+| Approvals | Ten kinds including `replan`; grants are durable records, with resources in `.hyperflow/approval-scopes.json`. |
+| Test map | Includes the optional `browser` command slot. |
+| Unmigratable state | Preserved, then recovered to `BLOCKED` with a diagnostic; the migration is forward-only. |
 
-### When a state cannot be migrated
-
-A state file that cannot be interpreted under any known version is **not discarded**:
-
-1. The original file is preserved — the repository's backup is taken before anything is replaced.
-2. The project is placed in phase `BLOCKED`, written as a new valid state.
-3. A `Diagnostic` names the file and the reason, and the block is visible to the next session.
-4. No artifact is deleted, rewritten, or silently repaired, and no command advances the phase until the block is cleared.
-
-Forward-only rule: the migration moves v1 to v2 and does not downgrade. Schema downgrade is out of scope; a v2 state opened by a v1 reader is refused rather than misread.
+There is no v1 → v2 state migration in the shipped package. Multi-repository data is the separate workspace manifest, not a state field.
 
 ## Current shipped state
 
-The released package writes schema **v1**. It has the core records, but several fields are present without being populated, and some gate data cannot be expressed at all.
+The package writes schema v1 and the separate v1 workspace manifest. This table states what is true today.
 
-| Area | Released today | Target (v1.0) |
-|---|---|---|
-| State version | `version: 1`, single-repository `project.root`, no `workspace` | `version: 2` with `workspace.repos[]`; `project.root` retained |
-| Gates file | `quality-gates.json` is an array, but records carry no `threshold` or `maximum`, so coverage cannot be compared against 80 | Optional `threshold`/`maximum`; coverage 80, drift 0; `setup-required` distinct from `failed` |
-| Gate evidence | Gate records carry a status and free-text details, with no per-gate duration | Every evaluated gate carries its elapsed duration and a resolvable evidence path |
-| Task graph | `dependencies` is written empty for every task and `parallelizable` is hardcoded `true`; there is no `repo` field | Dependencies populated, `parallelizable` derived, `repo` bound to a registered repository |
-| Approvals | Nine approval kinds in the schema; there is no activate-replanned-plan kind and no `resources` scope on a grant | Ten kinds, each requestable, with the covered resources and a durable record |
-| Decision records | `supersedes` exists but is always written empty | Populated on conflict, with the earlier decision marked `superseded` |
-| Plan records | No predecessor field and no comparison artifact on re-plan | `supersedes` in frontmatter plus a comparison artifact derived from recorded structures |
-| Test map | Slots for unit, integration, BDD, property, fuzz, coverage, lint, typecheck | Adds the optional browser end-to-end slot |
-| Phases | Six of the 21 phases are never assigned by any code path, including `SHIP_READY` and `HANDOFF_READY` | All 21 phases reachable, with a legal-transition allowlist |
-| Artifact homes | `.hyperflow/` has `prd/`, `specs/`, `questions/`, `decisions/`, `plans/`, `verification/` and the top-level JSON files | Adds `architecture/`, `contracts/`, `ci/`, `telemetry/`, `scheduler/`, `ablation/`, `release.md`, `rollback.md` |
-| Advanced run records | Fuzz and ablation produce a log entry; there is no structured fuzz, scheduler, or ablation record | Structured `FuzzRun`, `SchedulerRun`, and `AblationRun` records with their required fields |
-| Migration | v1 only, with a migration registry and backup-before-write | Forward v1 → v2 migration; an unmigratable state becomes `BLOCKED` with the original preserved |
+| Area | Shipped today |
+|---|---|
+| State version | `version: 1`; no `workspace` field. |
+| Workspace | `.hyperflow/workspace.json` version 1 with `repositories[]`; the root repository is implicit. |
+| Gates | 16 gates plus the optional browser gate, with `threshold`/`maximum`, duration, evidence, and setup-required. |
+| Gate evidence | Every evaluated gate carries its elapsed duration and a resolvable evidence path. |
+| Task graph | `repo` binds the spec's registered repository or the primary; `dependencies` come from the plan's `task_dependencies`; `parallelizable` is derived; a declared-independent graph carries `dependenciesDeclared`. |
+| Approvals | Ten kinds including `replan`; each grant is a durable record; resources live in `.hyperflow/approval-scopes.json`. |
+| Decision records | `supersedes` populated on conflict; the earlier decision is marked `superseded`. |
+| Plan records | `supersedes` in frontmatter plus a comparison artifact on re-plan. |
+| Test map | Unit, integration, BDD, property, fuzz, coverage, lint, typecheck, and the optional browser command. |
+| Phases | All 21 reachable; the kernel is the only writer. |
+| Artifact homes | `.hyperflow/` includes architecture, contracts, ci, telemetry, scheduler, ablation, release.md, rollback.md, handoff.md. |
+| Advanced run records | Structured fuzz/ablation evidence and the scheduler-results record. |
+| Migration | v1 only; a migration registry; an unmigratable state becomes BLOCKED with the original preserved. |
 
 ## See also
 
 - [Architecture](architecture.md) — where these artifacts are written, and why the kernel is the only writer of the phase.
-- [Migration and Rollback Guide](migrations.md) — running the v1 → v2 migration, backups, and `BLOCKED` recovery in practice.
+- [Migration and Rollback Guide](migrations.md) — schema v1, the migration registry, backups, and `BLOCKED` recovery in practice.
 - [Command Reference](commands.md) — which command writes which artifact, and the preconditions it checks first.
 - [Tools Reference](tools.md) — the tool arguments and result fields that produce these records.
 - [Safety and Permission Model](safety.md) — approval kinds, phase-scoped writes, and the deploy denial.

@@ -3,7 +3,7 @@
 > **Status: TARGET — HyperFlow v1.0 on OpenCode 2.**
 > This page describes the shipped tool surface: HyperFlow v1.0 on OpenCode 2, as implemented by the change `v1-parity-opencode-2`.
 > The **Current shipped state** section at the end of this page states exactly what the package ships today.
-> Change record: `openspec/changes/v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
+> Change record: `openspec/changes/archive/2026-11-24-v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
 
 HyperFlow's tools are where the workflow stops being advice. A command decides *what* should happen next, an agent reasons about *how*, and a tool is the code that actually reads the file, runs the command, writes the artifact, and returns a result the model cannot talk its way around.
 
@@ -51,28 +51,19 @@ There are no per-file tool wrappers. A tool exists because the registry says so,
 
 Each entry declares its arguments in zod. Registration converts that declaration to JSON Schema with `z.toJSONSchema()` and hands it to the host, so the host's validation and the tool's own validation are two views of one declaration rather than two things to keep in sync.
 
-- An undeclared argument is rejected with a message naming it; the handler does not run.
+- A tool that declares a strict schema rejects an undeclared argument with a message naming it; an entry that uses a non-strict schema may ignore unknown keys. The tool's own section states which contract it follows.
 - A missing required argument is rejected the same way.
 - An entry whose declaration cannot be converted is a registration failure naming the entry, not a tool with unvalidated arguments.
 
-### A stable result envelope
+### Result shapes are per tool
 
-Every result carries the same outer fields, whether the call succeeded or was refused. Tool-specific payload sits beside them and keeps its field names across calls.
+There is no single outer envelope. Most tools return an `ok` boolean plus their documented payload; some return an artifact, a score, or a run record. The exact fields are listed in each tool's section, and the plugin serializes the raw result. Do not assume a shared `tool`/`status`/`evidence` shape that a given tool does not document.
 
-| Field | Meaning |
-|---|---|
-| `ok` | Whether the tool did the work. `false` on refusal and on a measured failure, never on "done but suspicious". |
-| `tool` | The registry name, so a result cannot be mistaken for another tool's output. |
-| `status` | The tool-specific outcome: `passed`, `failed`, `setup-required`, `skipped`, `detected`, `blocked`, and so on. |
-| `evidence` | Array of `{ path, id, status }` for every artifact, log, or record the call produced. Empty means "produced none", and the summary says so. |
-| *payload* | The documented fields of that tool — the test run, the spec list, the score, the plan validation. |
-| `refusal` | Present only on a refusal: the current phase, the unmet precondition, the reason, and the next legal action. |
+A structured refusal is a result with `ok: false` and a reason; a malformed or impossible call may throw, and the host surfaces the error. Nothing is written on a structured refusal path.
 
-### Refusals instead of exceptions
+### Refusals where documented
 
-A tool that cannot satisfy its preconditions returns a refusal. It does not throw, does not abort the session, and does not leave a half-written artifact behind.
-
-A refusal names four things:
+Many tools return a structured refusal instead of throwing; the per-tool section says which. A structured refusal names:
 
 1. The current phase (or "unknown" when no state exists).
 2. The precondition that did not hold — the missing file, the unapproved plan, the unresolved question, the exhausted budget.
@@ -107,13 +98,14 @@ An automated check invokes every registry entry against a fixture project root a
 
 ### Note on the count
 
-The PRD names 36 tools, and that list is the contract set the registry is checked against. The registry also holds six declared additions, so it carries **42 entries** in total:
+The PRD names 36 tools, and that list is the contract set the registry is checked against. The registry also holds seven declared additions, so it carries **43 entries** in total:
 
 | Declared addition | Why it exists |
 |---|---|
 | `hf_begin_task` | Marks a task in progress and runs its target test, refusing to start when the test already passes |
 | `hf_record_attempt` | Runs the tests, parses the failures, and enforces the repair budget for one attempt |
 | `hf_complete_task` | Confirms the task is green, writes its evidence, and closes the task |
+| `hf_request_approval` | Records a pending approval for an operation and returns its id, without granting it |
 | `hf_verify_project` | The aggregate verification path the `/hf-verify` command runs |
 | `hf_security_audit` | The read-only security scan that produces the `securityReviewPasses` evidence |
 | `hf_write_bdd` | Writes the behaviour feature file the `bddPasses` gate consumes |
@@ -124,7 +116,7 @@ The first three replace `hf_implement_task`, which was never one of the PRD's 36
 
 ## The registry at a glance
 
-Thirty-six PRD entries, grouped by family, plus the six declared additions above. "Gate" names the quality gate this tool's evidence feeds; `—` means no gate depends on it.
+Thirty-six PRD entries, grouped by family, plus the seven declared additions above. "Gate" names the quality gate this tool's evidence feeds; `—` means no gate depends on it.
 
 | Tool | Family | Purpose | Reads | Writes | Gate |
 |---|---|---|---|---|---|
@@ -132,8 +124,8 @@ Thirty-six PRD entries, grouped by family, plus the six declared additions above
 | `hf_prompt_for_stack` | Detection | Turn a failed detection into a stack question | State, detection result | `.hyperflow/questions/Q-*.md` | — (answers `stackKnown`) |
 | `hf_detect_project_conventions` | Detection | Read the project's folder, naming, import, and test conventions | Directory tree, sample sources | — | — |
 | `hf_read_state` | State | Read the workflow state | `.hyperflow/state.json` | — | — |
-| `hf_write_state` | State | Write selected state fields, never the phase | `.hyperflow/state.json` | `state.json`, `audit.log`, backup | — |
-| `hf_update_task` | State | Change one task's status | `.hyperflow/tasks.json` | `tasks.json` | — |
+| `hf_write_state` | State | Write selected state fields, never the phase or approvals | `.hyperflow/state.json` | `state.json`, `audit.log`, backup | — |
+| `hf_update_task` | State | Change one task's non-terminal status | `.hyperflow/tasks.json` | `tasks.json` | — |
 | `hf_ingest_prd` | PRD | Read a PRD, index its sections, extract a summary | The PRD source | `prd/source.md`, `prd/index.json`, `prd/extracted-summary.md` | — |
 | `hf_atomize_prd` | PRD | Break the PRD into atomic specs, questions, and decisions | Ingested PRD and sections | `specs/SPEC-*`, `questions/Q-*`, `decisions/DEC-*` | `specsAtomic` |
 | `hf_write_atomic_spec` | Spec | Write one spec artifact | `specs/` | One `SPEC-*.md` | — |
@@ -148,14 +140,14 @@ Thirty-six PRD entries, grouped by family, plus the six declared additions above
 | `hf_next_task` | Task | Select the next eligible task and report why | `tasks.json`, spec links | — | — |
 | `hf_select_tests` | Testing | Select test tooling, commands, and the browser slot; write the gates | Stack, conventions, manifests | `test-map.json`, `quality-gates.json` | `testsExist` |
 | `hf_generate_test_command` | Testing | Emit the command that runs a task's tests | Test map, task | — | — (reads the `testsExist` map) |
-| `hf_run_tests` | Testing | Run a test command and record the run | Test map, command | `verification/*.log` | `unitTestsPass` |
+| `hf_run_tests` | Testing | Run a configured test kind and record the run | Test map, kind | `verification/*.log` | `unitTestsPass` |
 | `hf_run_lint` | Testing | Run the configured lint command | `test-map.json` | `verification/lint.log` | `lintPasses` |
 | `hf_run_typecheck` | Testing | Run the configured typecheck command | `test-map.json` | `verification/typecheck.log` | `typecheckPasses` |
 | `hf_run_coverage` | Testing | Run coverage, parse the percentage, compare it to the threshold | `test-map.json`, gate config | `verification/coverage.json` | `coverageMinimum` |
 | `hf_parse_failures` | Testing | Compress a failure log into an actionable summary | A run result or log text | — | — |
-| `hf_run_bdd` | Testing | Run the configured BDD suite | Test map, command | `verification/bdd.log` | `bddPasses` |
-| `hf_run_fuzz` | Fuzz | Run a smoke, targeted, or deep fuzz pass | Fuzz harness, command | `verification/fuzz.log`, run record | `fuzzSmokePasses` |
-| `hf_run_ablation` | Ablation | Disable a behaviour, run the tests, restore the source | Target source, test command | Ablation record, patch backup | `ablationSensitive` |
+| `hf_run_bdd` | Testing | Run the configured BDD suite | Test map | `verification/bdd.log` | `bddPasses` |
+| `hf_run_fuzz` | Fuzz | Run a smoke, targeted, or deep fuzz pass | Fuzz harness, test map | `verification/fuzz.log`, run record | `fuzzSmokePasses` |
+| `hf_run_ablation` | Ablation | Disable a behaviour, run the tests, restore the source | Target source, test map | Ablation record, patch backup | `ablationSensitive` |
 | `hf_score_quality` | Quality | Score the project from recorded evidence | Quality report, tasks, fuzz, ablation, drift | `quality-score.json` | — |
 | `hf_detect_spec_drift` | Quality | Find implementation, tests, or contracts not covered by a spec | Tasks, source, tests, contracts | `drift/spec-drift.json` | `specDrift` |
 | `hf_detect_behavior_drift` | Quality | Find behaviour changes a refactor was not allowed to make | Baseline, changed files, tests | `drift/behavior-drift.json` | `behaviorDriftForRefactor` |
@@ -226,18 +218,27 @@ State is the workflow's memory, kept in committable files under `.hyperflow/`.
 ### `hf_write_state`
 
 **Purpose.** Write the state fields a workflow step legitimately owns.
-**Arguments.** `targetDir`, plus any of `project`, `activePlanId`, `currentTaskId`, `approvals`, `gates`, `metrics`. There is no `phase` argument.
-**Result.** `state` (the stored state) and `auditEvent`.
-**Refuses.** A payload containing `phase` — refused, nothing written, the kernel named as the required path. A payload that fails the state schema. A missing state file. A lock held by another live process.
+**Arguments.** `targetDir`, plus any of `currentTaskId`, `activePlanId`, `stackStatus`. There is no `phase` argument, and no `approvals` argument.
+**Result.** `ok`, `state` (the stored state), and `path`.
+**Refuses.** A payload containing `phase` — refused, nothing written, the kernel named as the required path. Approval fields are rejected at the schema boundary and refused by the tool guard; use `hf_request_approval` and the human resolution path. A missing state file. A lock held by another live process.
 **Evidence.** `.hyperflow/state.json`, the prior version kept as a backup, and an `audit.log` event.
 
 ### `hf_update_task`
 
-**Purpose.** Change one task's status without rewriting the graph.
-**Arguments.** `targetDir`, `taskId`, `status` (one of `pending`, `in_progress`, `blocked`, `failed`, `passed`, `skipped`), `reason?`.
-**Result.** `task` (the updated task) and `status`.
-**Refuses.** An unknown task id. A status outside the six the PRD permits. A blocked task whose blocker has not been cleared, when the request is to unblock it without a recorded reason. A payload carrying a workflow phase, which is not this tool's business.
+**Purpose.** Change one task's non-terminal status without rewriting the graph.
+**Arguments.** `targetDir`, `taskId`, `status` (one of `pending`, `in_progress`, `blocked`, `failed`), `reason?`.
+**Result.** `task` (the updated task), `ok`, and `path`.
+**Refuses.** An unknown task id. `passed`, `completed`, or `skipped` — completion goes through `hf_complete_task` with recorded evidence. An unknown status. A payload carrying a workflow phase, which is not this tool's business.
 **Evidence.** `.hyperflow/tasks.json` after the atomic write, with the previous version backed up.
+
+### `hf_request_approval`
+
+**Purpose.** Record a pending approval for an operation that needs one, and return its identifier.
+**Arguments.** `targetDir`, `kind` (one of the ten), `resources?` (the package, migration, paths, or behaviour the grant covers), `reason?`.
+**Result.** `ok`, `approval` (`id`, `kind`, `status: pending`, `requestedAt`), `resources`, `acceptedKinds`, `message`.
+**Refuses.** A kind outside the ten — nothing is written and the accepted kinds are listed. A missing state file.
+**Does not.** Grant, resolve, or infer the approval. The request stays pending until the user runs `npx opencode-hyperflow approvals approve|reject <id>`.
+**Evidence.** `.hyperflow/state.json`, the scoped resources in `.hyperflow/approval-scopes.json`, and an `approval.requested` audit event.
 
 ---
 
@@ -264,9 +265,9 @@ A PRD becomes a set of small, addressable artifacts — not a summary the model 
 ### `hf_write_atomic_spec`
 
 **Purpose.** Write exactly one spec artifact with its frontmatter and body.
-**Arguments.** `targetDir`, `title`, `type?`, `source?`, `acceptanceCriteria?`, `edgeCases?`, `relatedQuestions?`, `relatedDecisions?`, `body?`.
+**Arguments.** `targetDir`, `title`, `type?`, `source?`, `acceptanceCriteria?`, `edgeCases?`, `relatedQuestions?`, `relatedDecisions?`, `repo?`, `body?`.
 **Result.** `id`, `path`, `title`, `source`.
-**Refuses.** A title that identifies an existing spec, when the call would overwrite it. A related question or decision that does not exist. A spec body with no content beyond frontmatter.
+**Refuses.** A title that identifies an existing spec, when the call would overwrite it. A related question or decision that does not exist. A `repo` that is not registered in the workspace manifest. A spec body with no content beyond frontmatter.
 **Evidence.** One `specs/SPEC-*.md` file, with the prior version backed up if the id already existed.
 
 ### `hf_write_atomic_question`
@@ -309,10 +310,10 @@ Checks: every spec has a title, a type, a status, and acceptance criteria or a r
 
 ### `hf_write_plan`
 
-**Purpose.** Write a plan version — architecture, contracts, and, on a re-plan, the comparison against the version it replaces.
-**Arguments.** `targetDir`, `title?`, `feedback?`, `relatedDecisionIds?`.
+**Purpose.** Write a plan version — architecture, contracts, task dependencies, and, on a re-plan, the comparison against the version it replaces.
+**Arguments.** `targetDir`, `title?`, `feedback?`, `relatedDecisionIds?`, `taskDependencies?`.
 **Result.** `id`, `path`, `validation`, and `comparison` on a re-plan.
-**Refuses.** A plan that does not map to the spec set. A re-plan that cannot produce its comparison — the failure is reported, the active plan is unchanged, and the new version is not presented as usable. Feedback that contradicts an accepted decision without a supersede record.
+**Refuses.** A plan that does not map to the spec set. A `taskDependencies` map that omits a related spec, names an unknown spec, names itself, or contains a cycle — refused before the plan is written. A re-plan that cannot produce its comparison — the failure is reported, the active plan is unchanged, and the new version is not presented as usable. Feedback that contradicts an accepted decision without a supersede record.
 **Evidence.** `plans/PLAN-*.md`, `architecture/ARCH-*.md`, `contracts/*`, and on a re-plan, the comparison artifact. The predecessor is recorded by id and left untouched.
 
 ### `hf_validate_plan`
@@ -337,10 +338,10 @@ Checks: every spec has a title, a type, a status, and acceptance criteria or a r
 
 ### `hf_write_tasks`
 
-**Purpose.** Generate the task graph from the active plan: one atomic task per unit of work, with dependencies, expected tests, and expected files.
+**Purpose.** Generate the task graph from the active plan: one atomic task per unit of work, with dependencies, expected tests, expected files, and a repository binding.
 **Arguments.** `targetDir`.
 **Result.** `ok`, `path`, `dagPath`, `planId`, `tasks`, `validation`.
-**Refuses.** A task that depends on an unknown task, and a dependency cycle — the offending ids are named and the previous graph is preserved. A plan that is not active. A task with no done condition or no expected test type.
+**Refuses.** A multi-task plan with no `task_dependencies` entry for every related spec — the missing spec ids are named and nothing is written. A task that depends on an unknown task, and a dependency cycle — the offending ids are named and the previous graph is preserved. A spec declaring an unregistered repository. A plan that is not active. A task with no done condition or no expected test type.
 **Evidence.** `.hyperflow/tasks.json`, `.hyperflow/task-dag.mmd`, and the validation result.
 
 Missing dependency data is a refusal, not an assumption: a graph whose tasks carry no dependencies cannot be scheduled safely, because "no dependency recorded" is not the same as "independent".
@@ -417,32 +418,32 @@ This trio replaces a single implementation tool. A host tool call cannot supply 
 
 ### `hf_run_tests`
 
-**Purpose.** Run a test command and record the run.
-**Arguments.** `targetDir`, `command`, `timeoutMs?`, `logName?`.
-**Result.** `command`, `exitCode`, `signal`, `durationMs`, `startedAt`, `finishedAt`, `stdout`, `stderr`, `logPath`.
-**Refuses.** A command that is empty or not permitted by the phase's shell rules. A timeout is a failed run with a log, not a refusal.
-**Evidence.** The log file under `.hyperflow/verification/`, linked from the result. A run that cannot even start reports `setup-required` with the reason.
+**Purpose.** Run a test kind the project configured and record the run.
+**Arguments.** `targetDir`, `kind` (one of `unit`, `integration`, `bdd`, `property`, `fuzz`, `coverage`, `lint`, `typecheck`, `browser`), `taskId?` (narrows a unit or integration run to the task's expected test files), `timeoutMs?`, `logName?`. There is no arbitrary `command` argument.
+**Result.** `ok`, `kind`, `command` (the configured command that ran), `result` (`exitCode`, `stdout`, `stderr`, `durationMs`, `logPath`), `message`, `available`.
+**Refuses.** A kind with no configured command — `result` is `null` and `message` names the available kinds. An arbitrary command is not part of the schema and cannot be submitted.
+**Evidence.** The log file under `.hyperflow/verification/`, linked from the result. A run that cannot start reports `setup-required` with the reason.
 
 ### `hf_run_lint`
 
 **Purpose.** Run the configured lint command and record the verdict.
-**Arguments.** `targetDir`, `command?`.
+**Arguments.** `targetDir`.
 **Result.** `status` (`passed`, `failed`, `setup-required`), `gate`, `result`, `path`.
-**Refuses.** No configured lint command and none supplied — reported as `setup-required`, which is not a pass.
+**Refuses.** No configured lint command — reported as `setup-required`, which is not a pass.
 **Evidence.** `verification/lint.log` and the gate record carrying the elapsed time.
 
 ### `hf_run_typecheck`
 
 **Purpose.** Run the configured typecheck command and record the verdict.
-**Arguments.** `targetDir`, `command?`.
+**Arguments.** `targetDir`.
 **Result.** `status`, `gate`, `result`, `path`.
-**Refuses.** No configured typecheck command and none supplied — `setup-required`.
+**Refuses.** No configured typecheck command — `setup-required`.
 **Evidence.** `verification/typecheck.log` and the gate record.
 
 ### `hf_run_coverage`
 
 **Purpose.** Run coverage, parse the percentage from the output, and judge it against the configured threshold.
-**Arguments.** `targetDir`, `command?`.
+**Arguments.** `targetDir`.
 **Result.** `status`, `gate` (with `required`, `threshold`, and the measured percentage), `result`, `path`.
 **Refuses.** No configured coverage command — `setup-required`. Coverage that completed but yielded no parseable percentage does not pass: the reason is recorded and the raw output is kept.
 **Evidence.** `.hyperflow/verification/coverage.json` with the measured value and the threshold. The gate is non-required by default, so a below-threshold value blocks shipping only when the project marks it required.
@@ -458,7 +459,7 @@ This trio replaces a single implementation tool. A host tool call cannot supply 
 ### `hf_run_bdd`
 
 **Purpose.** Run the configured BDD suite and record the scenario count and verdict.
-**Arguments.** `targetDir`, `command?`.
+**Arguments.** `targetDir`.
 **Result.** `status` (`passed`, `failed`, `setup-required`, `skipped`), `command`, `scenarios`, `result`, `path`, `details`.
 **Refuses.** No configured BDD suite — `setup-required`, listed separately from failures and never counted as a pass.
 **Evidence.** `verification/bdd.log` and the `bddPasses` gate record.
@@ -470,7 +471,7 @@ This trio replaces a single implementation tool. A host tool call cannot supply 
 ### `hf_run_fuzz`
 
 **Purpose.** Feed generated inputs to the project's own fuzz target and record what happened.
-**Arguments.** `targetDir`, `mode?` (`smoke`, `targeted`, `deep`), `command?`, `seed?`, `runs?`, `timeoutMs?`, `approveDeep?`.
+**Arguments.** `targetDir`, `mode?` (`smoke`, `targeted`, `deep`), `seed?`, `runs?`, `timeoutMs?`, `approveDeep?`.
 **Result.** `ok`, `status`, `path`, `run` (`mode`, `seed`, `runs`, `failures`, reproducibility evidence with the case file and log path).
 **Refuses.** `deep` mode without the approval it requires. No fuzz target configured — `setup-required` with the missing prerequisite named.
 **Evidence.** `.hyperflow/verification/fuzz.log`, the generated case file, and a run record whose seed reproduces the run. Defaults are 100 runs for smoke, 1,000 for targeted, 10,000 for deep, with a 60-second timeout.
@@ -482,7 +483,7 @@ This trio replaces a single implementation tool. A host tool call cannot supply 
 ### `hf_run_ablation`
 
 **Purpose.** Disable a behaviour, run the targeted tests, and record whether they noticed.
-**Arguments.** `targetDir`, `target`, `targetFile`, `find`, `replace`, `command?`, `timeoutMs?`.
+**Arguments.** `targetDir`, `target`, `targetFile`, `find`, `replace`, `timeoutMs?`.
 **Result.** `ok`, `status`, `path`, `run` (`mode`, `target`, `ablation`, `testsFailedAsExpected`, `meaningfulCoverage`, `restored`).
 **Refuses.** A target file outside the project. An empty `find` string. A mutation that leaves the code uncompilable — reported as an invalid ablation rather than a surviving mutant.
 **Evidence.** The ablation record under `.hyperflow/ablation/`, the patch backup, and proof the source was restored. The mutation mode (`ast` for TypeScript/JavaScript, `text` otherwise) is recorded, so a fallback is visible rather than implied.
@@ -605,7 +606,7 @@ No data leaves the project: no network request, no upload, no hosted service. Th
 
 ### Update-task operation
 
-`hf_update_task` gains the implementation it lacks today: a single task's status changed against the graph, with the six permitted statuses, a refusal on unknown ids, and no ability to write a workflow phase. Task status is owned by the lifecycle tools and this operation — not by the model editing `tasks.json` by hand.
+`hf_update_task` changes a single task's non-terminal status against the graph, refuses an unknown id, and cannot write a workflow phase or a terminal status. Task completion is owned by the lifecycle tools; this operation cannot replace them.
 
 ### Coverage threshold
 
@@ -644,11 +645,11 @@ The optional browser gate is separate from these sixteen: its evidence comes fro
 
 ## Current shipped state
 
-The package ships the tool surface described above: one registry of 42 entries, registered in one host call under the `hyperflow` namespace. This table states what is true today.
+The package ships the tool surface described above: one registry of 43 entries, registered in one host call under the `hyperflow` namespace. This table states what is true today.
 
 | Area | Shipped today |
 |---|---|
-| Delivery model | One registry table of 42 entries (the PRD's 36 plus six declared additions), registered in one host call under one namespace |
+| Delivery model | One registry table of 43 entries (the PRD's 36 plus seven declared additions), registered in one host call under one namespace |
 | Argument contracts | Arguments declared once in zod, converted for the host, and rejected before the handler runs |
 | Contract practice | A contract test invokes every entry against a fixture root; a mismatch fails the build |
 | Divergent wrappers | None; there are no wrapper files to diverge |

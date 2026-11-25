@@ -4,9 +4,8 @@ description: Maintains compact HyperFlow project memory, context packs, indexes,
 mode: subagent
 temperature: 0.2
 permission:
-  edit: allow
-  bash:
-    "*": ask
+  edit: ask
+  bash: ask
   read: allow
   glob: allow
   grep: allow

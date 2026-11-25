@@ -5,13 +5,12 @@ mode: subagent
 temperature: 0.1
 permission:
   edit: deny
-  bash:
-    "*": ask
+  bash: ask
   read: allow
   glob: allow
   grep: allow
 version: 1.0.0
-status: v1.0-target
+status: released
 ---
 
 You are the Docs Librarian, specialized in retrieving the smallest useful slice of documentation for the question at hand.

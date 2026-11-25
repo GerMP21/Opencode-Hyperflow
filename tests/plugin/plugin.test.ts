@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -128,8 +128,52 @@ describe("deploy guard", () => {
     expect(isDeployShaped("kubectl apply -f k8s/")).toBe(true);
     expect(isDeployShaped("npm publish")).toBe(true);
     expect(isDeployShaped("docker push registry/app")).toBe(true);
+    expect(isDeployShaped("docker compose up -d")).toBe(true);
+    expect(isDeployShaped("helm upgrade --install app chart")).toBe(true);
+    expect(isDeployShaped("pulumi up")).toBe(true);
     expect(isDeployShaped("npm test")).toBe(false);
     expect(isDeployShaped("git status")).toBe(false);
+    expect(isDeployShaped("rg deploy docs/")).toBe(false);
+  });
+
+  it.each([
+    "docker compose up -d",
+    "helm upgrade --install app chart",
+    "pulumi up",
+    "terraform apply",
+    "kubectl apply -f k8s/",
+    "aws s3 sync dist/ s3://bucket --delete",
+    "npm test && docker compose up -d",
+    'bash -c "docker compose up"'
+  ])("refuses the composed deploy %s", async (command) => {
+    const guard = createToolGuard();
+
+    await expect(guard({ tool: "bash", input: { command } })).rejects.toThrow(/does not deploy/i);
+  });
+
+  it("allows a read-only command that mentions deploy", async () => {
+    const guard = createToolGuard();
+
+    await expect(guard({ tool: "bash", input: { command: "rg deploy docs/" } })).resolves.toBeUndefined();
+    await expect(guard({ tool: "bash", input: { command: "cat docs/migration.md" } })).resolves.toBeUndefined();
+  });
+
+  it("refuses a deploy command routed through a HyperFlow tool", async () => {
+    const guard = createToolGuard();
+
+    await expect(
+      guard({ tool: "hyperflow_hf_run_tests", input: { command: "docker compose up -d" } })
+    ).rejects.toThrow(/does not deploy/i);
+  });
+
+  it("records a deploy refusal in the audit log", async () => {
+    const root = await project("IMPLEMENTING");
+    const guard = createToolGuard(createRuntime(root));
+
+    await expect(guard({ tool: "bash", input: { command: "docker compose up -d" } })).rejects.toThrow(/does not deploy/i);
+
+    const audit = await readFile(join(root, ".hyperflow", "audit.log"), "utf8");
+    expect(audit).toContain("deploy.refused");
   });
 
   it("refuses a deploy-shaped command", async () => {
@@ -170,5 +214,30 @@ describe("deploy guard", () => {
     const guard = createToolGuard();
 
     await expect(guard({ tool: "read", input: { filePath: "/tmp/x" } })).resolves.toBeUndefined();
+  });
+
+  it("refuses a model attempt to grant an approval through hf_write_state", async () => {
+    const guard = createToolGuard();
+
+    await expect(
+      guard({ tool: "hyperflow_hf_write_state", input: { approvals: { specsApproved: true, planApproved: true } } })
+    ).rejects.toThrow(/cannot grant an approval/i);
+  });
+
+  it("refuses the approval resolution tool for the model", async () => {
+    const guard = createToolGuard();
+
+    await expect(
+      guard({ tool: "hyperflow_hf_resolve_approval", input: { approvalId: "APR-1" } })
+    ).rejects.toThrow(/resolved by the user/i);
+  });
+
+  it("allows the request tool without granting anything", async () => {
+    const root = await project("IMPLEMENTING");
+    const guard = createToolGuard(createRuntime(root));
+
+    await expect(
+      guard({ tool: "hyperflow_hf_request_approval", input: { kind: "commit", resources: ["src/a.ts"] } })
+    ).resolves.toBeUndefined();
   });
 });

@@ -5,9 +5,7 @@ mode: subagent
 temperature: 0.1
 permission:
   edit: deny
-  bash:
-    "*": ask
-    "grep": allow
+  bash: ask
   read: allow
   glob: allow
   grep: allow

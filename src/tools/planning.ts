@@ -13,6 +13,12 @@ export interface WritePlanOptions {
   relatedDecisionIds?: string[];
   /** The plan version this one replaces, so a re-plan keeps a readable chain. */
   supersedes?: string | null;
+  /**
+   * Declared task dependencies, keyed by spec id. An empty list declares the
+   * spec independent; omit the whole map to accept the plan's spec order
+   * (each spec after the one before it).
+   */
+  taskDependencies?: Record<string, string[]>;
 }
 
 export interface WritePlanResult {
@@ -62,15 +68,18 @@ export async function hf_write_plan(options: WritePlanOptions): Promise<WritePla
   const id = await repository.allocateId("plan");
   const version = Number.parseInt(id.slice(id.lastIndexOf("-") + 1), 10);
   const relatedDecisionIds = unique([...decisions.map((decision) => decision.frontmatter.id), ...(options.relatedDecisionIds ?? [])]);
+  const specIds = specs.map((spec) => spec.frontmatter.id);
+  const taskDependencies = resolveTaskDependencies(specIds, options.taskDependencies);
   const frontmatter: PlanFrontmatter = PlanFrontmatterSchema.parse({
     id,
     title: options.title ?? `Technical plan ${version}`,
     status: "draft",
     version,
-    related_specs: specs.map((spec) => spec.frontmatter.id),
+    related_specs: specIds,
     related_decisions: relatedDecisionIds,
     blocked_by: unresolvedBlocking.map((question) => question.frontmatter.id),
     supersedes: options.supersedes ?? null,
+    task_dependencies: taskDependencies,
     createdAt: now,
     updatedAt: now
   });
@@ -110,6 +119,22 @@ export async function hf_validate_plan(options: { targetDir: string; planId: str
   }
   for (const id of plan.frontmatter.blocked_by) {
     if (!questionIds.has(id)) errors.push(`${options.planId}: blocking question ${id} is not present`);
+  }
+
+  const declaredDependencies = plan.frontmatter.task_dependencies;
+  if (declaredDependencies !== undefined) {
+    for (const id of plan.frontmatter.related_specs) {
+      if (!(id in declaredDependencies)) errors.push(`${options.planId}: task_dependencies has no entry for ${id}`);
+    }
+    for (const [id, dependencies] of Object.entries(declaredDependencies)) {
+      if (!plan.frontmatter.related_specs.includes(id)) errors.push(`${options.planId}: task_dependencies names ${id}, which is not a related spec`);
+      for (const dependency of dependencies) {
+        if (dependency === id) errors.push(`${options.planId}: task_dependencies for ${id} names itself`);
+        else if (!plan.frontmatter.related_specs.includes(dependency)) errors.push(`${options.planId}: task dependency ${id} names ${dependency}, which is not a related spec`);
+      }
+    }
+    const cycle = findDependencyCycle(declaredDependencies);
+    if (cycle !== null) errors.push(`${options.planId}: task_dependencies contains a cycle: ${cycle.join(" → ")}`);
   }
 
   const unresolved = questions.filter((question) => question.frontmatter.status === "unresolved" && question.frontmatter.blocks.length > 0);
@@ -302,6 +327,10 @@ function renderPlanBody(frontmatter: PlanFrontmatter, specs: Array<ArtifactWithP
     `- Package manager: ${packageManager}.`,
     "- HyperFlow atomic artifact repository and workflow kernel.",
     "",
+    "## Task Dependencies",
+    "",
+    ...dependencyLines(frontmatter),
+    "",
     "## Risk Register",
     "",
     "- Blocking questions can invalidate the plan if not resolved before task generation.",
@@ -356,6 +385,75 @@ function sectionBody(body: string, title: string): string {
 
 function unique(values: readonly string[]): string[] {
   return [...new Set(values.filter((value) => value.trim() !== ""))];
+}
+
+/**
+ * Normalises the plan's declared dependencies.
+ *
+ * A plan written without a declaration accepts the plan's spec order as the
+ * execution order: each spec follows the one before it. Independence is never
+ * assumed — it is written as an explicit empty list. The result is validated
+ * before the plan exists, so an unknown spec id, a self-edge, or a cycle is
+ * refused rather than written.
+ */
+function resolveTaskDependencies(specIds: readonly string[], declared: Record<string, string[]> | undefined): Record<string, string[]> {
+  if (declared === undefined) {
+    return Object.fromEntries(specIds.map((id, index) => [id, index === 0 ? [] : [specIds[index - 1] as string]]));
+  }
+
+  const known = new Set(specIds);
+  const missing = specIds.filter((id) => !(id in declared));
+  if (missing.length > 0) {
+    throw new Error(`taskDependencies is missing an entry for: ${missing.join(", ")}`);
+  }
+  for (const id of Object.keys(declared)) {
+    if (!known.has(id)) throw new Error(`taskDependencies names ${id}, which is not a related spec`);
+  }
+  for (const [id, dependencies] of Object.entries(declared)) {
+    for (const dependency of dependencies) {
+      if (dependency === id) throw new Error(`taskDependencies for ${id} names itself`);
+      if (!known.has(dependency)) throw new Error(`taskDependencies for ${id} names ${dependency}, which is not a related spec`);
+    }
+  }
+  const cycle = findDependencyCycle(declared);
+  if (cycle !== null) throw new Error(`taskDependencies contains a cycle: ${cycle.join(" → ")}`);
+
+  return Object.fromEntries(specIds.map((id) => [id, unique(declared[id] ?? []).sort((left, right) => specIds.indexOf(left) - specIds.indexOf(right))]));
+}
+
+/** Returns the ids of one dependency cycle, or null when the graph is acyclic. */
+function findDependencyCycle(dependencies: Record<string, readonly string[]>): string[] | null {
+  const visiting = new Set<string>();
+  const visited = new Set<string>();
+  const stack: string[] = [];
+  const visit = (id: string): string[] | null => {
+    if (visited.has(id)) return null;
+    if (visiting.has(id)) return [...stack.slice(stack.indexOf(id)), id];
+    visiting.add(id);
+    stack.push(id);
+    for (const dependency of dependencies[id] ?? []) {
+      const cycle = visit(dependency);
+      if (cycle !== null) return cycle;
+    }
+    stack.pop();
+    visiting.delete(id);
+    visited.add(id);
+    return null;
+  };
+  for (const id of Object.keys(dependencies)) {
+    const cycle = visit(id);
+    if (cycle !== null) return cycle;
+  }
+  return null;
+}
+
+function dependencyLines(frontmatter: PlanFrontmatter): string[] {
+  const declared = frontmatter.task_dependencies;
+  if (declared === undefined) return ["- No task dependency declaration; `/hf-tasks` refuses a multi-task plan."];
+  return frontmatter.related_specs.map((id) => {
+    const dependencies = declared[id] ?? [];
+    return dependencies.length === 0 ? `- ${id}: independent` : `- ${id}: after ${dependencies.join(", ")}`;
+  });
 }
 
 function escapeRegExp(value: string): string {

@@ -13,6 +13,11 @@ export function originalPathFromBackup(path: string): string {
   return path.replace(/\.\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z\.bak$/, "");
 }
 
+/** True when the path is a backup this package created. */
+export function isManagedBackup(path: string): boolean {
+  return originalPathFromBackup(path) !== path;
+}
+
 export async function createBackup(path: string, date = new Date()): Promise<string> {
   const backupPath = backupPathFor(path, date);
   await mkdir(dirname(backupPath), { recursive: true });

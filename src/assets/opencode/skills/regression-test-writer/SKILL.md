@@ -2,7 +2,7 @@
 name: regression-test-writer
 description: Writes failing-first regression tests that reproduce a reported bug and link to its bug spec
 version: 1.0.0
-status: v1.0-target
+status: released
 ---
 
 ## Purpose

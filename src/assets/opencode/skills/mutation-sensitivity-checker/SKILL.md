@@ -2,7 +2,7 @@
 name: mutation-sensitivity-checker
 description: Judges whether tests detect behavior removal and reports weak sensitivity as a gate failure
 version: 1.0.0
-status: v1.0-target
+status: released
 ---
 
 ## Purpose

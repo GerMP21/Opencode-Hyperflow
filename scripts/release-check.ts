@@ -19,7 +19,7 @@
 
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -73,6 +73,11 @@ type ShipModule = typeof import("../dist/workflows/commands/ship.js");
 type BugfixModule = typeof import("../dist/workflows/commands/bugfix.js");
 type RefactorModule = typeof import("../dist/workflows/commands/refactor.js");
 type AblateModule = typeof import("../dist/workflows/commands/ablate.js");
+type HooksModule = typeof import("../dist/plugin/hooks.js");
+type AgentPostureModule = typeof import("../dist/installer/agent-posture.js");
+type InstallModule = typeof import("../dist/installer/install.js");
+type UninstallModule = typeof import("../dist/installer/uninstall.js");
+type ToolRegistryModule = typeof import("../dist/plugin/tool-registry.js");
 
 const root = process.env.HYPERFLOW_RELEASE_ROOT ?? findProjectRoot(dirname(fileURLToPath(import.meta.url)));
 const cliPath = join(root, "dist", "cli.js");
@@ -133,9 +138,14 @@ function checks(): Array<{ category: string; name: string; run: () => Promise<st
   return [
     { category: "Foundation", name: "Package build", run: packageBuild },
     { category: "Foundation", name: "npm pack dry-run", run: packagePackDryRun },
+    { category: "Foundation", name: "Package metadata and release history", run: packageMetadata },
+    { category: "Foundation", name: "Package export map", run: packageExports },
+    { category: "Foundation", name: "Packed install resolves and loads", run: installedShimImport },
+    { category: "Foundation", name: "Missing dependency refusal", run: missingDependencyRefusal },
     { category: "Foundation", name: "Schema migration registry", run: schemaMigrations },
     { category: "Foundation", name: "Installer dry-run/install/reinstall/conflict detection", run: installerMatrix },
     { category: "Foundation", name: "Doctor healthy/corrupt/partial states", run: doctorMatrix },
+    { category: "Foundation", name: "Agent permission posture", run: agentPosture },
     { category: "Foundation", name: "Stack detection matrix", run: stackDetectionMatrix },
     { category: "MVP", name: "Workflow journey init → verify → ship → handoff", run: mvpWorkflowJourney },
     { category: "MVP", name: "Python workflow journey init → verify → ship → handoff", run: pythonWorkflowJourney },
@@ -144,12 +154,30 @@ function checks(): Array<{ category: string; name: string; run: () => Promise<st
     { category: "v0.2", name: "CI generation and ship refusal fixture", run: shipQualityFixture },
     { category: "v0.3", name: "Fuzz ablation drift quality fixture", run: advancedQualityFixture },
     { category: "v1.0", name: "Scheduler parallel execution fixture", run: schedulerFixture },
-    { category: "v1.0", name: "Workspace two-repository fixture", run: workspaceFixture }
+    { category: "v1.0", name: "Workspace two-repository fixture", run: workspaceFixture },
+    { category: "v1.0", name: "Tool-routed deploy refusal", run: toolRoutedDeployRefusal },
+    { category: "v1.0", name: "Uninstall backup lifecycle", run: uninstallLifecycle },
+    { category: "v1.0", name: "Approval surface", run: approvalSurface }
   ];
 }
 
 async function load<T>(relative: string): Promise<T> {
   return await import(pathToFileURL(join(root, "dist", relative)).href) as T;
+}
+
+async function agentPosture(): Promise<string> {
+  const posture = await load<AgentPostureModule>("installer/agent-posture.js");
+  const directory = join(root, "src", "assets", "opencode", "agents");
+  const files = (await readdir(directory)).filter((entry) => entry.endsWith(".md"));
+  const assets = await Promise.all(
+    files.map(async (entry) => ({ path: entry, content: await readFile(join(directory, entry), "utf8") }))
+  );
+  const violations = posture.validateAgentPosture(assets);
+  assert(
+    violations.length === 0,
+    `Agent posture violations: ${violations.map((violation) => `${violation.file}:${violation.key}=${violation.value}`).join(", ")}`
+  );
+  return `${String(files.length)} agents declare ask or deny for edits and shell.`;
 }
 
 async function packageBuild(): Promise<string> {
@@ -172,7 +200,123 @@ async function packagePackDryRun(): Promise<string> {
   const skills = files.filter((file) => /^dist\/assets\/opencode\/skills\/[^/]+\/SKILL\.md$/.test(file)).length;
   assert(agents === 16 && commands === 21 && skills === 37, `Packed asset counts are agents=${String(agents)}, commands=${String(commands)}, skills=${String(skills)}; expected 16/21/37.`);
   for (const required of ["dist/index.js", "dist/cli.js", "dist/plugin/define.js"]) assert(files.includes(required), `Packed files are missing ${required}.`);
-  return `npm pack --dry-run lists ${String(files.length)} files: 16 agents, 21 command bodies, 37 skills, and the plugin entry points.`;
+  assert(!files.some((file) => file.startsWith("src/")), "The tarball still ships src/ files.");
+  assert(files.length < 500, `The tarball lists ${String(files.length)} files; expected under 500.`);
+  return `npm pack --dry-run lists ${String(files.length)} files: 16 agents, 21 command bodies, 37 skills, the plugin entry points, and no src/ tree.`;
+}
+
+async function packageMetadata(): Promise<string> {
+  const manifest = JSON.parse(await readFile(join(root, "package.json"), "utf8")) as {
+    version: string;
+    repository?: { url?: string };
+    homepage?: string;
+    bugs?: { url?: string };
+  };
+  const base = "https://github.com/GerMP21/Opencode-Hyperflow";
+  assert(manifest.repository?.url === base, `repository.url is ${String(manifest.repository?.url)}; expected ${base}.`);
+  assert((manifest.homepage ?? "").startsWith(base), `homepage is ${String(manifest.homepage)}; expected ${base}.`);
+  assert((manifest.bugs?.url ?? "").startsWith(base), `bugs.url is ${String(manifest.bugs?.url)}; expected ${base}.`);
+
+  const changelog = await readFile(join(root, "CHANGELOG.md"), "utf8");
+  const escaped = manifest.version.replaceAll(".", "\\.");
+  assert(
+    new RegExp(`^## \\[${escaped}\\] — \\d{4}-\\d{2}-\\d{2}`, "m").test(changelog),
+    `CHANGELOG.md has no dated entry for version ${manifest.version}.`
+  );
+
+  const readme = await readFile(join(root, "README.md"), "utf8");
+  assert(readme.includes(`version \`${manifest.version}\``), `README.md does not state the manifest version ${manifest.version}.`);
+  return `Version ${manifest.version} is recorded in the changelog and README; repository URLs point at ${base}.`;
+}
+
+async function packageExports(): Promise<string> {
+  const manifest = JSON.parse(await readFile(join(root, "package.json"), "utf8")) as {
+    files: string[];
+    exports: Record<string, { import?: string; types?: string } | string>;
+  };
+  assert(!manifest.files.includes("src/assets"), "files still ships the duplicate src/assets tree.");
+
+  const rootExport = manifest.exports["."];
+  assert(
+    typeof rootExport === "object" && rootExport.import === "./dist/index.js" && rootExport.types === "./dist/index.d.ts",
+    "The package root export does not map to dist/index.js and dist/index.d.ts."
+  );
+  await assertExists(join(root, "dist", "index.js"));
+  await assertExists(join(root, "dist", "index.d.ts"));
+
+  const distExport = manifest.exports["./dist/*.js"];
+  assert(
+    typeof distExport === "object" && distExport.types === "./dist/*.d.ts",
+    "The ./dist/*.js export does not map types to ./dist/*.d.ts."
+  );
+  assert(!("./dist/*" in manifest.exports), "The broad ./dist/* export with a bare types path is still present.");
+  return "Export map resolves the package root and ./dist/*.js to .js/.d.ts; src/assets is not shipped.";
+}
+
+async function installedShimImport(): Promise<string> {
+  // Mirror the documented flow: the packed package is installed as a project
+  // dependency first, then the installer runs, then the host loads the shim.
+  const workspace = await fixture("packed-install");
+  const project = join(workspace, "project");
+  await mkdir(project, { recursive: true });
+  await writeFile(join(project, "package.json"), JSON.stringify({ name: "packed-install", private: true }, null, 2));
+
+  const packed = await run("npm", ["pack", "--json", "--pack-destination", workspace], root);
+  assertExit(packed, 0, "npm pack");
+  const packedJson = parseJson(packed.stdout) as Array<{ filename: string }> | Record<string, { filename: string }>;
+  const packedEntry = Array.isArray(packedJson) ? packedJson[0] : Object.values(packedJson)[0];
+  const filename = packedEntry?.filename;
+  assert(typeof filename === "string" && filename.length > 0, `npm pack did not report a tarball: ${packed.stdout}`);
+
+  const installed = await run(
+    "npm",
+    ["install", "--no-save", "--ignore-scripts", "--no-audit", "--no-fund", "--prefer-offline", join(workspace, filename)],
+    project,
+  );
+  assertExit(installed, 0, `npm install ${filename}`);
+
+  const installedCli = join(project, "node_modules", "opencode-hyperflow", "dist", "cli.js");
+  assert(existsSync(installedCli), "The installed tarball does not contain dist/cli.js.");
+  assertJsonOk(await run(process.execPath, [installedCli, "install", "--target", project, "--json"], project), true, "packed package install");
+
+  const entry = join(project, ".opencode", "plugins", "hyperflow", "index.js");
+  const script = `import(${JSON.stringify(pathToFileURL(entry).href)}).then((module)=>{const plugin=module.default;if(!plugin||plugin.id!=="hyperflow"||typeof plugin.setup!=="function")process.exit(2)}).catch((error)=>{console.error(error.message);process.exit(3)})`;
+  const imported = await run(process.execPath, ["--input-type=module", "-e", script], project);
+  assertExit(imported, 0, "installed shim import");
+  return "The packed tarball installs as a project dependency, the installer completes, and the installed shim imports the hyperflow plugin definition.";
+}
+
+async function missingDependencyRefusal(): Promise<string> {
+  const target = await fixture("missing-dependency-install");
+  await writeFixtureFiles(target, { "package.json": JSON.stringify({ name: "missing-dependency", private: true }, null, 2) });
+
+  const refused = await cli(["install", "--target", target, "--json"]);
+  assertJsonOk(refused, false, "install without the package dependency");
+  assert(refused.stdout.includes("npm install --save-dev opencode-hyperflow"), "The refusal did not name the package command.");
+  assert(!existsSync(join(target, ".opencode")), "The refused install wrote .opencode.");
+  assert(!existsSync(join(target, "opencode.json")), "The refused install wrote the configuration.");
+  assert(!existsSync(join(target, ".hyperflow")), "The refused install wrote .hyperflow.");
+
+  const dryRun = await cli(["install", "--target", target, "--dry-run", "--json"]);
+  assertJsonOk(dryRun, true, "dry run without the package dependency");
+  assert(dryRun.stdout.includes("npm install --save-dev opencode-hyperflow"), "The dry run did not report the unresolved package.");
+  assert(!existsSync(join(target, ".opencode")), "The dry run wrote .opencode.");
+
+  const allowed = await cli(["install", "--target", target, "--json", "--allow-unresolved"]);
+  assertJsonOk(allowed, true, "--allow-unresolved install");
+  assert(existsSync(join(target, ".opencode", "plugins", "hyperflow", "index.js")), "--allow-unresolved did not write the plugin entry.");
+
+  const doctor = await cli(["doctor", "--target", target, "--json"]);
+  assertJsonOk(doctor, false, "doctor with an unresolved package");
+  assert(doctor.stdout.includes("PLUGIN_PACKAGE_UNRESOLVED"), "Doctor did not fail on the unresolved package.");
+  return "Install refused an unresolved package without writing, the dry run reported it and exited 0, and doctor failed while the package stayed absent.";
+}
+
+/** Makes the implementation package resolvable from a fixture's plugin dir. */
+async function linkPackageForInstall(target: string): Promise<void> {
+  const destination = join(target, "node_modules", "opencode-hyperflow");
+  await mkdir(dirname(destination), { recursive: true });
+  await symlink(root, destination, "dir");
 }
 
 async function schemaMigrations(): Promise<string> {
@@ -190,6 +334,7 @@ async function schemaMigrations(): Promise<string> {
 async function installerMatrix(): Promise<string> {
   const target = await fixture("empty-project");
   await writeFixtureFiles(target, { "package.json": JSON.stringify({ name: "release-installer", version: "1.0.0" }, null, 2) });
+  await linkPackageForInstall(target);
   const beforeDryRun = await snapshotDirectory(target);
   const dryRun = await cli(["install", "--target", target, "--dry-run", "--json"]);
   assertJsonOk(dryRun, true, "installer dry-run");
@@ -216,6 +361,7 @@ async function installerMatrix(): Promise<string> {
 async function doctorMatrix(): Promise<string> {
   const healthy = await fixture("existing-opencode-project");
   await writeFixtureFiles(healthy, { ...mvpFiles("doctor-healthy"), ".git/HEAD": "ref: refs/heads/main\n" });
+  await linkPackageForInstall(healthy);
   assertJsonOk(await cli(["install", "--target", healthy, "--json"]), true, "healthy install");
   assertExit(await cli(["init", "--target", healthy, "--json"]), 0, "healthy init");
   await clearMissingDependencies(healthy);
@@ -224,6 +370,7 @@ async function doctorMatrix(): Promise<string> {
 
   const corrupt = await fixture("corrupt-hyperflow-state");
   await writeFixtureFiles(corrupt, { "package.json": JSON.stringify({ name: "doctor-corrupt", version: "1.0.0" }, null, 2) });
+  await linkPackageForInstall(corrupt);
   assertJsonOk(await cli(["install", "--target", corrupt, "--json"]), true, "corrupt install");
   await writeFile(join(corrupt, ".hyperflow", "state.json"), "{\"version\":1,\"phase\":\"NOT_A_PHASE\"}\n");
   const corruptDoctor = await cli(["doctor", "--target", corrupt, "--json"]);
@@ -636,6 +783,76 @@ async function workspaceFixture(): Promise<string> {
   assert(gates.report.repositories.length === 2, "The aggregate gate report does not list both repositories.");
   await assertExists(gates.path);
   return `Workspace detected ${names.join(", ")} and wrote the aggregate gate report into the primary repository.`;
+}
+
+async function toolRoutedDeployRefusal(): Promise<string> {
+  const hooks = await load<HooksModule>("plugin/hooks.js");
+  const guard = hooks.createToolGuard();
+
+  let refused = false;
+  try {
+    await guard({ tool: "hyperflow_hf_run_tests", input: { command: "docker compose up -d" } });
+  } catch {
+    refused = true;
+  }
+  assert(refused, "The tool guard allowed a deploy command routed through a HyperFlow tool.");
+
+  let readAllowed = false;
+  try {
+    await guard({ tool: "bash", input: { command: "rg deploy docs/" } });
+    readAllowed = true;
+  } catch {
+    readAllowed = false;
+  }
+  assert(readAllowed, "The tool guard refused a read-only command that only mentions deploy.");
+
+  return "Tool-routed deploy refused; read-only `rg deploy docs/` allowed.";
+}
+
+async function uninstallLifecycle(): Promise<string> {
+  const target = await fixture("uninstall-lifecycle");
+  await writeFixtureFiles(target, { "package.json": JSON.stringify({ name: "uninstall-lifecycle", private: true }) });
+  await linkPackageForInstall(target);
+  const installer = await load<InstallModule>("installer/install.js");
+  const uninstaller = await load<UninstallModule>("installer/uninstall.js");
+  const installed = await installer.installHyperflow({ target });
+  assert(installed.ok, `Install failed: ${installed.errors.join(" ")}`);
+
+  const spec = join(target, ".hyperflow", "specs", "SPEC-0001.md");
+  await mkdir(dirname(spec), { recursive: true });
+  await writeFile(spec, "# spec\n", "utf8");
+  const managed = join(target, "opencode.json.2026-01-01T00-00-00.000Z.bak");
+  const unrelated = join(target, "notes.bak");
+  await writeFile(managed, "old config\n", "utf8");
+  await writeFile(unrelated, "keep\n", "utf8");
+
+  const removed = await uninstaller.uninstall({ target, keepBackups: false });
+  assert(removed.ok, `Uninstall failed: ${removed.errors.join(" ")}`);
+  assert(!existsSync(managed), "Uninstall did not remove the managed backup.");
+  assert(existsSync(unrelated), "Uninstall removed an unrelated .bak file.");
+  assert(existsSync(join(target, ".hyperflow", "state.json")), "Uninstall removed the workflow state.");
+  assert(existsSync(spec), "Uninstall removed a user artifact.");
+  const config = await readFile(join(target, "opencode.json"), "utf8");
+  assert(!/"agents"\s*:\s*\{\s*\}/.test(config), "Uninstall left an empty agents object.");
+  return "Uninstall removed the managed backup, kept an unrelated .bak and the workflow artifacts, and left no empty agents object.";
+}
+
+async function approvalSurface(): Promise<string> {
+  const toolRegistry = await load<ToolRegistryModule>("plugin/tool-registry.js");
+  const names = toolRegistry.buildToolRegistry().map((tool) => tool.name);
+  assert(names.includes("hf_request_approval"), "hf_request_approval is not registered.");
+  assert(!names.includes("hf_resolve_approval"), "hf_resolve_approval must not be a model tool.");
+
+  const hooks = await load<HooksModule>("plugin/hooks.js");
+  const guard = hooks.createToolGuard();
+  let refused = false;
+  try {
+    await guard({ tool: "hyperflow_hf_write_state", input: { approvals: { specsApproved: true } } });
+  } catch {
+    refused = true;
+  }
+  assert(refused, "The guard allowed a self-grant through hf_write_state.");
+  return "Approval request is registered; resolution is not; a self-grant is refused.";
 }
 
 /** The guard test exercises the cart implementation, so ablating the implementation is noticed. */

@@ -4,9 +4,8 @@ description: Converts product intent into atomic structured specifications, ques
 mode: primary
 temperature: 0.3
 permission:
-  edit: allow
-  bash:
-    "*": ask
+  edit: ask
+  bash: ask
   read: allow
   glob: allow
   grep: allow

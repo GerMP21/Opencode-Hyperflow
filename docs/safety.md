@@ -1,9 +1,9 @@
 # Safety and Permission Model
 
 > **Status: TARGET — HyperFlow v1.0 on OpenCode 2.**
-> This page describes the behaviour HyperFlow will have once the change `v1-parity-opencode-2` is implemented.
-> It is written ahead of the code. The **Current shipped state** section at the end of this page states what the released package does today and where the gap is.
-> Plan of record: `openspec/changes/v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
+> This page describes the behaviour shipped in package version `0.1.0`.
+> The **Current shipped state** section at the end states what the package ships today.
+> Change record: `openspec/changes/archive/2026-11-24-v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
 
 HyperFlow's safety model is a permission posture, a set of phase-scoped rules, ten approval kinds, and a kernel that refuses to move a project through a gate it has not passed. Reads happen without a prompt. Writes, shell commands, installs, migrations, deletions and commits ask. Deployment is denied, in every phase, always.
 
@@ -25,7 +25,7 @@ The same posture applies in every phase until a phase narrows it. No phase widen
 | Edit security-critical code | Ask | Requires the modify-security-critical-code grant |
 | Deploy | Denied | Refused even when a deploy approval is recorded |
 
-An installed agent definition that declares broader edit or shell access than this posture fails the asset check, and the broader declaration does not become the effective rule. The posture is the contract; agent files may narrow it, never widen it.
+An installed agent definition that declares broader edit or shell access than this posture fails the asset check, and the broader declaration does not become the effective rule. The posture is the contract; agent files may narrow it, never widen it. Seven installed agents narrow it by denying edits: `product-interviewer`, `bdd-writer`, `fuzz-smith`, `release-guardian`, `docs-librarian`, `review-sentinel`, and `security-auditor`; the other nine declare `edit: ask` and `bash: ask`.
 
 ---
 
@@ -54,7 +54,7 @@ Approval history is inspectable in chronological order, with kind, covered resou
 
 ### The loop requests, never grants
 
-`/hf-loop` uses only the request half of the approval system, in every mode. When a worker reaches a gated operation, it calls `hf_request_approval` with the operation's kind and the exact resources it covers — a package name, a migration name, the paths to delete — then stops without performing the operation. When the loop's own preflight is blocked by a missing `specs`, `plan`, or `dependency` approval, the loop records that pending request itself. In both cases the run reports the request's identifier and its covered resources, reuses an equivalent pending request instead of creating a duplicate, and stops. It never calls the resolution path, never infers a grant, and never treats a pending request as an approval: the decision is the user's.
+`/hf-loop` uses only the request half of the approval system, in every mode. When a worker reaches a gated operation, it calls `hf_request_approval` with the operation's kind and the exact resources it covers — a package name, a migration name, the paths to delete — then stops without performing the operation. When the loop's own preflight is blocked by a missing `specs`, `plan`, or `dependency` approval, the loop records that pending request itself. In both cases the run reports the request's identifier and its covered resources, reuses an equivalent pending request instead of creating a duplicate, and stops. It never calls the resolution path, never infers a grant, and never treats a pending request as an approval: the decision is the user's. The user resolves a request with `npx opencode-hyperflow approvals approve <id>` (or `reject`); `hf_resolve_approval` is deliberately not a model tool.
 
 ---
 
@@ -82,11 +82,16 @@ Three rows carry a gate, not just a permission:
 
 Release is the only phase that produces shipping artifacts, and it stops at artifacts. Deployment is not a permission level, it is a wall.
 
+### How deploy denial is decided
+
+Denial is decided from the parsed command — the executable and its first subcommand — not from a keyword anywhere in the string. `docker compose up`, `helm upgrade --install`, `pulumi up`, `terraform apply`, `kubectl apply`, `aws s3 sync --delete`, and the named hosting deploys are denied in every phase, including when they are composed with `&&`, `;`, a pipe, a nested `sh -c`, or command substitution. A read-only command that merely mentions the word — `rg deploy docs/`, `cat docs/migration.md` — is a read and is not refused.
+
+A command-bearing HyperFlow tool is not a shell escape hatch: `hf_run_tests` runs a configured test kind, `hf_run_lint` runs the configured lint command, and the other `hf_run_*` tools likewise read their command from `.hyperflow/test-map.json`. The tool schemas do not accept an arbitrary command. Every deploy refusal is appended to `.hyperflow/audit.log` as `deploy.refused`.
+
 ---
 
 ## Enforcement layers
 
-**Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
 Four layers, each doing a different job. None of them is prompt text alone.
 
@@ -149,7 +154,6 @@ A refusal blocks rather than advances. When the refusal leaves the phase unable 
 
 ## Recovering from a blocked state
 
-**Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
 A blocked project is not a broken project. The recovery path is the same in every case: find the block, clear the cause, resume the command.
 
@@ -165,16 +169,16 @@ Editing `phase` in `.hyperflow/state.json` is not a recovery path. The phase val
 
 ## Current shipped state
 
-| Area | Released today | Target (v1.0) |
-|---|---|---|
-| Default posture | 9 of the 11 installed agents declare `edit: allow` even though the default is ask; two declare `bash: allow` | Edit ask, bash ask; an agent declaring broader access fails the asset check |
-| Approval kinds | Nine kinds documented; `allow behavior change during refactor` is missing from the set. Grants are not recorded durably in project state | Ten requestable kinds, each grant stored with kind, resources and timestamp, surviving restarts |
-| Phase-scoped rules | The nine-row table is documentation. One row is enforced in code; the rest are prompt guidance | All nine rows enforced: permitted paths, approval-required operations, denied operations |
-| Deploy denial | A substring match on the command string (`deploy`, or `push` plus `production`), which a composed command trivially bypasses | Denial decided by the resolved action, in every phase, recorded in the audit log; a deploy approval has no deployment effect |
-| Deletion, migration, commit | Nothing asks before file deletion, migration or commit | Refused without a grant for that kind and those resources |
-| Refusals | A refused or denied command returns a message; the project is not moved to BLOCKED | Refusals are structured, recorded, and force BLOCKED when the phase cannot proceed |
-| Security review | Not enforced as read-only in code | Read-only gate that writes only its review artifact |
-| Enforcement | One runtime check plus prompt text | Four layers: kernel, permission assertion API, session context, audit log |
+| Area | Shipped today |
+|---|---|
+| Default posture | Read allow; edit ask and bash ask for nine agents; seven read-only agents deny edits; an installed agent declaring `allow` fails the asset check. |
+| Approval kinds | Ten requestable kinds, recorded durably with kind, resources and timestamp; `replan` is the re-planned-plan kind. |
+| Phase-scoped rules | The nine-row table is enforced by the tool guard for edit, shell, install, delete, migration, commit, and deploy; phase paths narrow it. |
+| Deploy denial | Decided from the parsed operation (executable and subcommand), including composed and tool-routed forms; recorded as `deploy.refused`; a deploy approval has no effect. |
+| Deletion, migration, commit | Refused without a grant for that kind and those resources; the refusal names the missing kind. |
+| Approvals | Workers request with `hf_request_approval`; the user resolves with the CLI `approvals approve|reject`; the model has no resolution tool. |
+| Refusals | Structured results/errors, recorded in the audit log, never reported as success. |
+| Enforcement | Four layers: kernel, tool/permission assertion, session context, audit log. |
 
 ## See also
 

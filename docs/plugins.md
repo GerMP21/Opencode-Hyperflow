@@ -1,15 +1,14 @@
 # The HyperFlow Plugin
 
 > **Status: TARGET — HyperFlow v1.0 on OpenCode 2.**
-> This page describes the behaviour HyperFlow will have once the change `v1-parity-opencode-2` is implemented.
-> It is written ahead of the code. The **Current shipped state** section at the end of this page states what the released package does today and where the gap is.
-> Plan of record: `openspec/changes/v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
+> This page describes the behaviour shipped in package version `0.1.0`.
+> The **Current shipped state** section at the end states what the package ships today.
+> Change record: `openspec/changes/archive/2026-11-24-v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
 
 HyperFlow is a single plugin: identity `hyperflow`, targeting OpenCode 2.x only. It registers the HyperFlow tools, commands and skills with the host at load time, injects the current workflow phase into each session, asserts permission before destructive operations, and denies deployment in every phase. Everything the plugin does is registered from one place, and everything it registers is released on unload.
 
 OpenCode 1 is not supported. The retired V1 SDK (`@opencode-ai/plugin`) is gone from the package and from the test matrix, and a V1-shaped plugin implementation is rejected at load time rather than silently registering nothing.
 
-**Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
 ---
 
@@ -135,7 +134,15 @@ For a project with no existing registration, `npx opencode-hyperflow install` ad
 
 The value is a directory path, because a plugin in OpenCode 2 is loaded from a directory. Configuration merging preserves comments, formatting, unrelated keys and existing plugin entries; the installer does not re-serialize the file in a way that discards comments, and only the HyperFlow registration is added or updated.
 
-**Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
+The entry in that directory re-exports `opencode-hyperflow`, so the package must be installed in the project. The documented install is therefore two steps:
+
+```bash
+npm install --save-dev opencode-hyperflow
+npx opencode-hyperflow install
+```
+
+After rendering the entry, the installer resolves `opencode-hyperflow/package.json` from the plugin directory with Node's own resolver. When it cannot, the install fails with `ok: false`, names `npm install --save-dev opencode-hyperflow`, and writes no directory, configuration or state. A dry run reports the same result without failing and without writing. `--allow-unresolved` is the deliberate exception for an offline install: the registration is written, the warning is reported, and `doctor` keeps failing until the package is added.
+
 
 ### Legacy `plugin` entry
 
@@ -152,6 +159,14 @@ That key is legacy: it is still read, and it is read without producing a duplica
 ### Uninstall
 
 `npx opencode-hyperflow uninstall` removes the registration, removes the installed plugin directory, and leaves `.hyperflow/` state and artifacts in place unless the user explicitly asks otherwise.
+
+### Install and uninstall lifecycle
+
+**Install plans before it writes.** Every asset decision is computed first. If a user-modified file conflicts and `--force` is absent, the install returns the conflict and writes nothing: no directory, no `opencode.json` change, no model update. If a write fails after the plan starts, the files created in that run are removed and any overwritten file is restored from its backup. A rollback that cannot complete is reported as `partial: true` with the written paths, and `doctor` reports `PARTIAL_INSTALL_DETECTED`.
+
+**Uninstall backs up the configuration.** Before editing `opencode.json`, uninstall writes a backup beside it and then removes the plugin registrations and the agent model entries. An `agents` object left empty is removed; other keys and comments are preserved. It deletes the ownership record `.hyperflow/agent-models.json`; the workflow state and the user's artifacts remain.
+
+**Backups follow one convention.** Installer backups are `<file>.<ISO timestamp>.bak`. `uninstall --remove-backups` deletes exactly those managed backups for the paths the install touched, and leaves unrelated `.bak` files alone. Without the flag, the backups are counted as kept.
 
 ---
 
@@ -181,13 +196,13 @@ What changes in each:
 
 ## Verifying a healthy installation
 
-**Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
 `npx opencode-hyperflow doctor` is the single check. It is read-only: it creates, modifies and deletes nothing, including state, logs, caches and configuration. It reports:
 
 - the plugin identity, the installed package version, and the host contract version the plugin targets;
 - that the project configuration registers the plugin — read from the actual configuration file, under `plugins` or the legacy `plugin` key — and whether that is a single registration;
 - that the plugin directory exists and is a directory;
+- that the plugin directory resolves `opencode-hyperflow` — reported as `PLUGIN_PACKAGE_UNRESOLVED` and a failing check when the entry would load into nothing;
 - measured asset counts, taken from the files actually present: agents installed, and zero when zero are present. No floor, no expected minimum;
 - `.hyperflow/` presence and directory set, `state.json` validity, `test-map` validity;
 - the configured test and lint commands, actually executed, with their output;
@@ -229,17 +244,17 @@ A healthy install answers three questions without ambiguity: the plugin is regis
 
 ## Current shipped state
 
-| Area | Released today | Target (v1.0) |
-|---|---|---|
-| Host contract | All seven bundled plugin files use the OpenCode 1 signature and V1 hook names, and V1 implementations do not load on OpenCode 2. The package exports no plugin factory, so the registered package exposes zero hooks. | One `Plugin.define` entry targeting OpenCode 2, rejected at load if a V1 signature or hook name appears |
-| Plugin modules | Six stub modules whose hooks do nothing, plus one V1-signature file | Six responsibilities inside one plugin, each wired to the kernel |
-| Tool surface | 37 wrapper files, no registry, copied rather than compiled, several with wrong argument or result shapes | One registry, 42 entries, one namespace, contract-tested |
-| Commands | Markdown files copied into the project; no preflight in code | 21 commands registered programmatically, each preflighted before any model turn |
-| Skills | Copied into the project | Registered from packaged content; nothing copied |
-| Configuration | Installer writes the singular `plugin` key with a package name and cannot read or write `plugins`, so a project already using `plugins` ends up with both | One `plugins` entry naming a directory, with the legacy `plugin` key read and carried over without duplication |
-| `.opencode/package.json` | Documented as created by the installer; the installer does not create it | Not part of the install at all — registration is a directory path |
-| Doctor | Plugin check looks for the singular key and a single `.ts` file; asset counts are floored to an expected minimum | Identity, version and host contract reported; counts measured; read-only; unimplemented checks disclosed |
-| Teardown | No hooks or subscriptions are created, so teardown has nothing to release | Every subscription, watcher, timer and hook released; no state written |
+| Area | Shipped today |
+|---|---|
+| Host contract | One `Plugin.define` entry for OpenCode 2 (identity `hyperflow`); V1 signatures and hook names are not used. |
+| Plugin modules | Tools, commands, skills, session context, tool guard, and runtime inside the plugin; teardown releases every registration. |
+| Tool surface | One registry of 43 entries, one namespace, contract-tested. |
+| Commands | 21 registered programmatically; preflight before any model turn; packaged prompt bodies; agent switch after preflight. |
+| Skills | 37 registered from packaged content; nothing copied. |
+| Configuration | One `plugins` directory entry (`.opencode/plugins/hyperflow`); a legacy `plugin` entry is read and not duplicated. |
+| `.opencode/package.json` | Not part of the install; registration is a directory path. |
+| Doctor | Reports identity, version, measured counts, registration, plugin entry and package resolution, agent posture, and configured test/lint runs; read-only. |
+| Teardown | Every registration released; no state written during teardown. |
 
 ## See also
 

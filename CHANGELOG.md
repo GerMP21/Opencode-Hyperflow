@@ -4,11 +4,11 @@ All notable changes to OpenCode HyperFlow are recorded here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-> **Status note.** The released history below is short because the project has had one published line. The v1.0 release is planned and tracked in [`openspec/changes/v1-parity-opencode-2/`](openspec/changes/v1-parity-opencode-2/) — its proposal, design, 17 capability specs and 80 tasks are the authoritative record of what v1.0 will contain and in what order it will be built.
+> **Status note.** The released history below is short because the project has had one published line. The v1.0 release is planned and tracked in [`openspec/changes/archive/2026-11-24-v1-parity-opencode-2/`](openspec/changes/archive/2026-11-24-v1-parity-opencode-2/) — its proposal, design, 17 capability specs and 80 tasks are the authoritative record of what v1.0 will contain and in what order it will be built.
 
 ## [Unreleased] — v1.0.0
 
-The v1.0 release is defined by the change plan in [`openspec/changes/v1-parity-opencode-2/`](openspec/changes/v1-parity-opencode-2/). Its headline items:
+The v1.0 release is defined by the change plan in [`openspec/changes/archive/2026-11-24-v1-parity-opencode-2/`](openspec/changes/archive/2026-11-24-v1-parity-opencode-2/). Its headline items:
 
 ### Breaking
 
@@ -61,5 +61,5 @@ First published line. The deterministic core, built for the OpenCode 1 SDK.
 
 The full account of these gaps is in [`docs/history/mvp-v01-retraction.md`](docs/history/mvp-v01-retraction.md), a retraction record.
 
-[Unreleased]: https://github.com/anomalyco/opencode-hyperflow/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/anomalyco/opencode-hyperflow/releases/tag/v0.1.0
+[Unreleased]: https://github.com/GerMP21/Opencode-Hyperflow/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/GerMP21/Opencode-Hyperflow/releases/tag/v0.1.0

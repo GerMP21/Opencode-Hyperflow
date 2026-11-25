@@ -5,10 +5,18 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { installHyperflow } from "../../src/installer/install.js";
+import { provideResolvablePackage, removeResolvablePackage } from "../helpers/package-fixture.js";
 
 const tempRoots: string[] = [];
 
 async function tempProject(name = "project"): Promise<string> {
+  const root = await bareProject(name);
+  await provideResolvablePackage(root);
+  return root;
+}
+
+/** A project with no dependency installed, so the plugin cannot resolve it. */
+async function bareProject(name = "bare"): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), `hyperflow-install-${name}-`));
   tempRoots.push(root);
   await writeFile(join(root, "package.json"), "{\"name\":\"fixture\"}\n", "utf8");
@@ -90,6 +98,21 @@ describe("installHyperflow", () => {
     expect(result.conflicts).toHaveLength(1);
     expect(result.conflicts[0]).toMatchObject({ reason: "user-file" });
     await expect(readFile(join(root, ".opencode", "agents", "ablation-analyst.md"), "utf8")).resolves.toBe("# user file\n");
+  });
+
+  it("writes nothing at all when a conflict is detected", async () => {
+    const root = await tempProject("conflict-atomic");
+    await mkdir(join(root, ".opencode", "agents"), { recursive: true });
+    await writeFile(join(root, ".opencode", "agents", "ablation-analyst.md"), "# user file\n", "utf8");
+    const before = await snapshotTree(root);
+
+    const result = await installHyperflow({ target: root });
+
+    expect(result.ok).toBe(false);
+    expect(result.conflicts).toHaveLength(1);
+    await expect(snapshotTree(root)).resolves.toEqual(before);
+    await expect(stat(join(root, ".hyperflow"))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(stat(join(root, "opencode.json"))).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("backs up before force-overwriting user files", async () => {
@@ -329,6 +352,77 @@ describe("installHyperflow", () => {
     await symlink(outside, join(root, ".opencode"), "dir");
 
     await expect(installHyperflow({ target: root })).rejects.toThrow("symlink");
+  });
+});
+
+describe("plugin package resolution", () => {
+  it("completes when the plugin directory resolves the package", async () => {
+    const root = await tempProject("resolved");
+
+    const result = await installHyperflow({ target: root });
+
+    expect(result.ok).toBe(true);
+    expect(result.packageResolved).toBe(true);
+    expect(result.errors).toEqual([]);
+  });
+
+  it("fails and names the install command when the package is absent, writing nothing", async () => {
+    const root = await bareProject("unresolved");
+
+    const result = await installHyperflow({ target: root });
+
+    expect(result.ok).toBe(false);
+    expect(result.packageResolved).toBe(false);
+    expect(result.errors.join(" ")).toContain("npm install --save-dev opencode-hyperflow");
+    expect(result.errors.join(" ")).toContain(".opencode/plugins/hyperflow");
+    await expect(stat(join(root, ".opencode"))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(stat(join(root, "opencode.json"))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(stat(join(root, ".hyperflow"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("reports the unresolved package in a dry run without failing or writing", async () => {
+    const root = await bareProject("unresolved-dry-run");
+    const before = await snapshotTree(root);
+
+    const result = await installHyperflow({ target: root, dryRun: true });
+
+    expect(result.ok).toBe(true);
+    expect(result.packageResolved).toBe(false);
+    expect(result.warnings.join(" ")).toContain("npm install --save-dev opencode-hyperflow");
+    expect(await snapshotTree(root)).toEqual(before);
+    await expect(stat(join(root, ".opencode"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("continues with --allow-unresolved and leaves the resolution warning", async () => {
+    const root = await bareProject("allow-unresolved");
+
+    const result = await installHyperflow({ target: root, allowUnresolved: true });
+
+    expect(result.ok).toBe(true);
+    expect(result.packageResolved).toBe(false);
+    expect(result.warnings.join(" ")).toContain("--allow-unresolved");
+    await expect(stat(join(root, ".opencode", "plugins", "hyperflow", "index.js"))).resolves.toMatchObject({});
+  });
+
+  it("passes once the dependency is added after an --allow-unresolved install", async () => {
+    const root = await bareProject("added-later");
+    expect((await installHyperflow({ target: root, allowUnresolved: true })).ok).toBe(true);
+
+    await provideResolvablePackage(root);
+    const retry = await installHyperflow({ target: root, force: true });
+
+    expect(retry.ok).toBe(true);
+    expect(retry.packageResolved).toBe(true);
+  });
+
+  it("fails a fresh install again when the dependency is removed", async () => {
+    const root = await tempProject("removed-dependency");
+    await removeResolvablePackage(root);
+
+    const result = await installHyperflow({ target: root });
+
+    expect(result.ok).toBe(false);
+    expect(result.packageResolved).toBe(false);
   });
 });
 

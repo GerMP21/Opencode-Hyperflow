@@ -21,5 +21,13 @@ describe("CLI argument parsing", () => {
     expect(parsed.command).toBe("install");
     expect(parsed.options["dry-run"]).toBe(true);
     expect(parsed.options.target).toBe("/tmp/x");
+    expect(parsed.arguments).toEqual(["install"]);
+  });
+
+  it("keeps positional arguments for subcommands", () => {
+    const parsed = parseArguments(["approvals", "approve", "APR-abc123", "--reason", "reviewed"]);
+    expect(parsed.command).toBe("approvals");
+    expect(parsed.arguments).toEqual(["approvals", "approve", "APR-abc123"]);
+    expect(parsed.options.reason).toBe("reviewed");
   });
 });

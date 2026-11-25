@@ -4,7 +4,8 @@ description: Specialized agent for PRD (Product Requirements Document) ingestion
 mode: subagent
 temperature: 0.2
 permission:
-  edit: allow
+  bash: ask
+  edit: ask
   read: allow
   glob: allow
   grep: allow

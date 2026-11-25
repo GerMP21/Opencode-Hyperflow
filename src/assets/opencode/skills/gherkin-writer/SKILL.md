@@ -2,7 +2,7 @@
 name: gherkin-writer
 description: Writes independent Gherkin scenarios for user-facing behavior
 version: 1.0.0
-status: v1.0-target
+status: released
 ---
 
 ## Purpose

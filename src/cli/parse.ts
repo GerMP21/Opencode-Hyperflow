@@ -1,19 +1,27 @@
-export const COMMANDS = ["install", "uninstall", "doctor", "init", "status", "export", "metrics"] as const;
+export const COMMANDS = ["install", "uninstall", "doctor", "init", "status", "export", "metrics", "approvals"] as const;
 
 export const ALIASES: Record<string, (typeof COMMANDS)[number]> = {
   "hf-init": "init",
   "hf-status": "status",
   "hf-export": "export",
   "hf-metrics": "metrics",
+  "hf-approvals": "approvals",
 };
 
-const FLAG_OPTIONS = new Set(["global", "dry-run", "json", "force", "minimal", "remove-backups", "html", "help"]);
-const VALUE_OPTIONS = new Set(["target", "output", "preset"]);
+const FLAG_OPTIONS = new Set(["global", "dry-run", "json", "force", "minimal", "remove-backups", "allow-unresolved", "html", "help"]);
+const VALUE_OPTIONS = new Set(["target", "output", "preset", "reason"]);
 
 export type OptionValue = string | boolean;
 export type Options = Record<string, OptionValue>;
 
-export function parseArguments(argv: readonly string[]): { command: string; options: Options } {
+export interface ParsedArguments {
+  command: string;
+  options: Options;
+  /** Every positional argument, including the command. */
+  arguments: string[];
+}
+
+export function parseArguments(argv: readonly string[]): ParsedArguments {
   const positionals: string[] = [];
   const options: Options = {};
 
@@ -56,5 +64,5 @@ export function parseArguments(argv: readonly string[]): { command: string; opti
 
   const requested = positionals[0] ?? "install";
   const command = ALIASES[requested] ?? requested;
-  return { command, options };
+  return { command, options, arguments: positionals };
 }

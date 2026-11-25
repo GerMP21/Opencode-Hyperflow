@@ -453,8 +453,10 @@ export async function scheduleTasks(
   const baseRevision = await workspaceRevision(workspace);
 
   // A graph without any dependency information is not evidence of
-  // independence, so its tasks are serialized and the gap is reported.
-  const dependencyDataPresent = tasksFile.tasks.some((task) => dependenciesOf(task).length > 0);
+  // independence, so its tasks are serialized and the gap is reported. A graph
+  // generated from a declared plan carries the marker, which makes an all-empty
+  // graph a declaration of independence rather than an absence of data.
+  const dependencyDataPresent = tasksFile.dependenciesDeclared === true || tasksFile.tasks.some((task) => dependenciesOf(task).length > 0);
   let effectiveConcurrency = concurrency;
   if (!dependencyDataPresent && candidates.length > 1) {
     effectiveConcurrency = 1;

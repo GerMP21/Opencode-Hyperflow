@@ -2,7 +2,7 @@
 name: replanning-strategist
 description: Regenerates a plan from feedback and records a plan comparison with migration steps
 version: 1.0.0
-status: v1.0-target
+status: released
 ---
 
 ## Purpose

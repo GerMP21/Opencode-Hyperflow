@@ -1,7 +1,7 @@
 > **Status: TARGET — HyperFlow v1.0 on OpenCode 2.**
-> This page describes the behaviour HyperFlow will have once the change `v1-parity-opencode-2` is implemented.
-> It is written ahead of the code. The **Current shipped state** section at the end of this page states what the released package does today and where the gap is.
-> Plan of record: `openspec/changes/v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
+> This page describes the behaviour shipped in package version `0.1.0`.
+> The **Current shipped state** section at the end states what the package ships today.
+> Change record: `openspec/changes/archive/2026-11-24-v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
 
 # Troubleshooting
 
@@ -45,11 +45,8 @@ What you will see:
 - The host session lists no `/hf-*` commands and no `hyperflow`-namespaced tools.
 - A `plugin` entry in the configuration may exist and still produce nothing.
 
-There is no dual-support path. Either upgrade the host to OpenCode 2.x and reinstall the plugin as a
-directory, or stay on the released `0.1.0` package with OpenCode 1 — but `0.1.0` is the package described
-in [Current shipped state](#current-shipped-state), not this page.
+There is no dual-support path. Upgrade the host to OpenCode 2.x and reinstall the plugin as a directory. The current package (`0.1.0`) targets OpenCode 2.x as well; there is no OpenCode 1 line to stay on.
 
-> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
 ## The plugin does not load
 
@@ -72,7 +69,17 @@ The configuration shape the host needs:
 An install that merges into this file must preserve the comment and every unrelated key. If it does
 not, you are running the pre-1.0 installer — see [Current shipped state](#current-shipped-state).
 
-> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
+### The plugin directory cannot resolve `opencode-hyperflow`
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `install` exits non-zero and says the plugin directory cannot resolve `opencode-hyperflow` | The package is not a dependency of the project. The host resolves the package from `.opencode/plugins/hyperflow`, whose entry re-exports it, so the registration would load into nothing | `npm install --save-dev opencode-hyperflow`, then run the installer again. The installer writes nothing until the package resolves |
+| `doctor` fails with `PLUGIN_PACKAGE_UNRESOLVED` | The package is absent, or a stale `node_modules` was removed after the install | Same fix. The check resolves `opencode-hyperflow/package.json` from the plugin directory with Node's resolver, so a hoisted workspace dependency passes |
+| `doctor` still fails after `npm install` | The dependency was added to a sibling package in a workspace, not to the project the plugin is installed in | Install it in the project that owns `.opencode/plugins/hyperflow`, or confirm the resolver walks to the hoisted copy |
+
+Reinstalling with `--allow-unresolved` writes the registration while keeping `doctor` failing; that is
+for an offline install, never a way to make the check pass.
+
 
 ## Tools and namespaces
 
@@ -89,7 +96,6 @@ The form to check:
 opencode-hyperflow doctor --json   # plugin registration, identity, package version, measured counts
 ```
 
-> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
 ## Commands
 
@@ -106,7 +112,6 @@ opencode-hyperflow doctor --json   # plugin registration, identity, package vers
 Every refusal leaves the phase, the artifacts, and the task graph unchanged. Retrying the same
 invocation before clearing the blocker produces the same blocker set.
 
-> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
 ## Quality gates
 
@@ -129,7 +134,6 @@ from pass and from fail.
 cat .hyperflow/quality-report.json
 ```
 
-> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
 ## Tasks and parallel runs
 
@@ -137,7 +141,8 @@ cat .hyperflow/quality-report.json
 |---|---|---|
 | A task refuses to start because its targeted test already passes | The red-first rule. The lifecycle refuses to implement behaviour that is already covered, because no failure was observed | Complete the task if the behaviour genuinely exists, or correct the test so it fails for the intended reason, or re-scope the task |
 | A parallel run ends with a task `blocked` and names conflicting paths | Deterministic merge-back hit a conflict. The affected task is marked blocked, its result is preserved, and the conflicting paths and blocking task are recorded | Resolve the conflict in the working tree, then resume. Tasks recorded complete are not re-executed; the conflicting task is retried in a fresh copy |
-| A run serialises everything, or refuses to run tasks in parallel | Every task carries an empty dependency set, which is treated as **unknown**, not as independence | Regenerate the task graph with `/hf-tasks` so real edges and expected files are recorded. The scheduler derives parallelism from dependencies and file overlap, never from the stored `parallelizable` flag alone |
+| A run serialises everything, or refuses to run tasks in parallel | Every task carries an empty dependency set and the graph has no `dependenciesDeclared` marker, which is treated as **unknown**, not as independence | Regenerate the task graph with `/hf-tasks`; a graph generated from a plan that declared dependencies carries the marker, and a declared-independent graph runs concurrently. The scheduler derives parallelism from dependencies and file overlap, never from the stored `parallelizable` flag alone |
+| `/hf-tasks` refuses, naming specs with no dependency entry | The active plan has no `task_dependencies` entry for those specs, and the graph would be written flat | Re-plan with `/hf-replan`, passing one entry per spec and `[]` for a genuinely independent one. A plan written without a declaration uses spec order |
 | A task names a repository that is not registered | The workspace manifest is the single source of truth for repository membership | Register the repository, or correct the task's `repo`. The scheduler will not dispatch work into an unregistered repository |
 | A run stopped part-way and you want to continue | The run is resumable | Resume it: completed tasks are skipped, and a task that started without recording an outcome is re-run in a fresh isolated copy |
 
@@ -146,7 +151,6 @@ cat .hyperflow/quality-report.json
 ls .hyperflow/scheduler/
 ```
 
-> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
 ## State and recovery
 
@@ -170,7 +174,8 @@ find .opencode/agents -maxdepth 1 -name '*.md' | wc -l
 The recovery order is: **backup, then repair, then reopen.** Editing a file while a run holds the lock
 is what produces the next corrupt state.
 
-> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
+A failed install is not guessed at: the installer rolls back the files it created in that run and restores any overwritten file from its backup. If the rollback itself cannot complete, the result carries `partial: true` with the written paths, and `doctor` reports `PARTIAL_INSTALL_DETECTED`. Installer backups are `<file>.<ISO timestamp>.bak`; `uninstall --remove-backups` removes exactly those and leaves unrelated `.bak` files. Uninstall backs up `opencode.json` before editing it, removes the ownership record `.hyperflow/agent-models.json`, and leaves the rest of `.hyperflow/` in place.
+
 
 ## Observability
 
@@ -215,26 +220,26 @@ paste secrets or the full contents of a proprietary PRD.
 
 ## Current shipped state
 
-The released package is `0.1.0`, targets the OpenCode 1 SDK, and writes schema v1. The failures this
-page describes are largely not diagnosable in that package, because several of the checks do not exist.
+The package is version `0.1.0`, targets OpenCode 2, and writes schema v1. The checks below exist and are measured.
 
-| Area | Released today | Target (v1.0) |
-|---|---|---|
-| Plugin loading | The package exports no plugin factory, and the shipped plugin assets use the V1 signature. On OpenCode 2 the session exposes zero hooks | One OpenCode 2 definition registers tools, commands, skills, and hooks; a V1 implementation is rejected with a diagnostic |
-| Plugin registration | The doctor does not check plugin registration at all | A check reads the actual configuration and names the file and expected entry |
-| Doctor counts | Fabricated: the doctor reports the larger of the measured count and a fixed minimum, so an install with 11 agents reports 16. The repository's own test asserts the fabricated value | Measured from the files present; zero is reported as zero |
-| Doctor command checks | The configured test command and configured lint command are never run | Both are executed and their failures reported with output |
-| Commands | Installed markdown files, with no kernel preflight | Registered programmatically; preflight refuses before any model turn |
-| Quality gates | Five of the 16 gates have no implementation, so the report cannot carry a real verdict for them | All 16 gates evaluated, with pass / fail / setup-required and per-gate evidence |
-| Task start | The implementation tool requires JavaScript callbacks a tool call cannot supply; no red-first refusal runs | Task lifecycle tools refuse to start when the targeted test already passes |
-| Parallel runs | The scheduler never consults dependencies; `parallelizable` is hardcoded `true` | Dependency- and overlap-aware scheduling; a merge conflict blocks and reports the task |
-| State recovery | A corrupt state is recovered into BLOCKED, performing only a v1 identity migration, legacy-key scrubbing, and recovery | v1 → v2 migration before validation, audit record, original file preserved |
-| Configuration merge | The merge re-serializes the project config, strips every comment, and understands only the singular `plugin` key | Comments and unrelated keys preserved; writes `plugins`, reads a legacy `plugin` without duplicating it |
-| This page | Stated asset counts that the doctor never measured | Every count, check, and path above is real |
+| Area | Shipped today |
+|---|---|
+| Plugin loading | One OpenCode 2 definition registers tools, commands, skills, and hooks. |
+| Plugin registration | Doctor reads the configuration, names the file, and checks the directory entry. |
+| Package resolution | `install` and `doctor` fail when `.opencode/plugins/hyperflow` cannot resolve `opencode-hyperflow`; a refused install writes nothing. |
+| Doctor counts | Measured from the files present; zero is reported as zero. |
+| Doctor commands | Configured test/lint commands are executed and their failures reported; doctor is otherwise read-only. |
+| Commands | 21 registered programmatically with kernel preflight. |
+| Quality gates | All 16 gates plus the optional browser gate, with pass/fail/setup-required and evidence. |
+| Task start | `hf_begin_task` refuses when the targeted test already passes. |
+| Parallel runs | Dependency- and overlap-aware scheduler with serial/parallel loop modes; merge conflicts block and preserve the copy. |
+| State recovery | Schema v1, one migration, corrupt state recovered into `BLOCKED` with the original preserved. |
+| Configuration merge | Comments and unrelated keys preserved; writes `plugins`, reads a legacy `plugin` without duplication. |
+| Partial installs | `install-recovery.json` records a failed run; the installer rolls back, and doctor reports `PARTIAL_INSTALL_DETECTED`. |
 
 ## See also
 
-- [Migration and Upgrade Guide](migrations.md) — schema v1 → v2, plugin layout migration, rollback, compatibility matrix
+- [Migration and Upgrade Guide](migrations.md) — schema v1, plugin layout migration, rollback, compatibility matrix
 - [The HyperFlow Plugin](plugins.md) — what a load registers and how the `plugins` entry is read
 - [Command Reference](commands.md) — preconditions and artifacts for each `/hf-*` command
 - [Safety and Permission Model](safety.md) — the approval kinds and the phase-scoped permission rules

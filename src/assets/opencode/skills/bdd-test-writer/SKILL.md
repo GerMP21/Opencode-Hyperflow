@@ -2,7 +2,7 @@
 name: bdd-test-writer
 description: Implements BDD step definitions that validate user-observable behavior
 version: 1.0.0
-status: v1.0-target
+status: released
 ---
 
 ## Purpose

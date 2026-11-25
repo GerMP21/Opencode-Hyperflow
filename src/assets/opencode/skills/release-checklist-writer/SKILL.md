@@ -2,7 +2,7 @@
 name: release-checklist-writer
 description: Produces the release artifact set, rollback plan, and checklists without performing a release
 version: 1.0.0
-status: v1.0-target
+status: released
 ---
 
 ## Purpose

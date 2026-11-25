@@ -65,18 +65,3 @@ async function listFilesRecursive(dir: string): Promise<string[]> {
   
   return files;
 }
-
-/**
- * Check if a file is a backup file
- */
-export function isBackupFile(filename: string): boolean {
-  return /\.backup\.\d{8}-\d{6}$/.test(filename);
-}
-
-/**
- * Generate backup filename
- */
-export function generateBackupFilename(original: string): string {
-  const timestamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 15);
-  return `${original}.backup.${timestamp}`;
-}

@@ -120,7 +120,7 @@ describe("plugin load and teardown (3.7)", () => {
       "tool.transform"
     ]);
     expect([...host.live.values()].every((count) => count === 1)).toBe(true);
-    expect(host.added.get("tool.transform")?.length).toBe(42);
+    expect(host.added.get("tool.transform")?.length).toBe(43);
     expect(host.added.get("command.transform")?.length).toBe(21);
     // The project has no .opencode/skills directory: skills come from the package (3.5).
     expect(host.added.get("skill.transform")?.length).toBe(37);

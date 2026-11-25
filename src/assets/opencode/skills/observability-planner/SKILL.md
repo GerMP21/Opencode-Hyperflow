@@ -2,7 +2,7 @@
 name: observability-planner
 description: Plans the minimum logs, metrics, traces, and health checks a change needs to be operable
 version: 1.0.0
-status: v1.0-target
+status: released
 ---
 
 ## Purpose

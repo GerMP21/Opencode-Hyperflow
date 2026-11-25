@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { ArtifactRepository, atomicWriteFile } from "../core/artifacts/index.js";
 import { detectStack } from "../adapters/stack-detection.js";
 import { CURRENT_SCHEMA_VERSION, DecisionFrontmatterSchema, SpecFrontmatterSchema, TasksFileSchema, type PlanFrontmatter, type SpecFrontmatter, type Task, type TasksFile } from "../core/schemas/index.js";
+import { loadWorkspace } from "../core/workspace.js";
 
 export interface WriteTasksOptions {
   targetDir: string;
@@ -55,11 +56,19 @@ export async function hf_write_tasks(options: WriteTasksOptions): Promise<WriteT
   if (specs.length === 0) throw new Error("Cannot write tasks: no atomic specs found in .hyperflow/specs.");
   const languages = await detectStack(root).then((stack) => stack.languages).catch(() => [] as string[]);
   const decisions = await readMarkdownArtifacts(root, "decisions", DecisionFrontmatterSchema);
+  const workspace = await loadWorkspace(root);
   const planSpecIds = new Set(plan.frontmatter.related_specs);
   const relevantSpecs = specs.filter((spec) => planSpecIds.size === 0 || planSpecIds.has(spec.frontmatter.id));
   const relatedDecisionIds = new Set([...plan.frontmatter.related_decisions, ...decisions.flatMap((decision) => decision.frontmatter.related_specs.some((id) => planSpecIds.has(id)) ? [decision.frontmatter.id] : [])]);
-  const tasks = relevantSpecs.map((spec, index) => taskFromSpec(spec, plan.frontmatter, [...relatedDecisionIds], index, languages));
-  const tasksFile = TasksFileSchema.parse({ version: CURRENT_SCHEMA_VERSION, tasks, blocked: [], completed: [] });
+  const relevantSpecIds = relevantSpecs.map((spec) => spec.frontmatter.id);
+  const declaredDependencies = relevantDependencies(plan.frontmatter, relevantSpecIds);
+  const taskIdBySpec = new Map(relevantSpecIds.map((specId, index) => [specId, taskIdForIndex(index)]));
+  const tasks = relevantSpecs.map((spec, index) => taskFromSpec(spec, plan.frontmatter, [...relatedDecisionIds], index, languages, {
+    dependencies: (declaredDependencies[spec.frontmatter.id] ?? []).map((specId) => taskIdBySpec.get(specId) as string),
+    repo: repositoryNameForSpec(spec.frontmatter, workspace.repositories.map((repository) => repository.name), workspace.primary.name)
+  }));
+  deriveParallelizable(tasks);
+  const tasksFile = TasksFileSchema.parse({ version: CURRENT_SCHEMA_VERSION, tasks, blocked: [], completed: [], dependenciesDeclared: true });
   const validation = validateTasks(tasksFile, specs.map((spec) => spec.frontmatter.id));
   if (!validation.ok) throw new Error(`Task validation failed: ${validation.errors.join("; ")}`);
 
@@ -87,8 +96,15 @@ export function hf_validate_tasks(tasksFile: TasksFile, knownSpecIds: readonly s
   return validateTasks(tasksFile, knownSpecIds);
 }
 
-function taskFromSpec(spec: ArtifactWithPath<SpecFrontmatter>, plan: PlanFrontmatter, decisionIds: string[], index: number, languages: readonly string[] = []): Task {
-  const id = `TASK-${String(index + 1).padStart(4, "0")}`;
+interface TaskFromSpecExtras {
+  /** Task ids the generated task must wait for. */
+  dependencies: string[];
+  /** The registered repository the task runs in. */
+  repo: string;
+}
+
+function taskFromSpec(spec: ArtifactWithPath<SpecFrontmatter>, plan: PlanFrontmatter, decisionIds: string[], index: number, languages: readonly string[] = [], extras: TaskFromSpecExtras): Task {
+  const id = taskIdForIndex(index);
   const risk = riskForSpec(spec.frontmatter);
   const specIds = [spec.frontmatter.id];
   const relevantDecisionIds = unique([...spec.frontmatter.related_decisions, ...decisionIds]).filter((id) => /^DEC-\d{4}$/.test(id));
@@ -103,21 +119,85 @@ function taskFromSpec(spec: ArtifactWithPath<SpecFrontmatter>, plan: PlanFrontma
     priority: spec.frontmatter.type === "constraint" || risk === "high" ? "high" : "medium",
     status: "pending",
     planId: plan.id,
+    repo: extras.repo,
     specIds,
     decisionIds: relevantDecisionIds,
-    dependencies: [],
+    dependencies: extras.dependencies,
     expectedTests,
     risk,
-    parallelizable: true,
+    // Derived once every task's file set is known; see deriveParallelizable.
+    parallelizable: false,
     acceptanceCriteria,
     filesLikelyTouched,
     related_specs: specIds,
     related_decisions: relevantDecisionIds,
-    depends_on: [],
+    depends_on: extras.dependencies,
     blocked_by: spec.frontmatter.related_questions,
     files: filesLikelyTouched,
     testRefs: expectedTests
   };
+}
+
+function taskIdForIndex(index: number): string {
+  return `TASK-${String(index + 1).padStart(4, "0")}`;
+}
+
+/**
+ * Reads the plan's dependency declaration for the specs this run covers.
+ *
+ * A missing declaration is refused for a multi-task plan: writing a flat graph
+ * would claim every task is independent without anyone having said so. A
+ * one-task plan needs no declaration.
+ */
+function relevantDependencies(plan: PlanFrontmatter, relevantSpecIds: readonly string[]): Record<string, string[]> {
+  const declared = plan.task_dependencies;
+  if (declared === undefined) {
+    if (relevantSpecIds.length > 1) {
+      throw new Error(
+        `Cannot write tasks: plan ${plan.id} declares no task_dependencies, so it would produce a flat graph. ` +
+        `Add an entry for every spec, using an empty list for an independent one: ${relevantSpecIds.join(", ")}.`
+      );
+    }
+    return relevantSpecIds.length === 0 ? {} : { [relevantSpecIds[0] as string]: [] };
+  }
+
+  const known = new Set(relevantSpecIds);
+  const missing = relevantSpecIds.filter((id) => !(id in declared));
+  if (missing.length > 0) {
+    throw new Error(`Cannot write tasks: the plan's task_dependencies has no entry for ${missing.join(", ")}.`);
+  }
+  for (const [specId, dependencies] of Object.entries(declared)) {
+    if (!known.has(specId)) continue;
+    for (const dependency of dependencies) {
+      if (dependency === specId) throw new Error(`Cannot write tasks: task_dependencies for ${specId} names itself.`);
+      if (!known.has(dependency)) {
+        throw new Error(`Cannot write tasks: task_dependencies for ${specId} names ${dependency}, which this plan does not cover.`);
+      }
+    }
+  }
+  return declared;
+}
+
+/** Resolves the repository a generated task runs in, refusing an unregistered name. */
+function repositoryNameForSpec(spec: SpecFrontmatter, registeredNames: readonly string[], primaryName: string): string {
+  const declared = spec.repo;
+  if (declared === undefined) return primaryName;
+  if (!registeredNames.includes(declared)) {
+    throw new Error(`Cannot write tasks: spec ${spec.id} declares repository "${declared}", which is not registered. Registered repositories: ${registeredNames.join(", ")}.`);
+  }
+  return declared;
+}
+
+/**
+ * A task is parallelizable when it waits for nothing and no other task expects
+ * to touch one of its files. The scheduler re-derives the real decision at run
+ * time; this snapshot is for reporting.
+ */
+function deriveParallelizable(tasks: readonly Task[]): void {
+  for (const task of tasks) {
+    const overlaps = tasks.some((other) => other.id !== task.id && other.filesLikelyTouched.some((file) => task.filesLikelyTouched.includes(file)));
+    task.parallelizable = task.dependencies.length === 0 && !overlaps;
+  }
 }
 
 function validateTasks(tasksFile: TasksFile, knownSpecIds: readonly string[]): TaskValidationResult {

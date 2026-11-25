@@ -2,7 +2,7 @@
 name: data-model-designer
 description: Defines entities, fields, indexes, constraints, and a reversible migration plan
 version: 1.0.0
-status: v1.0-target
+status: released
 ---
 
 ## Purpose

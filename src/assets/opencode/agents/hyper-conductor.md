@@ -4,11 +4,8 @@ description: Main orchestration agent for HyperFlow workflow management. Coordin
 mode: primary
 temperature: 0.2
 permission:
-  edit: allow
-  bash:
-    "*": ask
-    "git status": allow
-    "git log": allow
+  edit: ask
+  bash: ask
   read: allow
   glob: allow
   grep: allow

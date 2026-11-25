@@ -71,6 +71,11 @@ export class PartialInstallRecovery {
     await rm(this.recoveryPath, { force: true });
   }
 
+  /** The operations recorded so far, for reporting a partial state. */
+  get recorded(): readonly RecoveryOperation[] {
+    return this.record.operations;
+  }
+
   async rollback(dryRun: boolean): Promise<RecoveryOperation[]> {
     if (dryRun) {
       return [];
@@ -102,6 +107,9 @@ export class PartialInstallRecovery {
 
     this.record = { ...this.record, status: "rolled-back", updatedAt: new Date().toISOString() };
     await this.persist();
+    // The state is clean; a stale record would make doctor report a partial
+    // install that no longer exists.
+    await rm(this.recoveryPath, { force: true });
     return rolledBack;
   }
 
@@ -141,6 +149,10 @@ export async function rollbackPartialInstall(rootDir: string): Promise<RecoveryO
   const root = await canonicalRoot(rootDir);
   const record = await readRecoveryRecord(root);
   if (record === null) {
+    return [];
+  }
+  if (record.status === "rolled-back") {
+    await rm(join(root, ".hyperflow", "install-recovery.json"), { force: true });
     return [];
   }
 

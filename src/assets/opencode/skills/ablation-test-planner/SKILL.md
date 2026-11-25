@@ -2,7 +2,7 @@
 name: ablation-test-planner
 description: Plans behavior-targeted ablation runs that prove tests catch a removed safeguard
 version: 1.0.0
-status: v1.0-target
+status: released
 ---
 
 ## Purpose

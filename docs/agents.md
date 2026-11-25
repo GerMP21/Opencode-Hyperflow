@@ -1,7 +1,7 @@
 > **Status: TARGET — HyperFlow v1.0 on OpenCode 2.**
 > This page describes the shipped behaviour: HyperFlow v1.0 on OpenCode 2, as implemented by the change `v1-parity-opencode-2`.
 > The **Current shipped state** section at the end of this page states exactly what the package ships today.
-> Change record: `openspec/changes/v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
+> Change record: `openspec/changes/archive/2026-11-24-v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
 
 # HyperFlow Agents
 
@@ -85,18 +85,18 @@ Read the posture column as the permission the host applies to the agent, before 
 | `hyper-conductor` | `/hf-init`, `/hf-status`, `/hf-reset`, `/hf-next`, `/hf-loop`, `/hf-verify`, `/hf-bugfix`, `/hf-refactor` | Orchestrates the workflow, routes work, stops at blockers and checkpoints | allow | ask | ask |
 | `spec-architect` | `/hf-spec` | Turns product intent into atomic specs, questions, and decisions | allow | ask | ask |
 | `prd-ingestor` | `/hf-load-prd` | Preserves a PRD and atomizes it into the artifact tree | allow | ask | ask |
-| **`product-interviewer`** | `/hf-clarify` | Asks the blocking questions and records the answers as decisions | allow | ask | ask |
+| **`product-interviewer`** | `/hf-clarify` | Asks the blocking questions and records the answers as decisions | allow | deny | ask |
 | `planning-master` | `/hf-plan`, `/hf-replan` | Produces, revises, and versions the technical plan | allow | ask | ask |
 | `task-slicer` | `/hf-tasks` | Slices the plan into a dependency-aware task graph | allow | ask | ask |
 | `test-strategist` | `/hf-testmap` | Selects the test stack and seeds the quality gates | allow | ask | ask |
-| **`bdd-writer`** | — (delegated) | Writes Gherkin scenarios for user-observable behaviour | allow | ask | ask |
-| **`fuzz-smith`** | `/hf-fuzz` | Writes and runs bounded property and fuzz tests | allow | ask | ask |
+| **`bdd-writer`** | — (delegated) | Writes Gherkin scenarios for user-observable behaviour | allow | deny | ask |
+| **`fuzz-smith`** | `/hf-fuzz` | Writes and runs bounded property and fuzz tests | allow | deny | ask |
 | `ablation-analyst` | `/hf-ablate` | Mutates a behaviour, confirms the tests catch it, restores the source | allow | ask | ask |
 | `build-engineer` | `/hf-implement` | Implements one task test-first with a bounded repair loop | allow | ask | ask |
 | `review-sentinel` | `/hf-review` | Reviews implementation against specs and evidence | allow | deny | ask |
 | `security-auditor` | — (delegated) | Reviews auth, input handling, secrets, and boundaries | allow | deny | ask |
-| **`release-guardian`** | `/hf-ship` | Produces release artifacts; never publishes or deploys | allow | ask | ask |
-| **`docs-librarian`** | — (delegated) | Retrieves and compresses the documentation an agent needs | allow | ask | ask |
+| **`release-guardian`** | `/hf-ship` | Produces release artifacts; never publishes or deploys | allow | deny | ask |
+| **`docs-librarian`** | — (delegated) | Retrieves and compresses the documentation an agent needs | allow | deny | ask |
 | `context-steward` | `/hf-handoff` | Maintains the handoff, the indexes, and the context packs | allow | ask | ask |
 
 The five agents in **bold** in the table above are new in v1.0: `product-interviewer`, `bdd-writer`, `fuzz-smith`, `release-guardian`, and `docs-librarian`. They are named by the PRD, are required by the inventory check, and ship installed like the other eleven.
@@ -625,9 +625,9 @@ The package ships the system described above. This table states what is installe
 | Agent inventory | 16 agents installed under `.opencode/agents/`, all with substantive bodies, asserted by an inventory check |
 | Command → agent bindings | Every declared agent exists; a dangling binding fails the inventory check as an installation error |
 | Command registration | 21 commands registered by the plugin, each with a stable name, a description, an owning agent and kernel preflight |
-| Edit posture | Every agent declares `edit: ask`, except the two read-only reviewers, which deny |
+| Edit posture | Every agent declares `edit: ask`, except the seven read-only agents, which deny: `product-interviewer`, `bdd-writer`, `fuzz-smith`, `release-guardian`, `docs-librarian`, `review-sentinel`, `security-auditor` |
 | Shell posture | Every agent declares `bash: ask`; installs, deletions, migrations and commits are separately approved |
-| Read-only reviewers | `review-sentinel` and `security-auditor` deny edits |
+| Read-only agents | `product-interviewer`, `bdd-writer`, `fuzz-smith`, `release-guardian`, `docs-librarian`, `review-sentinel`, `security-auditor` deny edits |
 | Agent delivery | `install` copies agents only; commands, skills and tools come from the registered plugin |
 | Permission enforcement | Phase-scoped path and operation rules, ten approval kinds, and refusals that block instead of advancing |
 | Deploy guard | Deployment denied in every phase, by resolved action rather than substring, with the refusal audited |
@@ -644,5 +644,5 @@ The package ships the system described above. This table states what is installe
 - [Tools](tools.md) — the deterministic `hf_*` tools agents call, with their argument and result shapes.
 - [Workflow schema](schemas.md) — the 21 phases, the state file, and the artifact schemas agents write against.
 - [Architecture](architecture.md) — the layering, the host seam, and why the kernel is the only phase writer.
-- [Change plan: v1-parity-opencode-2](../openspec/changes/v1-parity-opencode-2/proposal.md) — the scope, decisions and task breakdown this page is written against.
+- [Change plan: v1-parity-opencode-2](../openspec/changes/archive/2026-11-24-v1-parity-opencode-2/proposal.md) — the scope, decisions and task breakdown this page is written against.
 - [Troubleshooting](troubleshooting.md) — what to check when a command refuses to run or an agent produces nothing.

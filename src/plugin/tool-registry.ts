@@ -4,6 +4,7 @@ import { detectProjectConventions } from "../adapters/project-conventions.js";
 import { detectStack, promptForStack } from "../adapters/stack-detection.js";
 import { runDoctor } from "../installer/doctor.js";
 import * as tools from "../tools/index.js";
+import { hf_request_approval } from "../tools/approvals.js";
 import { hf_begin_task, hf_complete_task, hf_record_attempt } from "../tools/lifecycle.js";
 import { hf_read_state, hf_update_task, hf_write_state } from "../tools/state.js";
 
@@ -96,13 +97,17 @@ export function buildToolRegistry(): readonly ToolEntry[] {
       const { targetDir: root } = rooted(input, context);
       return hf_read_state({ targetDir: root });
     }),
-    entry("hf_write_state", "Write selected state fields. The workflow phase cannot be written here — phases advance through the workflow kernel.", z.object({ targetDir, currentTaskId: z.string().nullish(), activePlanId: z.string().nullish(), stackStatus: z.enum(["unknown", "selected"]).nullish(), approvals: z.object({ specsApproved: z.boolean().optional(), planApproved: z.boolean().optional(), dependenciesApproved: z.array(z.string()).optional() }).nullish() }), async (input, context) => {
+    entry("hf_write_state", "Write selected state fields. The workflow phase and approvals cannot be written here — phases advance through the kernel and approvals through the human resolution path.", z.object({ targetDir, currentTaskId: z.string().nullish(), activePlanId: z.string().nullish(), stackStatus: z.enum(["unknown", "selected"]).nullish() }).strict(), async (input, context) => {
       const { targetDir: root, ...rest } = rooted(input, context);
       return hf_write_state({ targetDir: root, ...options(rest) });
     }),
-    entry("hf_update_task", "Change the status of a task in the task graph.", z.object({ targetDir, taskId: z.string(), status: z.enum(["pending", "in_progress", "blocked", "failed", "passed", "skipped", "completed"]), note: z.string().nullish() }), async (input, context) => {
+    entry("hf_update_task", "Change a task's non-terminal status. Completion is not writable here; use hf_complete_task.", z.object({ targetDir, taskId: z.string(), status: z.enum(["pending", "in_progress", "blocked", "failed"]), note: z.string().nullish() }).strict(), async (input, context) => {
       const { targetDir: root, ...rest } = rooted(input, context);
       return hf_update_task({ targetDir: root, ...options(rest) });
+    }),
+    entry("hf_request_approval", "Request an approval for an operation that needs one. The request stays pending until the user resolves it; the model cannot grant it.", z.object({ targetDir, kind: z.string(), resources: z.array(z.string()).optional(), reason: z.string().nullish() }).strict(), async (input, context) => {
+      const { targetDir: root, ...rest } = rooted(input, context);
+      return hf_request_approval({ targetDir: root, ...options(rest) });
     }),
 
     // --- PRD and specs ----------------------------------------------------
@@ -114,7 +119,7 @@ export function buildToolRegistry(): readonly ToolEntry[] {
       const { targetDir: root, ...rest } = rooted(input, context);
       return tools.hf_atomize_prd({ targetDir: root, ...options(rest) });
     }),
-    entry("hf_write_atomic_spec", "Write one atomic specification artifact.", z.object({ targetDir, title: z.string(), type: z.enum(["feature", "bugfix", "refactor", "constraint", "non_goal", "quality"]).optional(), source: z.string().nullish(), acceptanceCriteria: z.array(z.string()).optional(), edgeCases: z.array(z.string()).optional(), relatedQuestions: z.array(z.string()).optional(), relatedDecisions: z.array(z.string()).optional(), body: z.string().optional() }), async (input, context) => {
+    entry("hf_write_atomic_spec", "Write one atomic specification artifact.", z.object({ targetDir, title: z.string(), type: z.enum(["feature", "bugfix", "refactor", "constraint", "non_goal", "quality"]).optional(), source: z.string().nullish(), acceptanceCriteria: z.array(z.string()).optional(), edgeCases: z.array(z.string()).optional(), relatedQuestions: z.array(z.string()).optional(), relatedDecisions: z.array(z.string()).optional(), repo: z.string().optional(), body: z.string().optional() }), async (input, context) => {
       const { targetDir: root, ...rest } = rooted(input, context);
       return tools.hf_write_atomic_spec({ targetDir: root, ...options(rest) });
     }),
@@ -136,7 +141,7 @@ export function buildToolRegistry(): readonly ToolEntry[] {
     }),
 
     // --- planning ---------------------------------------------------------
-    entry("hf_write_plan", "Write a technical plan mapped to the confirmed specifications.", z.object({ targetDir, title: z.string().optional(), feedback: z.string().nullish(), relatedDecisionIds: z.array(z.string()).optional() }), async (input, context) => {
+    entry("hf_write_plan", "Write a technical plan mapped to the confirmed specifications.", z.object({ targetDir, title: z.string().optional(), feedback: z.string().nullish(), relatedDecisionIds: z.array(z.string()).optional(), taskDependencies: z.record(z.string(), z.array(z.string())).optional() }), async (input, context) => {
       const { targetDir: root, ...rest } = rooted(input, context);
       return tools.hf_write_plan({ targetDir: root, ...options(rest) });
     }),
@@ -168,30 +173,30 @@ export function buildToolRegistry(): readonly ToolEntry[] {
       const { targetDir: root, ...rest } = rooted(input, context);
       return tools.hf_generate_test_command({ targetDir: root, ...options(rest) });
     }),
-    entry("hf_run_tests", "Run a test command and capture its output and duration.", z.object({ targetDir, command: z.string(), timeoutMs: z.number().optional(), logName: z.string().optional() }), async (input, context) => {
+    entry("hf_run_tests", "Run a configured test kind and capture its output and duration. The command comes from the test map; arbitrary commands are refused.", z.object({ targetDir, kind: z.enum(tools.CONFIGURED_TEST_KINDS), taskId: z.string().nullish(), timeoutMs: z.number().optional(), logName: z.string().optional() }).strict(), async (input, context) => {
       const { targetDir: root, ...rest } = rooted(input, context);
-      return tools.hf_run_tests({ targetDir: root, ...options(rest) });
+      return tools.hf_run_configured_tests({ targetDir: root, ...options(rest) });
     }),
     entry("hf_parse_failures", "Compress a failure log into a likely cause and the relevant lines.", z.object({ log: z.string() }), async (input) => {
       return tools.hf_parse_failures(input.log);
     }),
-    entry("hf_run_bdd", "Run the behaviour suite and record its evidence.", z.object({ targetDir, command: z.string().nullish() }), async (input, context) => {
-      const { targetDir: root, ...rest } = rooted(input, context);
-      return tools.hf_run_bdd({ targetDir: root, ...options(rest) });
+    entry("hf_run_bdd", "Run the behaviour suite and record its evidence.", z.object({ targetDir }).strict(), async (input, context) => {
+      const { targetDir: root } = rooted(input, context);
+      return tools.hf_run_bdd({ targetDir: root });
     }),
 
     // --- quality gates ----------------------------------------------------
-    entry("hf_run_lint", "Run the project's lint command and report the gate result.", z.object({ targetDir, command: z.string().nullish() }), async (input, context) => {
-      const { targetDir: root, ...rest } = rooted(input, context);
-      return tools.hf_run_lint({ targetDir: root, ...options(rest) });
+    entry("hf_run_lint", "Run the project's lint command and report the gate result.", z.object({ targetDir }).strict(), async (input, context) => {
+      const { targetDir: root } = rooted(input, context);
+      return tools.hf_run_lint({ targetDir: root });
     }),
-    entry("hf_run_typecheck", "Run the project's typecheck command and report the gate result.", z.object({ targetDir, command: z.string().nullish() }), async (input, context) => {
-      const { targetDir: root, ...rest } = rooted(input, context);
-      return tools.hf_run_typecheck({ targetDir: root, ...options(rest) });
+    entry("hf_run_typecheck", "Run the project's typecheck command and report the gate result.", z.object({ targetDir }).strict(), async (input, context) => {
+      const { targetDir: root } = rooted(input, context);
+      return tools.hf_run_typecheck({ targetDir: root });
     }),
-    entry("hf_run_coverage", "Run the project's coverage command and report the gate result.", z.object({ targetDir, command: z.string().nullish() }), async (input, context) => {
-      const { targetDir: root, ...rest } = rooted(input, context);
-      return tools.hf_run_coverage({ targetDir: root, ...options(rest) });
+    entry("hf_run_coverage", "Run the project's coverage command and report the gate result.", z.object({ targetDir }).strict(), async (input, context) => {
+      const { targetDir: root } = rooted(input, context);
+      return tools.hf_run_coverage({ targetDir: root });
     }),
     entry("hf_security_audit", "Audit the project for dangerous patterns. Read-only.", z.object({ targetDir, paths: z.array(z.string()).optional() }), async (input, context) => {
       const { targetDir: root, ...rest } = rooted(input, context);
@@ -211,11 +216,11 @@ export function buildToolRegistry(): readonly ToolEntry[] {
     }),
 
     // --- fuzz and ablation -------------------------------------------------
-    entry("hf_run_fuzz", "Run a bounded fuzz or property smoke over the project's input space.", z.object({ targetDir, mode: z.enum(["smoke", "targeted", "deep"]).optional(), command: z.string().nullish(), seed: z.number().optional(), runs: z.number().optional(), timeoutMs: z.number().optional(), approveDeep: z.boolean().optional() }), async (input, context) => {
+    entry("hf_run_fuzz", "Run a bounded fuzz or property smoke over the project's input space.", z.object({ targetDir, mode: z.enum(["smoke", "targeted", "deep"]).optional(), seed: z.number().optional(), runs: z.number().optional(), timeoutMs: z.number().optional(), approveDeep: z.boolean().optional() }).strict(), async (input, context) => {
       const { targetDir: root, ...rest } = rooted(input, context);
       return tools.hf_run_fuzz({ targetDir: root, ...options(rest) });
     }),
-    entry("hf_run_ablation", "Remove a behaviour, run the tests, and check that they notice. The source is restored afterwards.", z.object({ targetDir, target: z.string(), targetFile: z.string(), find: z.string(), replace: z.string(), command: z.string().nullish(), timeoutMs: z.number().optional() }), async (input, context) => {
+    entry("hf_run_ablation", "Remove a behaviour, run the tests, and check that they notice. The source is restored afterwards.", z.object({ targetDir, target: z.string(), targetFile: z.string(), find: z.string(), replace: z.string(), timeoutMs: z.number().optional() }).strict(), async (input, context) => {
       const { targetDir: root, ...rest } = rooted(input, context);
       return tools.hf_run_ablation({ targetDir: root, ...options(rest) });
     }),

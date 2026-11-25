@@ -117,7 +117,7 @@ def save(path, height):
 def inputs():
     box(40, 10, 150, 34, "Packaged assets", ("16 agents · 21 bodies · skills",), tsize=8.5)
     ellipse(300, 27, 78, 18, "/hf-* command", "21 commands · OpenCode 2")
-    ellipse(460, 27, 78, 18, "hf_* tool call", "42 tools · the model")
+    ellipse(460, 27, 78, 18, "hf_* tool call", "43 tools · the model")
     box(570, 10, 150, 34, "hyperflow CLI", ("5 package commands",), tsize=8.5)
     line([(300, 45), (300, 58), (380, 58), (380, 76)])
     line([(460, 45), (460, 58), (380, 58)], head=False)
@@ -143,7 +143,7 @@ def full():
     line([(123, 162), (639, 162)], head=False)
     for cx in (123, 295, 467, 639):
         line([(cx, 162), (cx, 172)])
-    box(48, 172, 150, 44, "Tool registry", ("42 entries · one namespace", "zod → JSON Schema"), tsize=8.5)
+    box(48, 172, 150, 44, "Tool registry", ("43 entries · one namespace", "zod → JSON Schema"), tsize=8.5)
     box(220, 172, 150, 44, "Command registry", ("21 commands", "preflight before effects"), tsize=8.5)
     box(392, 172, 150, 44, "Skill registry", ("PRD skills, packaged", "resolve with no install"), tsize=8.5)
     box(564, 172, 150, 44, "Session context", ("phase · blockers · next", "effective phase rules"), tsize=8.5)

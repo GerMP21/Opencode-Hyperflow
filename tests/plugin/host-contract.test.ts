@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import HyperFlowDefault, { HyperFlowPlugin } from "../../src/index.js";
+import { ArtifactRepository } from "../../src/core/artifacts/index.js";
+import { createInitialState } from "../../src/core/schemas/index.js";
 import { buildCommandRegistry } from "../../src/plugin/command-registry.js";
 import { buildToolRegistry, TOOL_NAMESPACE } from "../../src/plugin/tool-registry.js";
 
@@ -73,6 +75,9 @@ interface FakeHost {
   commands: FakeCommand[];
   registrations: Registration[];
   hooks: string[];
+  switched: Array<{ sessionID: string; agent: string }>;
+  prompts: Array<{ sessionID: string; text: string }>;
+  created: Array<{ title?: string; agent?: string }>;
 }
 
 function fakeHost(directory: string): FakeHost {
@@ -82,6 +87,9 @@ function fakeHost(directory: string): FakeHost {
   const commands: FakeCommand[] = [];
   const registrations: Registration[] = [];
   const hooks: string[] = [];
+  const switched: Array<{ sessionID: string; agent: string }> = [];
+  const prompts: Array<{ sessionID: string; text: string }> = [];
+  const created: Array<{ title?: string; agent?: string }> = [];
 
   const register = (): Registration => {
     const value = registration();
@@ -147,11 +155,23 @@ function fakeHost(directory: string): FakeHost {
         hooks.push(`session.${name}`);
         return register();
       },
-      prompt: async () => undefined,
+      create: async (input: { title?: string; agent?: string }) => {
+        created.push(input);
+        return { id: `ses-${String(created.length)}` };
+      },
+      prompt: async (input: { sessionID: string; text: string }) => {
+        prompts.push(input);
+        return undefined;
+      },
+      wait: async () => undefined,
+      switchAgent: async (input: { sessionID: string; agent: string }) => {
+        switched.push(input);
+        return undefined;
+      },
     },
   };
 
-  return { context, namespaces, tools, skills, commands, registrations, hooks };
+  return { context, namespaces, tools, skills, commands, registrations, hooks, switched, prompts, created };
 }
 
 describe("plugin host contract", () => {
@@ -171,7 +191,7 @@ describe("plugin host contract", () => {
     expect(host.namespaces).toHaveLength(1);
     expect(host.namespaces[0]?.name).toBe(TOOL_NAMESPACE);
     expect(host.tools.map((tool) => tool.name)).toEqual(registry.map((tool) => tool.name));
-    expect(host.tools).toHaveLength(42);
+    expect(host.tools).toHaveLength(43);
 
     if (typeof cleanup === "function") await cleanup();
   });
@@ -187,6 +207,23 @@ describe("plugin host contract", () => {
     expect(host.commands).toHaveLength(21);
     expect(host.skills).toHaveLength(37);
     expect(host.hooks).toEqual(expect.arrayContaining(["session.context", "tool.execute.before"]));
+
+    if (typeof cleanup === "function") await cleanup();
+  });
+
+  it("switches to the command's owning agent before sending the body", async () => {
+    const root = await project();
+    await new ArtifactRepository(root).writeState(createInitialState("host-contract", "2026-01-01T00:00:00.000Z"));
+    const host = fakeHost(root);
+    const cleanup = await HyperFlowPlugin.setup(host.context as never);
+    const status = host.commands.find((command) => command.name === "hf-status");
+    if (status === undefined) throw new Error("hf-status was not registered");
+
+    await (status.execute as (input: unknown) => Promise<void>)({ sessionID: "ses-1", prompt: { text: "" } });
+
+    expect(host.switched).toContainEqual({ sessionID: "ses-1", agent: "hyper-conductor" });
+    expect(host.prompts).toHaveLength(1);
+    expect(host.prompts[0]?.text).toContain("Report the current HyperFlow workflow status");
 
     if (typeof cleanup === "function") await cleanup();
   });

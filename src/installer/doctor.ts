@@ -1,5 +1,4 @@
 import { exec } from "node:child_process";
-import { createRequire } from "node:module";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,8 +15,10 @@ import {
 } from "./config-merge.js";
 import { managedHash } from "./conflict-policy.js";
 import { readAgentModelRecord } from "./agent-models.js";
+import { describePostureViolation, validateAgentPosture } from "./agent-posture.js";
 import { composeModelReference } from "./presets.js";
 import { HYPERFLOW_DIRS } from "./install.js";
+import { resolvePluginPackage, unresolvedPluginPackageMessage } from "./package-resolution.js";
 import { readRecoveryRecord } from "./partial-recovery.js";
 import { digestManagedContent, renderTemplateAssets, type TemplateAsset } from "./template-renderer.js";
 
@@ -225,6 +226,7 @@ export async function runDoctor(options: Partial<DoctorOptions> = {}): Promise<D
     checks.push(fail("AGENTS_EMPTY", "The agents directory exists but contains no agent files", join(repoRoot, opencodeAssetDirectories.agents), { measured: 0 }));
   } else {
     checks.push(pass("AGENTS_INSTALLED", `${String(assetCounts.agents)} agent(s) installed`, join(repoRoot, opencodeAssetDirectories.agents), { measured: assetCounts.agents }));
+    checks.push(await agentPostureCheck(repoRoot));
   }
 
   const pluginRegistered = plugin.registered;
@@ -443,17 +445,38 @@ async function globFiles(directory: string): Promise<string[]> {
   return nested.flat();
 }
 
-function pluginPackageCheck(pluginDirectory: string): DoctorCheck {
-  try {
-    const resolved = createRequire(join(pluginDirectory, "package.json")).resolve(`${PLUGIN_PACKAGE_NAME}/package.json`);
-    return pass("PLUGIN_PACKAGE_RESOLVED", `The plugin entry resolves ${PLUGIN_PACKAGE_NAME}`, pluginDirectory, { resolved });
-  } catch {
-    return warn(
-      "PLUGIN_PACKAGE_UNRESOLVED",
-      `The plugin entry re-exports ${PLUGIN_PACKAGE_NAME}, which does not resolve from ${PLUGIN_DIRECTORY_PATH}. Add it to the project (npm install --save-dev ${PLUGIN_PACKAGE_NAME}).`,
-      pluginDirectory,
-    );
+/**
+ * Rejects an installed agent that widens the posture. The packaged assets are
+ * checked at build time; this catches a user-edited file after installation.
+ */
+async function agentPostureCheck(repoRoot: string): Promise<DoctorCheck> {
+  const directory = join(repoRoot, ".opencode", "agents");
+  const files = (await readdir(directory).catch(() => [])).filter((entry) => entry.endsWith(".md"));
+  const assets = await Promise.all(
+    files.map(async (entry) => ({
+      path: entry,
+      content: await readFile(join(directory, entry), "utf8").catch(() => "")
+    }))
+  );
+  const violations = validateAgentPosture(assets);
+  if (violations.length === 0) {
+    return pass("AGENT_POSTURE_VALID", `${String(files.length)} agent(s) declare ask or deny for edits and shell`, directory);
   }
+  return fail("AGENT_POSTURE_INVALID", violations.map(describePostureViolation).join("; "), directory, { violations });
+}
+
+function pluginPackageCheck(pluginDirectory: string): DoctorCheck {
+  const resolution = resolvePluginPackage(pluginDirectory);
+  if (resolution.resolved) {
+    return pass("PLUGIN_PACKAGE_RESOLVED", `The plugin entry resolves ${PLUGIN_PACKAGE_NAME}`, pluginDirectory, { resolved: resolution.resolvedPath });
+  }
+  // The host loads the entry from the project, so an unresolvable package is a
+  // plugin that registers nothing. It is a failure, not a warning.
+  return fail(
+    "PLUGIN_PACKAGE_UNRESOLVED",
+    unresolvedPluginPackageMessage(PLUGIN_DIRECTORY_PATH, resolution),
+    pluginDirectory,
+  );
 }
 
 function availabilityCheck(

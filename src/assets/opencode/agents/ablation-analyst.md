@@ -4,9 +4,8 @@ description: Verifies test sensitivity by temporarily removing or disabling crit
 mode: subagent
 temperature: 0.2
 permission:
-  edit: allow
-  bash:
-    "*": ask
+  edit: ask
+  bash: ask
   read: allow
 version: 1.0.0
 status: released

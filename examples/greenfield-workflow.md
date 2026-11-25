@@ -1,7 +1,7 @@
 > **Status: TARGET — HyperFlow v1.0 on OpenCode 2.**
-> This page describes the behaviour HyperFlow will have once the change `v1-parity-opencode-2` is implemented.
-> It is written ahead of the code. The **Current shipped state** section at the end of this page states what the released package does today and where the gap is.
-> Plan of record: `openspec/changes/v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
+> This page describes the behaviour shipped in package version `0.1.0`.
+> The **Current shipped state** section at the end states what the package ships today.
+> Change record: `openspec/changes/archive/2026-11-24-v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
 
 # Example: Greenfield Project, PRD to Release
 
@@ -210,7 +210,6 @@ Gates written: .hyperflow/quality-gates.json
 
 Nothing was installed. The browser slot records the command that would run and the dependency that is missing; it does not fetch Playwright.
 
-> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
 ## Step 7 — `/hf-implement TASK-0001`
 
@@ -380,7 +379,6 @@ Phase: VERIFIED (unchanged)
 
 The review advanced nothing and changed no code. Two of the three findings are real and cheap to fix; the third is a note for the next plan. None of them blocks shipping — the gates do that, and the gates are green.
 
-> **Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
 ## Step 11 — `/hf-ship`
 

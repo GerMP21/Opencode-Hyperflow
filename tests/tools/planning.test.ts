@@ -74,7 +74,57 @@ describe("planning tools", () => {
 
     await expect(hf_write_plan({ targetDir: root })).rejects.toThrow(/blocking stack questions/i);
   });
+
+  it("writes a task dependency entry for every spec, defaulting to plan order", async () => {
+    const root = await projectWithTwoSpecs("tools-dependencies-default");
+
+    const plan = await hf_write_plan({ targetDir: root });
+    const stored = await new ArtifactRepository(root).readPlan(plan.id);
+
+    expect(stored?.frontmatter.task_dependencies).toEqual({ "SPEC-0001": [], "SPEC-0002": ["SPEC-0001"] });
+  });
+
+  it("records explicit independence as an empty list", async () => {
+    const root = await projectWithTwoSpecs("tools-dependencies-independent");
+
+    const plan = await hf_write_plan({ targetDir: root, taskDependencies: { "SPEC-0001": [], "SPEC-0002": [] } });
+    const stored = await new ArtifactRepository(root).readPlan(plan.id);
+
+    expect(stored?.frontmatter.task_dependencies).toEqual({ "SPEC-0001": [], "SPEC-0002": [] });
+    expect(stored?.body).toContain("SPEC-0001: independent");
+  });
+
+  it("refuses a partial, unknown, or cyclic declaration before writing", async () => {
+    const root = await projectWithTwoSpecs("tools-dependencies-invalid");
+
+    await expect(hf_write_plan({ targetDir: root, taskDependencies: { "SPEC-0001": [] } })).rejects.toThrow(/missing an entry for: SPEC-0002/);
+    await expect(hf_write_plan({ targetDir: root, taskDependencies: { "SPEC-0001": ["SPEC-0009"], "SPEC-0002": [] } })).rejects.toThrow(/SPEC-0009/);
+    await expect(hf_write_plan({ targetDir: root, taskDependencies: { "SPEC-0001": ["SPEC-0002"], "SPEC-0002": ["SPEC-0001"] } })).rejects.toThrow(/cycle/);
+    await expect(new ArtifactRepository(root).readPlan("PLAN-0001")).resolves.toBeNull();
+  });
+
+  it("reports a declared dependency on an unknown spec as a validation error", async () => {
+    const root = await projectWithTwoSpecs("tools-dependencies-validation");
+    const repository = new ArtifactRepository(root);
+    await repository.writePlan({
+      frontmatter: { id: "PLAN-0001", title: "Plan", status: "draft", version: 1, related_specs: ["SPEC-0001", "SPEC-0002"], related_decisions: [], blocked_by: [], task_dependencies: { "SPEC-0001": [], "SPEC-0002": ["SPEC-0009"] }, createdAt: now, updatedAt: now },
+      body: ["# Plan", "", "## Architecture", "", "Minimal.", "", "## Dependencies", "", "- Node", "", "## Task Dependencies", "", "- SPEC-0001: independent", "", "## Risk Register", "", "- Drift", "", "## Test Strategy", "", "Run tests.", "", "## Spec Coverage", "", "- SPEC-0001", "", "- SPEC-0002", ""].join("\n")
+    });
+
+    const validation = await hf_validate_plan({ targetDir: root, planId: "PLAN-0001" });
+
+    expect(validation.ok).toBe(false);
+    expect(validation.errors.join("\n")).toContain("SPEC-0009");
+  });
 });
+
+async function projectWithTwoSpecs(name: string): Promise<string> {
+  const root = await projectWithSpec(name);
+  const repository = new ArtifactRepository(root);
+  const second: SpecFrontmatter = { id: "SPEC-0002", title: "Select tasks", type: "feature", status: "confirmed", source: "prd.md#requirements", related_questions: [], related_decisions: [], acceptance_criteria: ["Tasks are selected."], edge_cases: [] };
+  await repository.writeSpec({ frontmatter: second, body: "# Select tasks\n" });
+  return root;
+}
 
 async function projectWithSpec(name: string, blockingQuestion = false): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), `hyperflow-${name}-`));

@@ -2,7 +2,7 @@
 name: api-contract-designer
 description: Defines API contracts in the repository's native format for each system boundary
 version: 1.0.0
-status: v1.0-target
+status: released
 ---
 
 ## Purpose

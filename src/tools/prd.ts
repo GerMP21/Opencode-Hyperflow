@@ -4,7 +4,7 @@ import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { detectStack, promptForStack, type StackDetection } from "../adapters/stack-detection.js";
 import { ArtifactRepository, atomicWriteFile, atomicWriteJson, type MarkdownArtifact } from "../core/artifacts/index.js";
 import { DecisionFrontmatterSchema, QuestionFrontmatterSchema, SpecFrontmatterSchema, type DecisionFrontmatter, type QuestionFrontmatter, type SpecFrontmatter } from "../core/schemas/index.js";
-import { describeWorkspaceBoundary, findRepositoryContainingPath, loadWorkspace } from "../core/workspace.js";
+import { describeWorkspaceBoundary, findRepositoryByName, findRepositoryContainingPath, loadWorkspace } from "../core/workspace.js";
 
 export interface PrdSection {
   id: string;
@@ -84,6 +84,8 @@ export interface AtomicSpecInput {
   edgeCases?: string[];
   relatedQuestions?: string[];
   relatedDecisions?: string[];
+  /** Registered repository this spec belongs to; the primary when absent. */
+  repo?: string;
   body?: string;
 }
 
@@ -281,7 +283,14 @@ export async function hf_atomize_prd(options: AtomizePrdOptions): Promise<Atomiz
 }
 
 export async function hf_write_atomic_spec(input: AtomicSpecInput): Promise<WrittenArtifact> {
-  const repository = new ArtifactRepository(resolve(input.targetDir));
+  const root = resolve(input.targetDir);
+  const repository = new ArtifactRepository(root);
+  if (input.repo !== undefined) {
+    const workspace = await loadWorkspace(root);
+    if (findRepositoryByName(workspace, input.repo) === undefined) {
+      throw new Error(`Unknown repository "${input.repo}". Registered repositories: ${workspace.repositories.map((entry) => entry.name).join(", ")}.`);
+    }
+  }
   const id = await repository.allocateId("spec");
   const frontmatter: SpecFrontmatter = SpecFrontmatterSchema.parse({
     id,
@@ -292,10 +301,11 @@ export async function hf_write_atomic_spec(input: AtomicSpecInput): Promise<Writ
     related_questions: input.relatedQuestions ?? [],
     related_decisions: input.relatedDecisions ?? [],
     acceptance_criteria: input.acceptanceCriteria ?? [],
-    edge_cases: input.edgeCases ?? []
+    edge_cases: input.edgeCases ?? [],
+    ...(input.repo === undefined ? {} : { repo: input.repo })
   });
   const artifact = await repository.writeSpec({ frontmatter, body: input.body ?? defaultSpecBody(frontmatter) });
-  return written(resolve(input.targetDir), "specs", artifact.frontmatter.id, artifact.frontmatter.title, artifact.frontmatter.source);
+  return written(root, "specs", artifact.frontmatter.id, artifact.frontmatter.title, artifact.frontmatter.source);
 }
 
 export async function hf_write_atomic_question(input: AtomicQuestionInput): Promise<WrittenArtifact> {

@@ -2,7 +2,7 @@
 name: secure-code-review
 description: Performs a read-only security review and records findings for the security gate
 version: 1.0.0
-status: v1.0-target
+status: released
 ---
 
 ## Purpose

@@ -1,9 +1,9 @@
 # Architecture
 
 > **Status: TARGET — HyperFlow v1.0 on OpenCode 2.**
-> This page describes the architecture HyperFlow will have once the change `v1-parity-opencode-2` is implemented.
-> It is written ahead of the code. The **Current shipped state** section at the end of this page states what the released package does today and where the gap is.
-> Plan of record: `openspec/changes/v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
+> This page describes the architecture shipped in package version `0.1.0`.
+> The **Current shipped state** section at the end states what the package ships today.
+> Change record: `openspec/changes/archive/2026-11-24-v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
 
 HyperFlow is a structured workflow system for software change. It turns a PRD or a bug report into specs, questions, decisions, a plan, a task graph, tests, code, verification evidence, and release artifacts — and it refuses to let a project skip a step.
 
@@ -73,7 +73,6 @@ The host supplies the session API; the plugin drives it. A run with no session d
 
 ## Layering and the host seam
 
-**Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
 `src/plugin/` is the only layer permitted to import `@opencode/plugin`. Everything below it is a pure function of `(options, resolved project root)` and knows nothing about sessions, hooks, or host schemas.
 
@@ -97,7 +96,6 @@ The rule is enforced, not aspirational: a repository check fails the build when 
 
 ## Target directory layout
 
-**Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
 ```
 src/
@@ -128,7 +126,6 @@ Deleted by the same change: `src/templates/` (never shipped, entirely stubbed), 
 
 ## Command execution, end to end
 
-**Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
 A command is not a markdown file the model interprets. It is a registered host command whose `execute` runs TypeScript before the model sees anything.
 
@@ -167,7 +164,6 @@ The boundary is honest: the model still has the host's own edit and bash tools o
 
 ## Tool registry model
 
-**Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
 All tools live in one table. Adding a source file does not add a tool; adding a registry entry does.
 
@@ -237,7 +233,6 @@ Every one of the 21 phases is reachable, including `SHIP_READY` and `HANDOFF_REA
 
 ## Target `.hyperflow/` tree
 
-**Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
 ```
 .hyperflow/
@@ -281,7 +276,6 @@ Every directory in this tree is registered in the installer's directory list and
 
 ## Host domains the plugin uses
 
-**Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
 | Domain | What HyperFlow does with it | Why |
 |---|---|---|
@@ -315,7 +309,6 @@ Phase-scoped path rules narrow this further: PRD ingestion, spec, and planning p
 
 ## Multi-repository workspaces
 
-**Not yet shipped.** Target behaviour; see [Current shipped state](#current-shipped-state).
 
 Multi-repo is one project, one `.hyperflow/`, one task graph — not one workflow tree per repository with a federation layer.
 
@@ -357,20 +350,19 @@ Three generated diagrams sit beside this page; `scripts/diagrams/gen_hyperflow_s
 
 ## Current shipped state
 
-The released package is a V1-era library and installer. It contains a sound deterministic core, but almost none of it is reachable from an OpenCode 2 session.
+The package ships the v1.0 feature set as version `0.1.0` on OpenCode 2. The `1.0.0` release is cut when the release gate passes.
 
-| Area | Released today | Target (v1.0) |
-|---|---|---|
-| Plugin loading | `src/index.ts` exports a type and re-exports tools and schemas; no plugin factory, so the registered package exposes zero hooks | `Plugin.define({ id: "hyperflow", setup })` registers tools, commands, skills, and hooks on load |
-| Host SDK | `@opencode-ai/plugin` (V1); the 7 files under `src/assets/opencode/plugins/` use the V1 signature and V1 hook names, which OpenCode 2 does not load | `@opencode/plugin` 2.x only; the V1 asset stubs are deleted |
-| Host seam | No seam — V1 wrappers import the package by name from the asset tree | `src/plugin/` is the only layer that imports the host SDK |
-| Tools | 37 wrapper files copied rather than compiled; 20 call real functions with wrong argument shapes or read fields that do not exist; none were type-checked | One 36-entry registry, arguments declared once in zod, a contract test per entry |
-| Commands | 14 command modules; commands such as `tasks`, `testmap`, `spec`, `load-prd`, and `clarify` write `state.phase` directly; `verify` fabricates a kernel result | 21 commands, registered programmatically, kernel preflight before any model turn |
-| Phase authority | The kernel exists (`src/core/workflow/`) and is called by one test; six of 21 phases are never assigned by any code path, including `SHIP_READY` and `HANDOFF_READY` | The kernel is the only writer; every phase reachable; illegal transitions refused |
-| Asset trees | Two trees: `src/assets/` (shipped) and `src/templates/` (never shipped, every file a stub, with a passing test asserting the stub markers) | One tree; `src/templates/` deleted; the inventory test fails on any scaffold marker |
-| Agents and skills | 11 agents and 16 skills shipped as copied files; commands are installed markdown | 16 agents installed as files; 34 PRD skills plus 3 extensions packaged; commands packaged |
-| State | Single-repository `state.json` at schema v1 | Schema v2 with a workspace manifest; `.hyperflow/` remains the single source of truth |
-| Gates | Gate statuses are recorded, but the file shape carries no threshold, so coverage cannot be compared against 80 | 16 gates evaluated with required-ness, optional threshold/maximum, and `setup-required` distinct from `failed` |
+| Area | Shipped today |
+|---|---|
+| Plugin loading | `Plugin.define({ id: "hyperflow", setup })` registers the tool registry, 21 commands, 37 skills, and the session/tool hooks; teardown releases every registration. |
+| Host SDK | `@opencode/plugin` 2.x only; `src/plugin/` is the only layer that imports it; the V1 asset stubs are gone. |
+| Tools | One registry of 43 entries under the `hyperflow` namespace; arguments declared once in zod; a contract test exercises every entry. |
+| Commands | 21 registered programmatically; each has a packaged prompt body, a kernel preflight, a declared phase set, and an owning agent; the plugin switches to that agent after preflight. |
+| Phase authority | The kernel is the only writer of `state.phase`; all 21 phases are reachable; illegal transitions are refused and audited. |
+| Agents and skills | 16 agents installed as files under `.opencode/agents/`; 37 skills and 21 command bodies registered from packaged content; nothing else is copied. |
+| State | Schema v1 (`state.json`, `tasks.json`, `test-map.json`, `quality-gates.json`, `quality-report.json`); multi-repo data lives in the v1 `.hyperflow/workspace.json` manifest, not in state. |
+| Gates | All 16 gates plus the optional browser gate, with required-ness, threshold/maximum, per-gate duration and evidence, and setup-required distinct from failed. |
+| Execution | `/hf-loop` supports the one-task default, `--serial [N]`, and `--parallel N`; workers are host-owned sessions; the scheduler verifies each worker before advancing. |
 
 ## See also
 

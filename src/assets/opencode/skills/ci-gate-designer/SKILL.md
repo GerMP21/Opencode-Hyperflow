@@ -2,7 +2,7 @@
 name: ci-gate-designer
 description: Derives CI quality gates from the detected stack and the project's own gate configuration
 version: 1.0.0
-status: v1.0-target
+status: released
 ---
 
 ## Purpose

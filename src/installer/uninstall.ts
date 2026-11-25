@@ -1,10 +1,12 @@
-import { readdir, readFile, rm, rmdir, stat } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { readdir, readFile, rm, rmdir, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { homedir } from "node:os";
 
+import { createBackup } from "../core/artifacts/index.js";
+import { isManagedBackup } from "../core/artifacts/backup.js";
 import { managedVersion } from "./conflict-policy.js";
 import { AGENT_MODELS_PATH, readAgentModelRecord } from "./agent-models.js";
-import { inspectAgentModels, planAgentModels, planPluginRemoval, writeAgentModels, writePluginRemoval } from "./config-merge.js";
+import { inspectAgentModels, planAgentModels, planEmptyAgentsRemoval, planPluginRemoval, writeAgentModels, writePluginRemoval } from "./config-merge.js";
 import { composeModelReference } from "./presets.js";
 import { renderPluginEntryAsset, renderPluginManifestAsset, renderTemplateAssets } from "./template-renderer.js";
 
@@ -54,15 +56,20 @@ export async function uninstall(options: UninstallOptions = {}): Promise<Uninsta
       await renderPluginEntryAsset(),
     ];
 
+    // Plan and back up the configuration before removing anything: a failed
+    // backup refuses the uninstall instead of editing the file unprotected.
+    const configPlan = await planPluginRemoval(target);
+    if (configPlan.changed && configPlan.configPath !== null && configPlan.before !== null) {
+      await createBackup(configPlan.configPath);
+    }
+
     for (const asset of assets) {
       const targetPath = join(target, asset.path);
       try {
-        const action = await removeAsset(targetPath, keepBackups);
+        const action = await removeAsset(targetPath);
         if (action === "removed") {
           result.filesRemoved += 1;
           result.removedPaths.push(asset.path);
-        } else if (action === "backup-kept") {
-          result.backupsKept += 1;
         } else if (action === "preserved") {
           result.preservedPaths.push(asset.path);
         }
@@ -76,12 +83,13 @@ export async function uninstall(options: UninstallOptions = {}): Promise<Uninsta
     }
 
     if (!keepBackups) {
-      result.filesRemoved += await removeBackupsFor(target, assets.map((asset) => asset.path));
+      result.filesRemoved += await removeBackupsFor(target, backupPaths(target, assets, configPlan.configPath));
+    } else {
+      result.backupsKept = await countBackupsFor(target, backupPaths(target, assets, configPlan.configPath));
     }
 
     await pruneEmptyDirectories(target);
 
-    const configPlan = await planPluginRemoval(target);
     if (configPlan.changed) {
       await writePluginRemoval(configPlan);
       result.configRemoved = configPlan.removed;
@@ -107,6 +115,18 @@ export async function uninstall(options: UninstallOptions = {}): Promise<Uninsta
       result.removedPaths.push(AGENT_MODELS_PATH);
     }
 
+    // Removing the model entries can leave `"agents": {}` behind. Remove the
+    // empty object while preserving the rest of the file's formatting.
+    if (configPlan.configPath !== null) {
+      const text = await readFile(configPlan.configPath, "utf8").catch(() => null);
+      if (text !== null) {
+        const pruned = planEmptyAgentsRemoval(text);
+        if (pruned.changed) {
+          await writeFile(configPlan.configPath, pruned.after, "utf8");
+        }
+      }
+    }
+
     result.ok = result.errors.length === 0;
     return result;
   } catch (error) {
@@ -116,14 +136,9 @@ export async function uninstall(options: UninstallOptions = {}): Promise<Uninsta
   }
 }
 
-async function removeAsset(targetPath: string, keepBackups: boolean): Promise<"removed" | "backup-kept" | "not-found" | "preserved"> {
+async function removeAsset(targetPath: string): Promise<"removed" | "not-found" | "preserved"> {
   if (!(await fileExists(targetPath))) {
     return "not-found";
-  }
-
-  const filename = basename(targetPath);
-  if (isBackupFile(filename) && keepBackups) {
-    return "backup-kept";
   }
 
   const content = await stat(targetPath);
@@ -144,17 +159,39 @@ async function removeAsset(targetPath: string, keepBackups: boolean): Promise<"r
 async function removeBackupsFor(target: string, paths: readonly string[]): Promise<number> {
   let removed = 0;
   for (const path of paths) {
-    const directory = join(target, dirname(path));
-    const prefix = `${basename(path)}.backup.`;
-    const entries = await readdir(directory).catch(() => []);
-    for (const entry of entries) {
-      if (entry.startsWith(prefix) && isBackupFile(entry)) {
-        await rm(join(directory, entry), { force: true });
-        removed += 1;
-      }
+    for (const candidate of await managedBackupsFor(target, path)) {
+      await rm(candidate, { force: true });
+      removed += 1;
     }
   }
   return removed;
+}
+
+async function countBackupsFor(target: string, paths: readonly string[]): Promise<number> {
+  let kept = 0;
+  for (const path of paths) {
+    kept += (await managedBackupsFor(target, path)).length;
+  }
+  return kept;
+}
+
+/** Managed backups of one installed path, in its own directory. */
+async function managedBackupsFor(target: string, path: string): Promise<string[]> {
+  const directory = join(target, dirname(path));
+  const prefix = `${basename(path)}.`;
+  const entries = await readdir(directory).catch(() => []);
+  return entries
+    .filter((entry) => entry.startsWith(prefix))
+    .map((entry) => join(directory, entry))
+    .filter((candidate) => isManagedBackup(candidate));
+}
+
+/** Every path whose backups the installer may have created. */
+function backupPaths(target: string, assets: ReadonlyArray<{ path: string }>, configPath: string | null): string[] {
+  return [
+    ...assets.map((asset) => asset.path),
+    ...(configPath === null ? [] : [relative(target, configPath)])
+  ];
 }
 
 async function pruneEmptyDirectories(target: string): Promise<void> {
@@ -187,10 +224,6 @@ async function removeIfEmptyTree(directory: string): Promise<boolean> {
 function normalizeTarget(target: string): string {
   const resolved = resolve(target);
   return basename(resolved) === ".opencode" ? dirname(resolved) : resolved;
-}
-
-export function isBackupFile(filename: string): boolean {
-  return /\.backup\.\d{8}-\d{6}$/.test(filename);
 }
 
 function getLocalTarget(): string {

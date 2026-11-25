@@ -2,7 +2,7 @@
 name: dependency-mapper
 description: Maps internal and external dependencies into blocked and parallelizable task groups
 version: 1.0.0
-status: v1.0-target
+status: released
 ---
 
 ## Purpose

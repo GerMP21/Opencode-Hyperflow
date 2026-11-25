@@ -2,7 +2,7 @@
 name: fuzz-harness-writer
 description: Builds bounded fuzz harnesses that execute generated inputs and replay from a recorded seed
 version: 1.0.0
-status: v1.0-target
+status: released
 ---
 
 ## Purpose

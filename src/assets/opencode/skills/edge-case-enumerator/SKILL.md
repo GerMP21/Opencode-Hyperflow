@@ -2,7 +2,7 @@
 name: edge-case-enumerator
 description: Enumerates concrete failure modes and boundary conditions for each spec
 version: 1.0.0
-status: v1.0-target
+status: released
 ---
 
 ## Purpose

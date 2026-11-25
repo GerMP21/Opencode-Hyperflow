@@ -296,6 +296,20 @@ export async function writePluginRemoval(plan: PluginRemovalPlan): Promise<void>
   await writeFile(plan.configPath, plan.after, "utf8");
 }
 
+/**
+ * Removes an `"agents": {}` property left behind after the model entries are
+ * deleted. The rest of the file keeps its formatting.
+ */
+export function planEmptyAgentsRemoval(text: string): { after: string; changed: boolean } {
+  const root = scanRootObject(text);
+  if (root === null) return { after: text, changed: false };
+  const property = root.properties.find(
+    (candidate) => candidate.key === "agents" && /^\{\s*\}$/.test(text.slice(candidate.valueStart, candidate.valueEnd))
+  );
+  if (property === undefined) return { after: text, changed: false };
+  return { after: applyEdits(text, [removePropertyEdit(root, property)]), changed: true };
+}
+
 export function planRemovalText(text: string): { after: string; removed: number; changed: boolean } {
   const root = scanRootObject(text);
   if (root === null) {

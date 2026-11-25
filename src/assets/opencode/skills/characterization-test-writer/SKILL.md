@@ -2,7 +2,7 @@
 name: characterization-test-writer
 description: Captures current intended behavior in tests that gate the refactor workflow
 version: 1.0.0
-status: v1.0-target
+status: released
 ---
 
 ## Purpose

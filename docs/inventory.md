@@ -3,7 +3,7 @@
 > **Status: TARGET — HyperFlow v1.0 on OpenCode 2.**
 > This page describes the shipped inventory: HyperFlow v1.0 on OpenCode 2, as implemented by the change `v1-parity-opencode-2`.
 > The **Current shipped state** section at the end of this page states exactly what the package ships today.
-> Change record: `openspec/changes/v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
+> Change record: `openspec/changes/archive/2026-11-24-v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
 
 ## What this page is
 
@@ -106,7 +106,7 @@ Packaged with the plugin and registered from packaged content. The PRD names 34 
 
 ## Tools (42)
 
-One registry table, registered with the host under a single namespace: the PRD's 36 tools plus six declared additions (three task-lifecycle tools, the aggregate verification path, the security audit and the BDD writer). The arguments and the result shape of each entry are declared once and checked against the implementation.
+One registry table, registered with the host under a single namespace: the PRD's 36 tools plus seven declared additions (three task-lifecycle tools, the approval request, the aggregate verification path, the security audit and the BDD writer). The arguments and the result shape of each entry are declared once and checked against the implementation.
 
 See [docs/tools.md](tools.md) for the per-tool contract.
 
@@ -127,7 +127,7 @@ The package ships the inventory described above. This table states what is insta
 | Agents | 16 installed as files under `.opencode/agents/` |
 | Command prompt bodies | 21 packaged with the plugin and registered by it; never copied into the project |
 | Skills | 37 packaged with the plugin and registered from packaged content; never copied |
-| Tools | 42 registry entries with declared arguments and stable results; never copied |
+| Tools | 43 registry entries with declared arguments and stable results; never copied |
 | Registry | One table; a file added to the source tree does not become a tool |
 | Installed structure | The installer writes the 16 agent files, the full `.hyperflow/` artifact tree, and the plugin directory `.opencode/plugins/hyperflow/` holding the manifest `package.json` and the entry point `index.js` the host loads; it creates no `.opencode/commands/`, `.opencode/skills/`, or `.opencode/tools/` |
 

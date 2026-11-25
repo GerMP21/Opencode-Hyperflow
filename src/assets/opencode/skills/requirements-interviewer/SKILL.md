@@ -2,7 +2,7 @@
 name: requirements-interviewer
 description: Generates blocking clarification questions and records answers as decisions
 version: 1.0.0
-status: v1.0-target
+status: released
 ---
 
 ## Purpose

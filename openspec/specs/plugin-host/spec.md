@@ -29,15 +29,33 @@ Every tool the plugin exposes SHALL be an entry in one registry and SHALL be reg
 - **THEN** plugin load fails with a diagnostic naming the duplicated entry rather than registering one of them arbitrarily
 
 ### Requirement: Commands registered programmatically
-All HyperFlow slash commands SHALL be registered with the host at plugin load, each with a stable name, a description, and an owning agent, and MUST NOT require command files to be installed into the project.
+
+All HyperFlow slash commands SHALL be registered with the host at plugin load, each with a stable name, a description, and an owning agent, and MUST NOT require command files to be installed into the project. After preflight passes, the plugin SHALL switch the session to the owning agent before sending the packaged prompt body. A command whose owning agent is missing MUST fail registration rather than run under an arbitrary agent.
 
 #### Scenario: Project has no command files
+
 - **WHEN** the plugin is loaded in a project that contains no installed HyperFlow command files
 - **THEN** all 21 `/hf-*` commands are available in the host command surface
 
 #### Scenario: Command prompt source
+
 - **WHEN** a registered command is invoked
 - **THEN** its prompt body comes from content packaged with the plugin, not from a file in the user's project
+
+#### Scenario: Command runs as its owning agent
+
+- **WHEN** a command with a declared agent passes preflight
+- **THEN** the session is switched to that agent before the prompt body is delivered
+
+#### Scenario: Missing owning agent
+
+- **WHEN** a command's declared agent is not installed
+- **THEN** registration fails with the command and the missing agent named
+
+#### Scenario: Worker session names its agent
+
+- **WHEN** `/hf-loop --serial` or `--parallel` opens a child session for a task
+- **THEN** the session is created with the implementation agent and the task working directory
 
 ### Requirement: Skills registered from packaged content
 The plugin SHALL register its skills from content packaged with the package, so that a project gains the skill set without copying skill directories, and every registered skill MUST resolve to exactly one packaged definition.
@@ -115,3 +133,17 @@ Installation SHALL record the plugin as a directory entry under the `plugins` co
 #### Scenario: Upgrade from a legacy entry
 - **WHEN** the project already carries a legacy `plugin` entry for HyperFlow
 - **THEN** the plugin is loaded once, the configuration gains no duplicate entry, and doctor reports a single registration
+
+### Requirement: The registered plugin directory resolves its package
+
+A registered plugin directory SHALL be able to import the implementation package it re-exports. The host loads the directory, not the package, so an entry that cannot resolve `opencode-hyperflow` MUST be treated as an installation failure rather than a registered plugin.
+
+#### Scenario: Entry imports
+
+- **WHEN** the host loads `.opencode/plugins/hyperflow/index.js`
+- **THEN** it resolves `opencode-hyperflow`, imports the plugin definition, and registers the tools, commands, skills, and hooks
+
+#### Scenario: Entry cannot resolve
+
+- **WHEN** the package is absent from the project
+- **THEN** the install is reported as failed and the user is told to add the dependency, instead of the host silently exposing no hooks

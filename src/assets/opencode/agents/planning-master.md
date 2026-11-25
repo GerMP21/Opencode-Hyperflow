@@ -4,7 +4,8 @@ description: Specialized agent for creating technical plans from specifications.
 mode: subagent
 temperature: 0.3
 permission:
-  edit: allow
+  bash: ask
+  edit: ask
   read: allow
   glob: allow
   grep: allow

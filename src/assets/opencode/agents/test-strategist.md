@@ -4,10 +4,10 @@ description: Specialized agent for designing test strategies and selecting appro
 mode: subagent
 temperature: 0.3
 permission:
-  edit: allow
+  edit: ask
   read: allow
   glob: allow
-  bash: allow
+  bash: ask
 version: 1.0.0
 status: released
 ---

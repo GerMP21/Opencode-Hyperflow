@@ -16,7 +16,7 @@ export async function runTasksCommand(options: { target: string; json?: boolean 
   return {
     ok: transition.ok,
     command: "hf-tasks" as const,
-    tasks: { version: 1, tasks: tasks.tasks, blocked: [], completed: [] },
+    tasks: { version: 1, tasks: tasks.tasks, blocked: [], completed: [], dependenciesDeclared: true },
     result: tasks,
     blockers: transition.blockers,
     kernel: { phaseAfter: transition.phaseAfter, state: transition.state }

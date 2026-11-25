@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { buildToolRegistry } from "../../src/plugin/tool-registry.js";
-import { loadCommandPromptBodies, packagedCommandsDirectory } from "../../src/plugin/command-registry.js";
+import { buildCommandRegistryWithPrompts, loadCommandPromptBodies, packagedCommandsDirectory } from "../../src/plugin/command-registry.js";
+import { validateAgentPosture } from "../../src/installer/agent-posture.js";
 import { loadSkillDefinitions, packagedSkillsDirectory } from "../../src/plugin/skill-registry.js";
 
 /**
@@ -225,7 +226,7 @@ describe("shipped asset inventory", () => {
 
   it("exposes the tool surface through the registry", () => {
     const registry = buildToolRegistry();
-    expect(registry.length).toBe(42);
+    expect(registry.length).toBe(43);
     for (const tool of registry) {
       expect(tool.name, "tool names are namespaced by prefix").toMatch(/^hf_/);
     }
@@ -261,6 +262,41 @@ describe("packaged content resolves from the package", () => {
       expect(skill.description.length).toBeGreaterThan(0);
       expect(skill.content.startsWith("---\n"), `${skill.name} carries frontmatter`).toBe(true);
       expect(skill.content).toContain(`name: ${skill.name}`);
+    }
+  });
+
+  it("keeps every agent within the documented posture", async () => {
+    const directory = join(ASSETS, "agents");
+    const files = (await readdir(directory)).filter((entry) => entry.endsWith(".md"));
+    const assets = await Promise.all(
+      files.map(async (entry) => ({ path: entry, content: await readFile(join(directory, entry), "utf8") }))
+    );
+
+    expect(files).toHaveLength(16);
+    expect(validateAgentPosture(assets)).toEqual([]);
+  });
+
+  it("binds every command to the agent the docs and the registry name", async () => {
+    const entries = await buildCommandRegistryWithPrompts();
+
+    const agentsDoc = await readFile(join(process.cwd(), "docs", "agents.md"), "utf8");
+    const detailed = new Map<string, string>();
+    for (const match of agentsDoc.matchAll(/^\| `(\/hf-[a-z-]+)` \| `([a-z-]+)` \|/gm)) {
+      if (match[1] !== undefined && match[2] !== undefined) detailed.set(match[1].slice(1), match[2]);
+    }
+    expect(detailed.size, "docs/agents.md binds all 21 commands").toBe(21);
+
+    const commandsDoc = await readFile(join(process.cwd(), "docs", "commands.md"), "utf8");
+    const quick = new Map<string, string>();
+    for (const match of commandsDoc.matchAll(/^\| `(\/hf-[a-z-]+)` \| `?([a-z-]+)`? \|/gm)) {
+      if (match[1] !== undefined && match[2] !== undefined) quick.set(match[1].slice(1), match[2]);
+    }
+    expect(quick.size, "docs/commands.md binds all 21 commands").toBe(21);
+
+    for (const entry of entries) {
+      expect(entry.agent, `${entry.name} has an agent`).toBeTruthy();
+      expect(entry.agent, `${entry.name} matches docs/agents.md`).toBe(detailed.get(entry.name));
+      expect(entry.agent, `${entry.name} matches docs/commands.md`).toBe(quick.get(entry.name));
     }
   });
 });

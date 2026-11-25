@@ -26,14 +26,6 @@ export interface WriteStateOptions {
   currentTaskId?: string | null | undefined;
   activePlanId?: string | null | undefined;
   stackStatus?: State["project"]["stackStatus"] | null | undefined;
-  approvals?:
-    | {
-        specsApproved?: boolean | undefined;
-        planApproved?: boolean | undefined;
-        dependenciesApproved?: string[] | undefined;
-      }
-    | null
-    | undefined;
 }
 
 export interface WriteStateResult {
@@ -43,10 +35,13 @@ export interface WriteStateResult {
   refused?: string;
 }
 
+/** The statuses a direct task edit may set. Completion and skipping are not editable here. */
+export type UpdatableTaskStatus = "pending" | "in_progress" | "blocked" | "failed";
+
 export interface UpdateTaskOptions {
   targetDir: string;
   taskId: string;
-  status: Task["status"];
+  status: UpdatableTaskStatus;
   note?: string | null;
 }
 
@@ -56,6 +51,8 @@ export interface UpdateTaskResult {
   path: string;
   error?: string;
 }
+
+const UPDATABLE_TASK_STATUSES = new Set<string>(["pending", "in_progress", "blocked", "failed"]);
 
 export async function hf_read_state(options: ReadStateOptions): Promise<ReadStateResult> {
   const repository = new ArtifactRepository(options.targetDir);
@@ -92,13 +89,6 @@ export async function hf_write_state(options: WriteStateOptions & { phase?: unkn
     };
   }
 
-  const approvals = { ...current.approvals };
-  if (options.approvals?.specsApproved !== undefined) approvals.specsApproved = options.approvals.specsApproved;
-  if (options.approvals?.planApproved !== undefined) approvals.planApproved = options.approvals.planApproved;
-  if (options.approvals?.dependenciesApproved !== undefined) {
-    approvals.dependenciesApproved = options.approvals.dependenciesApproved;
-  }
-
   const next: State = {
     ...current,
     currentTaskId: options.currentTaskId === undefined ? current.currentTaskId : options.currentTaskId,
@@ -108,7 +98,6 @@ export async function hf_write_state(options: WriteStateOptions & { phase?: unkn
       stackStatus:
         options.stackStatus === undefined || options.stackStatus === null ? current.project.stackStatus : options.stackStatus,
     },
-    approvals,
     updatedAt: new Date().toISOString(),
   };
 
@@ -129,6 +118,18 @@ export async function hf_update_task(options: UpdateTaskOptions): Promise<Update
   }
 
   const previous = tasks.tasks[index]!;
+  const requestedStatus: string = options.status;
+  if (!UPDATABLE_TASK_STATUSES.has(requestedStatus)) {
+    const terminal = requestedStatus === "passed" || requestedStatus === "completed" || requestedStatus === "skipped";
+    return {
+      ok: false,
+      task: previous,
+      path: repository.hyperflowDir,
+      error: terminal
+        ? `${requestedStatus} cannot be written through hf_update_task. Call hf_complete_task with recorded evidence to finish a task.`
+        : `Unknown task status "${requestedStatus}". hf_update_task accepts pending, in_progress, blocked, or failed.`
+    };
+  }
   const updated: Task = { ...previous, status: options.status };
   const nextTasks = tasks.tasks.map((task, position) => (position === index ? updated : task));
   const next: TasksFile = {

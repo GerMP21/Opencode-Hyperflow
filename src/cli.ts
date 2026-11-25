@@ -8,6 +8,7 @@ import { installHyperflow, type InstallHyperflowResult } from "./installer/insta
 import { uninstall } from "./installer/uninstall.js";
 import { writeDoctorText } from "./cli/commands/doctor.js";
 import { COMMANDS, parseArguments, type Options } from "./cli/parse.js";
+import { runApprovalsCli } from "./cli/commands/approvals.js";
 import { runExportCli } from "./cli/commands/export.js";
 import { runInitCli } from "./cli/commands/init.js";
 import { runMetricsCli } from "./cli/commands/metrics.js";
@@ -45,16 +46,22 @@ Commands:
   status       Report the current phase, active plan, current task, blockers,
                next action and installation health
   export       Write a portable JSON bundle of the workflow artifacts
+  metrics      Collect the local workflow metrics and optionally render the report
+  approvals    Approve or reject a pending approval: approvals approve|reject <id>
 
 Options:
   --target <path>       Project directory to operate on (default: current directory)
   --output <path>       Destination file for export (default: a sibling of the project)
-  --global              Use ~/.config/opencode as the target for install/uninstall
+  -g, --global          Use ~/.config/opencode as the target for install/uninstall
   --dry-run             Report every path that would change, and write nothing
   --force               Overwrite user-modified managed files, keeping a backup
   --minimal             Install required assets only; skip optional skill content
   --preset <name>       Model preset for installed agents (default: opencode-go)
+  --allow-unresolved    Finish an install even when the plugin directory cannot
+                        resolve opencode-hyperflow; doctor keeps failing until fixed
   --remove-backups      Delete retained backup files during uninstall
+  --reason <text>       Reason recorded when approving or rejecting an approval
+  --html                With metrics, also render the static HTML report
   --json                Emit machine-readable JSON
   -h, --help            Show this help
 
@@ -72,6 +79,7 @@ Examples:
   npx opencode-hyperflow init
   npx opencode-hyperflow status
   npx opencode-hyperflow export --output ../handoff.json
+  npx opencode-hyperflow approvals approve APR-abc123
   npx opencode-hyperflow uninstall --remove-backups
 `);
 }
@@ -94,6 +102,7 @@ async function runInstallCommand(options: Options): Promise<number> {
     ...(options.force === true ? { force: true } : {}),
     ...(options["dry-run"] === true ? { dryRun: true } : {}),
     ...(options.minimal === true ? { minimal: true } : {}),
+    ...(options["allow-unresolved"] === true ? { allowUnresolved: true } : {}),
     ...(typeof options.preset === "string" ? { preset: options.preset } : {}),
   });
 
@@ -132,15 +141,29 @@ function printInstallResult(result: InstallHyperflowResult, dryRun: boolean): vo
   for (const conflict of result.conflicts) {
     error(`Conflict at ${conflict.path}: ${conflict.reason ?? "user file"} (use --force to overwrite)`);
   }
+  for (const message of result.warnings) {
+    warn(message);
+  }
   for (const message of result.errors) {
     error(message);
   }
+  if (result.partial === true) {
+    warn("The install could not be rolled back cleanly. Written paths:");
+    for (const path of result.writtenPaths ?? []) {
+      console.log(`  - ${path}`);
+    }
+    warn("Run `opencode-hyperflow doctor` to confirm the partial state before reinstalling.");
+  }
 
   console.log();
-  if (result.ok) {
-    ok(dryRun ? "Install plan is valid; nothing was written." : "HyperFlow installed.");
-  } else {
+  if (!result.ok) {
     error("Installation did not complete.");
+  } else if (dryRun && result.packageResolved === false) {
+    warn("Install plan is complete, but a real install would fail until the package is added.");
+  } else if (dryRun) {
+    ok("Install plan is valid; nothing was written.");
+  } else {
+    ok("HyperFlow installed.");
   }
   console.log();
   if (!dryRun && result.ok) {
@@ -273,6 +296,37 @@ async function runMetricsCommand(options: Options): Promise<number> {
   return runMetricsCli({ target: targetFrom(options), html: options.html === true, json: options.json === true });
 }
 
+async function runApprovalsCommand(options: Options, args: readonly string[]): Promise<number> {
+  const subcommand = args[1];
+  const approvalId = args[2];
+  if ((subcommand !== "approve" && subcommand !== "reject") || approvalId === undefined) {
+    error("Usage: npx opencode-hyperflow approvals approve|reject <id> [--target <path>] [--reason <text>]");
+    return 2;
+  }
+
+  const result = await runApprovalsCli({
+    target: targetFrom(options),
+    decision: subcommand,
+    approvalId,
+    ...(typeof options.reason === "string" ? { reason: options.reason } : {})
+  });
+
+  if (wantsJson(options)) {
+    console.log(JSON.stringify(result, null, 2));
+    return result.ok ? 0 : 1;
+  }
+
+  if (!result.ok) {
+    error(result.message);
+    return 1;
+  }
+  ok(result.message);
+  if (result.resources.length > 0) {
+    info(`Covered resources: ${result.resources.join(", ")}`);
+  }
+  return 0;
+}
+
 async function runExportCommand(options: Options): Promise<number> {
   const output = options.output;
   const result = await runExportCli({
@@ -300,10 +354,12 @@ async function runExportCommand(options: Options): Promise<number> {
 async function main(): Promise<void> {
   let command: string;
   let options: Options;
+  let args: string[];
   try {
     const parsed = parseArguments(process.argv.slice(2));
     command = parsed.command;
     options = parsed.options;
+    args = parsed.arguments;
   } catch (parseError) {
     console.error(parseError instanceof Error ? parseError.message : String(parseError));
     printHelp();
@@ -344,6 +400,9 @@ async function main(): Promise<void> {
       break;
     case "metrics":
       exitCode = await runMetricsCommand(options);
+      break;
+    case "approvals":
+      exitCode = await runApprovalsCommand(options, args);
       break;
     default:
       exitCode = 1;

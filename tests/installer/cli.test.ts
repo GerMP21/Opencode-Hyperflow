@@ -8,6 +8,7 @@ import { runExportCli } from "../../src/cli/commands/export.js";
 import { runInitCli } from "../../src/cli/commands/init.js";
 import { runStatusCli } from "../../src/cli/commands/status.js";
 import { installHyperflow } from "../../src/installer/install.js";
+import { provideResolvablePackage } from "../helpers/package-fixture.js";
 
 const tempRoots: string[] = [];
 
@@ -20,6 +21,7 @@ async function tempDirectory(prefix: string): Promise<string> {
 async function tempProject(name = "project"): Promise<string> {
   const root = await tempDirectory(`hyperflow-cli-${name}-`);
   await writeFile(join(root, "package.json"), JSON.stringify({ name: "fixture", devDependencies: { typescript: "^5.0.0" } }, null, 2), "utf8");
+  await provideResolvablePackage(root);
   return root;
 }
 

@@ -267,7 +267,9 @@ export const SpecFrontmatterSchema = z.object({
   related_questions: z.array(QuestionIdSchema),
   related_decisions: z.array(DecisionIdSchema),
   acceptance_criteria: z.array(z.string().min(1)),
-  edge_cases: z.array(z.string().min(1))
+  edge_cases: z.array(z.string().min(1)),
+  /** The registered repository this spec belongs to; the primary when absent. */
+  repo: z.string().min(1).optional()
 }).strict();
 export type SpecFrontmatter = z.infer<typeof SpecFrontmatterSchema>;
 
@@ -305,6 +307,11 @@ export const PlanFrontmatterSchema = z.object({
   blocked_by: z.array(QuestionIdSchema),
   /** The plan this one supersedes, so a re-plan keeps a readable chain. */
   supersedes: PlanIdSchema.nullable().optional(),
+  /**
+   * Declared task dependencies, keyed by spec id. An entry with an empty list
+   * declares independence; a missing map is "not declared", not "independent".
+   */
+  task_dependencies: z.record(SpecIdSchema, z.array(SpecIdSchema)).optional(),
   createdAt: isoDateTimeSchema,
   updatedAt: isoDateTimeSchema
 }).strict();
@@ -341,7 +348,13 @@ export const TasksFileSchema = z.object({
   version: z.literal(CURRENT_SCHEMA_VERSION),
   tasks: z.array(TaskSchema),
   blocked: z.array(TaskIdSchema),
-  completed: z.array(TaskIdSchema)
+  completed: z.array(TaskIdSchema),
+  /**
+   * True when the graph was generated from a plan that declared dependencies.
+   * A graph without this marker carries no dependency information, so the
+   * scheduler cannot treat its empty dependency lists as independence.
+   */
+  dependenciesDeclared: z.boolean().optional()
 }).strict();
 export type TasksFile = z.infer<typeof TasksFileSchema>;
 
