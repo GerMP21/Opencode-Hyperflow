@@ -20,3 +20,16 @@ export interface TestRunResult {
   refused?: boolean;
   reason?: string | null;
 }
+
+export interface ParsedFailures {
+  ok: boolean;
+  summary: string;
+  failures: string[];
+  command: string | null;
+  files: string[];
+  assertions: string[];
+  likelyRootCause: string | null;
+  suggestedNextAction: string | null;
+  setupRequired: boolean;
+  truncated: boolean;
+}

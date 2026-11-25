@@ -115,6 +115,25 @@ describe("telemetry capture", () => {
   });
 });
 
+describe("static report", () => {
+  it("shows the exclusion counts by reason", async () => {
+    const root = await fixture([]);
+    const { summary } = await hf_collect_metrics({ targetDir: root });
+
+    const html = renderHtmlReport({ ...summary, excluded: { total: 3, byReason: { unattributable: 1, unreadable: 1, unsupported: 1 } } });
+
+    expect(html).toContain("3 observation(s) excluded");
+    expect(html).toContain("unattributable 1");
+    expect(html).toContain("unsupported 1");
+  });
+
+  it("states that nothing was excluded when the store is clean", async () => {
+    const root = await fixture([]);
+    const { summary } = await hf_collect_metrics({ targetDir: root });
+    expect(renderHtmlReport(summary)).toContain("No observations were excluded.");
+  });
+});
+
 describe("telemetry aggregation", () => {
   it("answers the four questions and declares the measures it cannot derive", async () => {
     const root = await fixture(

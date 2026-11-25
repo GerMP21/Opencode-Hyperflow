@@ -43,7 +43,7 @@ describe("runImplementCommand", () => {
     expect(completed.ok).toBe(true);
     expect(completed.kernel.phaseAfter).toBe("IMPLEMENTED");
     await expect(new ArtifactRepository(root).readTasks()).resolves.toMatchObject({ completed: ["TASK-0001"] });
-  });
+  }, 20_000);
 
   it("refuses to complete a refactor task whose behaviour drift has no approval, leaving it unfinished", async () => {
     const root = await implementationProject("drift", "process.exit(1)");

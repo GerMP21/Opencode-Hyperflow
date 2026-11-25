@@ -6,14 +6,13 @@ import type { Plugin as PluginModule } from "@opencode/plugin";
 
 /** The host skill shape, derived from the plugin context so it cannot drift. */
 type HostContext = Parameters<PluginModule.Plugin["setup"]>[0];
-type HostSkillEditor = HostContext["skill"] extends {
+type HostSkillInfo = HostContext["skill"] extends {
   transform: (callback: (editor: infer Editor) => unknown) => unknown;
 }
   ? Editor extends { add(skill: infer Info): void }
     ? Info
     : never
   : never;
-type HostSkillInfo = HostSkillEditor;
 
 /**
  * The skill registry.

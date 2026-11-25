@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { workflowPhases, type WorkflowPhase } from "../../src/core/schemas/index.js";
 import {
   LEGAL_TRANSITIONS,
-  illegalPhaseTransitions,
   isLegalPhaseTransition,
   legalSourcesFor
 } from "../../src/core/schemas/transitions.js";
@@ -91,21 +90,4 @@ describe("legal transition table", () => {
     expect(isLegalPhaseTransition("BLOCKED", "VERIFIED")).toBe(true);
   });
 
-  it("derives the refused list from the table", () => {
-    const refused = illegalPhaseTransitions();
-    expect(refused).toContain("EMPTY -> HANDOFF_READY");
-    expect(refused).toContain("IMPLEMENTING -> SHIP_READY");
-    expect(refused).not.toContain("VERIFIED -> SHIP_READY");
-    expect(refused).toHaveLength(workflowPhases.length * (workflowPhases.length - 1) - countLegalNonIdentity());
-  });
 });
-
-function countLegalNonIdentity(): number {
-  let count = 0;
-  for (const target of workflowPhases) {
-    for (const source of legalSourcesFor(target)) {
-      if (source !== target) count += 1;
-    }
-  }
-  return count;
-}

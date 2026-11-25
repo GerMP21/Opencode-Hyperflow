@@ -54,16 +54,18 @@ Gate-changing and destructive inputs are explicit. `--approve` records a plan or
 
 A command that returns a failure says whether it refused at preflight or ran and failed; it never claims that nothing was run after its module executed.
 
+Approval follows content. If a project specification is added or changed after the spec and plan approvals were recorded, both approvals are cleared and `/hf-implement` reports them as missing until the specs are re-approved and the plan is re-approved or re-planned. A specification write is refused outside the PRD-ingestion and spec phases. A bugfix or refactor spec does not invalidate the project approvals.
+
 ## Command quick reference
 
 | Command | Owning agent | Entry phase | Exit phase | Key artifacts |
 |---|---|---|---|---|
-| `/hf-init` | hyper-conductor | `EMPTY` | `INITIALIZED`, then `STACK_UNKNOWN` or `STACK_SELECTED` | `.hyperflow/state.json`, `.hyperflow/quality-gates.json`, `.hyperflow/handoff.md` |
+| `/hf-init` | hyper-conductor | `EMPTY`, `INITIALIZED`, `STACK_UNKNOWN`, `STACK_SELECTED` | `INITIALIZED`, then `STACK_UNKNOWN` or `STACK_SELECTED` | `.hyperflow/state.json`, `.hyperflow/quality-gates.json`, `.hyperflow/handoff.md` |
 | `/hf-status` | hyper-conductor | any, including `BLOCKED` | unchanged | nothing (read-only); the CLI `status --metrics` reports the telemetry summary |
 | `/hf-reset` | hyper-conductor | any | previous phase, or `EMPTY` for full | removes transient logs, the current task, or the whole workflow tree |
-| `/hf-load-prd` | prd-ingestor | `INITIALIZED`, `STACK_UNKNOWN`, `STACK_SELECTED` | `PRD_CAPTURED` → `PRD_ATOMIZED` | `.hyperflow/prd/source.md`, `.hyperflow/prd/index.json`, `SPEC-*`, `Q-*`, `DEC-*` |
-| `/hf-spec` | spec-architect | `INITIALIZED`, `PRD_ATOMIZED` | `SPEC_DRAFTED`, or `SPEC_BLOCKED` | `SPEC-*`, `Q-*`, `DEC-*` |
-| `/hf-clarify` | product-interviewer | `STACK_UNKNOWN`, `PRD_ATOMIZED`, `SPEC_DRAFTED`, `SPEC_BLOCKED` | `STACK_SELECTED` or `SPEC_CONFIRMED` | `DEC-*`, updated `Q-*`, updated `SPEC-*` |
+| `/hf-load-prd` | prd-ingestor | `INITIALIZED`, `STACK_UNKNOWN`, `STACK_SELECTED`, `PRD_CAPTURED`, `PRD_ATOMIZED`, `SPEC_DRAFTED`, `SPEC_BLOCKED`, `SPEC_CONFIRMED` | `PRD_CAPTURED` → `PRD_ATOMIZED` | `.hyperflow/prd/source.md`, `.hyperflow/prd/index.json`, `SPEC-*`, `Q-*`, `DEC-*` |
+| `/hf-spec` | spec-architect | `INITIALIZED`, `STACK_UNKNOWN`, `STACK_SELECTED`, `PRD_CAPTURED`, `PRD_ATOMIZED` | `SPEC_DRAFTED`, or `SPEC_BLOCKED` | `SPEC-*`, `Q-*`, `DEC-*` |
+| `/hf-clarify` | product-interviewer | `STACK_UNKNOWN`, `PRD_ATOMIZED`, `SPEC_DRAFTED`, `SPEC_BLOCKED`, `SPEC_CONFIRMED` | `STACK_SELECTED` or `SPEC_CONFIRMED` | `DEC-*`, updated `Q-*`, updated `SPEC-*` |
 | `/hf-plan` | planning-master | `SPEC_CONFIRMED` | `PLAN_DRAFTED` → `PLAN_CONFIRMED` | `PLAN-*`, `.hyperflow/architecture/ARCH-*`, `.hyperflow/contracts/*`, `.hyperflow/active-plan.md` |
 | `/hf-replan` | planning-master | `PLAN_DRAFTED`, `PLAN_CONFIRMED`, `PLAN_REJECTED` | `PLAN_DRAFTED` → `PLAN_CONFIRMED` | `DEC-*`, `PLAN-*`, the plan comparison artifact, `.hyperflow/active-plan.md` |
 | `/hf-tasks` | task-slicer | `PLAN_CONFIRMED` | `TASKS_READY` | `.hyperflow/tasks.json`, `.hyperflow/task-dag.mmd` |

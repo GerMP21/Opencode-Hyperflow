@@ -18,18 +18,25 @@ describe("release workflows", () => {
     expect(ci).toContain("windows-latest");
     expect(ci).toContain("node: [20, 22]");
     expect(ci).toContain("HYPERFLOW_REQUIRE_AUDIT");
+    expect(ci).toContain("timeout-minutes: 30");
     expect(ci).toContain("npm run release:check");
   });
 
-  it("checks the tag before publishing with provenance", async () => {
+  it("keeps the OIDC token and the audit requirement in the publish job", async () => {
     const release = await workflow("release.yml");
-    const tagCheck = release.indexOf("release-tag-check.mjs");
-    const publishJob = release.indexOf("publish:");
+    const header = release.slice(0, release.indexOf("jobs:"));
+    expect(header).toContain("contents: read");
+    expect(header).not.toContain("id-token");
 
-    expect(tagCheck).toBeGreaterThan(-1);
-    expect(publishJob).toBeGreaterThan(tagCheck);
-    expect(release).toContain("id-token: write");
-    expect(release).toContain("npm publish --provenance");
-    expect(release).toContain("needs: verify");
+    const publishIndex = release.indexOf("  publish:");
+    expect(publishIndex).toBeGreaterThan(-1);
+    const publish = release.slice(publishIndex);
+
+    expect(publish).toContain("needs: verify");
+    expect(publish).toContain("release-tag-check.mjs");
+    expect(publish).toContain("id-token: write");
+    expect(publish).toContain("HYPERFLOW_REQUIRE_AUDIT");
+    expect(publish).toContain("npm publish --provenance");
+    expect(publish).toContain("timeout-minutes: 30");
   });
 });

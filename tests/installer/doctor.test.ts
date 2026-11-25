@@ -428,3 +428,27 @@ describe("browser automation check", () => {
 		expect(result.checks.find((check) => check.code === "BROWSER_STACK_ABSENT")).toBeDefined();
 	});
 });
+
+describe("host minor check", () => {
+	it("passes when the declared range pins the audited minor", async () => {
+		const root = await installedProject("host-audited", { unit: null, lint: null });
+
+		const result = await runDoctor({ target: root, executeCommands: false });
+
+		expect(result.checks.find((check) => check.code === "OPENCODE_HOST_SUPPORTED")).toBeDefined();
+		expect(result.checks.find((check) => check.code === "OPENCODE_HOST_MINOR_MISMATCH")).toBeUndefined();
+	});
+
+	it("warns instead of claiming support when the declared minor is newer", async () => {
+		const root = await installedProject("host-newer", { unit: null, lint: null });
+		await writeFile(join(root, "package.json"), JSON.stringify({ name: "fixture", dependencies: { "@opencode/plugin": "^2.4.0" } }), "utf8");
+
+		const result = await runDoctor({ target: root, executeCommands: false });
+		const mismatch = result.checks.find((check) => check.code === "OPENCODE_HOST_MINOR_MISMATCH");
+
+		expect(mismatch?.severity).toBe("warn");
+		expect(mismatch?.message).toContain("2.4.0");
+		expect(mismatch?.message).toContain("2.3");
+		expect(result.checks.find((check) => check.code === "OPENCODE_HOST_SUPPORTED")).toBeUndefined();
+	});
+});

@@ -67,4 +67,11 @@ describe("package metadata", () => {
       expect(shown, agent).toBe(`${entry?.model}#${entry?.variant}`);
     }
   });
+
+  it("ignores derived HyperFlow state", async () => {
+    const ignore = await readFile(join(root, ".gitignore"), "utf8");
+    for (const pattern of [".hyperflow/telemetry/", ".hyperflow/verification/", ".hyperflow/backups/", ".hyperflow/audit.log"]) {
+      expect(ignore, pattern).toContain(pattern);
+    }
+  });
 });

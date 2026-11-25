@@ -13,7 +13,18 @@ export async function runVerifyCommand(options: { target: string; json?: boolean
   const targetPhase = verification.ok ? "VERIFIED" as const : "VERIFYING" as const;
   const transition = await requestPhaseTransition(
     root,
-    { command: "hf-verify", targetPhase, operations: ["read", "edit-hyperflow"], artifactsChanged: [{ path: ".hyperflow/quality-report.json", action: "created" }] },
+    {
+      command: "hf-verify",
+      targetPhase,
+      operations: ["read", "edit-hyperflow"],
+      artifactsChanged: [
+        { path: ".hyperflow/quality-report.json", action: "created" },
+        { path: ".hyperflow/quality-gates.json", action: "created" },
+        ...(verification.workspaceGates === null
+          ? []
+          : [{ path: ".hyperflow/verification/workspace-gates.json", action: "created" as const }])
+      ]
+    },
     (state) => ({ state: { ...state, gates: Object.fromEntries(verification.report.gates.map((gate) => [gate.id, gate.status])) } })
   );
 

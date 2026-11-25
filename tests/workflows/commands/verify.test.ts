@@ -57,6 +57,9 @@ describe("hf-verify command", () => {
     expect(result.verification.workspaceGates?.report.primaryRepository).toBe("root");
     expect(result.verification.workspaceGates?.report.repositories.map((entry) => entry.repository)).toEqual(["ml", "root"]);
     await expect(stat(join(root, ".hyperflow", "verification", "workspace-gates.json"))).resolves.toBeTruthy();
+    const audit = await readFile(join(root, ".hyperflow", "audit.log"), "utf8");
+    expect(audit).toContain("quality-gates.json");
+    expect(audit).toContain("workspace-gates.json");
   });
 
   it("runs a browser suite in the repository that owns it", async () => {
@@ -80,6 +83,24 @@ describe("hf-verify command", () => {
 
     expect(result.verification.report.gates.find((gate) => gate.id === "browserE2ePasses")?.status).toBe("passed");
     expect(existsSync(join(root, "services", "ml", "browser-ran.txt"))).toBe(true);
+    expect(existsSync(join(root, "browser-ran.txt"))).toBe(false);
+  });
+
+  it("fails the browser gate when the owning repository is not registered", async () => {
+    const root = await mkdtemp(join(tmpdir(), "hyperflow-verify-browser-ghost-"));
+    roots.push(root);
+    await cp(resolve("fixtures/mvp-workflow-project"), root, { recursive: true });
+    const testMapPath = join(root, ".hyperflow", "test-map.json");
+    const testMap = JSON.parse(await readFile(testMapPath, "utf8")) as Record<string, unknown>;
+    await writeFile(testMapPath, JSON.stringify({ ...testMap, browser: "node browser-run.cjs", browserFramework: "Playwright", browserRepo: "ghost" }), "utf8");
+    await writeFile(join(root, "browser-run.cjs"), "require('node:fs').writeFileSync('browser-ran.txt', '1');\n", "utf8");
+
+    const result = await runVerifyCommand({ target: root });
+    const gate = result.verification.report.gates.find((entry) => entry.id === "browserE2ePasses");
+
+    expect(gate?.status).toBe("failed");
+    expect(gate?.details).toContain("ghost");
+    expect(gate?.details).toContain("not registered");
     expect(existsSync(join(root, "browser-ran.txt"))).toBe(false);
   });
 

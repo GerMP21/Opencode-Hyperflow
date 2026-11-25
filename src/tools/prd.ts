@@ -5,6 +5,7 @@ import { detectStack, promptForStack, type StackDetection } from "../adapters/st
 import { ArtifactRepository, atomicWriteFile, atomicWriteJson, type MarkdownArtifact } from "../core/artifacts/index.js";
 import { DecisionFrontmatterSchema, QuestionFrontmatterSchema, SpecFrontmatterSchema, type DecisionFrontmatter, type QuestionFrontmatter, type SpecFrontmatter } from "../core/schemas/index.js";
 import { describeWorkspaceBoundary, findRepositoryByName, findRepositoryContainingPath, loadWorkspace } from "../core/workspace.js";
+import { invalidateApprovalsForProjectSpecChange, projectSpecWriteRefusal } from "../core/workflow/approvals.js";
 
 export interface PrdSection {
   id: string;
@@ -285,6 +286,12 @@ export async function hf_atomize_prd(options: AtomizePrdOptions): Promise<Atomiz
 export async function hf_write_atomic_spec(input: AtomicSpecInput): Promise<WrittenArtifact> {
   const root = resolve(input.targetDir);
   const repository = new ArtifactRepository(root);
+  const state = await repository.readState();
+  if (state === null) {
+    throw new Error("Cannot write a project specification before initialization: missing .hyperflow/state.json. Run /hf-init.");
+  }
+  const refusal = projectSpecWriteRefusal(state);
+  if (refusal !== null) throw new Error(refusal);
   if (input.repo !== undefined) {
     const workspace = await loadWorkspace(root);
     if (findRepositoryByName(workspace, input.repo) === undefined) {
@@ -305,6 +312,10 @@ export async function hf_write_atomic_spec(input: AtomicSpecInput): Promise<Writ
     ...(input.repo === undefined ? {} : { repo: input.repo })
   });
   const artifact = await repository.writeSpec({ frontmatter, body: input.body ?? defaultSpecBody(frontmatter) });
+  // Re-read after the write: allocating the id updated the artifact counters,
+  // and writing the pre-read state would discard that increment.
+  const latest = await repository.readState();
+  if (latest !== null) await repository.writeState(invalidateApprovalsForProjectSpecChange(latest));
   return written(root, "specs", artifact.frontmatter.id, artifact.frontmatter.title, artifact.frontmatter.source);
 }
 

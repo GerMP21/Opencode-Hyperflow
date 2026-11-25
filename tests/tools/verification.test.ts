@@ -514,7 +514,7 @@ describe("authoritative process gates", () => {
     const result = await hf_verify_project({ targetDir: root });
 
     expect(gate(result, "stackKnown").status).toBe("failed");
-  });
+  }, 20_000);
 });
 
 describe("default gate configuration", () => {

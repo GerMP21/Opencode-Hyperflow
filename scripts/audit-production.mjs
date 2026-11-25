@@ -17,6 +17,7 @@
 import { spawnSync } from "node:child_process";
 
 import { classifyAudit, describeFinding } from "./audit-lib.mjs";
+import { npmInvocation } from "./npm-invocation.mjs";
 
 /**
  * Advisories that cannot be fixed from this repository. Each entry must still
@@ -41,10 +42,12 @@ if (offlineRequested) {
 }
 
 function runAudit() {
-  const result = spawnSync("npm", ["audit", "--omit=dev", "--json"], {
+  const invocation = npmInvocation(["audit", "--omit=dev", "--json"]);
+  const result = spawnSync(invocation.command, invocation.args, {
     encoding: "utf8",
     maxBuffer: 32 * 1024 * 1024,
-    env: process.env
+    env: process.env,
+    shell: invocation.shell
   });
   if (result.error !== undefined && result.error !== null) {
     return { report: null, reason: result.error.message };

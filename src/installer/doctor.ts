@@ -19,7 +19,7 @@ import { readAgentModelRecord } from "./agent-models.js";
 import { describePostureViolation, validateAgentPosture } from "./agent-posture.js";
 import { composeModelReference } from "./presets.js";
 import { HYPERFLOW_DIRS } from "./install.js";
-import { hasBrowserStack, selectBrowserServer, type McpServerView } from "../plugin/browser-mcp.js";
+import { hasBrowserStack, selectBrowserServer, type McpServerView } from "../core/browser-automation.js";
 import { resolvePluginPackage, unresolvedPluginPackageMessage } from "./package-resolution.js";
 import { readRecoveryRecord } from "./partial-recovery.js";
 import { digestManagedContent, renderTemplateAssets, type TemplateAsset } from "./template-renderer.js";
@@ -193,9 +193,16 @@ export async function runDoctor(options: Partial<DoctorOptions> = {}): Promise<D
     : pass("OPENCODE_CONFIG_FOUND", `OpenCode configuration found at ${openCodeConfig}`, openCodeConfig));
 
   const host = await readHostContract(repoRoot);
-  checks.push(host.supported
-    ? pass("OPENCODE_HOST_SUPPORTED", `OpenCode 2 host contract ${host.contract} is supported`, repoRoot, { source: host.source })
-    : fail("OPENCODE_HOST_UNSUPPORTED", `OpenCode host contract ${host.contract} is below the supported 2.x minimum`, repoRoot, { source: host.source }));
+  checks.push(!host.supported
+    ? fail("OPENCODE_HOST_UNSUPPORTED", `OpenCode host contract ${host.contract} is below the supported 2.x minimum`, repoRoot, { source: host.source })
+    : host.minorMatch
+      ? pass("OPENCODE_HOST_SUPPORTED", `OpenCode 2 host contract ${host.contract} matches the audited minor ${AUDITED_HOST_MINOR}`, repoRoot, { source: host.source, audited: AUDITED_HOST_MINOR })
+      : warn(
+          "OPENCODE_HOST_MINOR_MISMATCH",
+          `Declared host range ${host.contract} is outside the audited minor ${AUDITED_HOST_MINOR}; the plugin surface is only verified for ${AUDITED_HOST_MINOR}.x`,
+          repoRoot,
+          { source: host.source, declared: host.contract, audited: AUDITED_HOST_MINOR }
+        ));
 
   for (const directory of HYPERFLOW_DIRS) {
     const directoryPath = join(repoRoot, directory);
@@ -559,26 +566,41 @@ async function readPluginInfo(root: string, inspection: PluginConfigInspection):
   };
 }
 
-async function readHostContract(root: string): Promise<{ contract: string; supported: boolean; source: string }> {
+/** The host minor the release was audited against. */
+export const AUDITED_HOST_MINOR = "2.3" as const;
+
+async function readHostContract(root: string): Promise<{
+  contract: string;
+  supported: boolean;
+  minorMatch: boolean;
+  source: string;
+}> {
   const projectPackage = await readJsonFile(join(root, "package.json"));
   const projectDependencies = { ...asRecord(projectPackage?.dependencies), ...asRecord(projectPackage?.devDependencies) };
   const declared = projectDependencies["@opencode/plugin"];
   if (typeof declared === "string") {
-    return { contract: declared, supported: majorVersion(declared) >= 2, source: "project package.json" };
+    return { contract: declared, supported: majorVersion(declared) >= 2, minorMatch: matchesAuditedMinor(declared), source: "project package.json" };
   }
 
   const ownPackage = await readJsonFile(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "package.json"));
   const ownDependencies = asRecord(ownPackage?.dependencies);
   const packaged = ownDependencies["@opencode/plugin"];
   if (typeof packaged === "string") {
-    return { contract: packaged, supported: majorVersion(packaged) >= 2, source: "opencode-hyperflow package" };
+    return { contract: packaged, supported: majorVersion(packaged) >= 2, minorMatch: matchesAuditedMinor(packaged), source: "opencode-hyperflow package" };
   }
-  return { contract: "unknown", supported: false, source: "none" };
+  return { contract: "unknown", supported: false, minorMatch: false, source: "none" };
 }
 
 function majorVersion(range: string): number {
   const match = /(\d+)/.exec(range);
   return match?.[1] === undefined ? 0 : Number.parseInt(match[1], 10);
+}
+
+/** True only when the declared range pins the major.minor that was audited. */
+function matchesAuditedMinor(range: string): boolean {
+  const match = /(\d+)\.(\d+)/.exec(range);
+  if (match?.[1] === undefined || match[2] === undefined) return false;
+  return `${match[1]}.${match[2]}` === AUDITED_HOST_MINOR;
 }
 
 async function loadExpectedAssets(): Promise<TemplateAsset[]> {

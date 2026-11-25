@@ -8,7 +8,9 @@ import { rootOf } from "./shared.js";
 export async function runReplanCommand(options: { target: string; feedback: string; approve?: boolean; json?: boolean; taskDependencies?: Record<string, string[]> }) {
   const root = rootOf(options.target);
   const repository = new ArtifactRepository(root);
-  const previousPlanId = (await repository.readState())?.activePlanId ?? null;
+  const initialState = await repository.readState();
+  const previousPlanId = initialState?.activePlanId ?? null;
+  const previousApproval = initialState?.approvals.planApproved ?? false;
   const previousPlan = previousPlanId === null ? null : await repository.readPlan(previousPlanId);
 
   const reject = { command: "hf-replan.reject", targetPhase: "PLAN_REJECTED" as const, operations: ["read", "edit-hyperflow"] };
@@ -26,6 +28,24 @@ export async function runReplanCommand(options: { target: string; feedback: stri
   if (!rejected.ok) {
     return { ok: false, command: "hf-replan" as const, previousPlanId, plan: null, feedbackDecision: null, comparison: null, activation: null, blockers: rejected.blockers, kernel: { phaseAfter: rejected.phaseAfter, state: rejected.state } };
   }
+
+  /** Puts the predecessor approval back when this re-plan cannot finish. */
+  const restorePredecessorApproval = async (): Promise<void> => {
+    const current = await repository.readState();
+    if (current === null) return;
+    await repository.writeState({
+      ...current,
+      approvals: { ...current.approvals, planApproved: previousApproval }
+    });
+  };
+
+  /** Restores both the approval and the predecessor's superseded status. */
+  const restorePredecessor = async (): Promise<void> => {
+    if (previousPlan !== null) {
+      await repository.writePlan({ frontmatter: previousPlan.frontmatter, body: previousPlan.body });
+    }
+    await restorePredecessorApproval();
+  };
 
   const feedbackDecision = await hf_write_atomic_decision({ targetDir: root, title: "Replan feedback", decision: options.feedback, consequences: ["Create a new plan version from feedback."] });
   const inheritedDependencies = previousPlan?.frontmatter.task_dependencies;
@@ -50,6 +70,7 @@ export async function runReplanCommand(options: { target: string; feedback: stri
       const written = await writePlanComparison({ targetDir: root, previousPlanId, planId: plan.id });
       comparison = written.comparison;
     } catch (error) {
+      await restorePredecessorApproval();
       return {
         ok: false,
         command: "hf-replan" as const,
@@ -64,18 +85,10 @@ export async function runReplanCommand(options: { target: string; feedback: stri
     }
   }
 
-  if (previousPlan !== null && previousPlanId !== null) {
-    // Preserve the predecessor's content: only its status changes. The body
-    // and every other frontmatter field are written back unchanged.
-    await repository.writePlan({
-      frontmatter: { ...previousPlan.frontmatter, status: "superseded", updatedAt: new Date().toISOString() },
-      body: previousPlan.body
-    });
-  }
-
   const draft = { command: "hf-replan", targetPhase: "PLAN_DRAFTED" as const, operations: ["read", "edit-hyperflow"] };
   let transition = await requestPhaseTransition(root, draft, (state) => ({ state }));
   if (!transition.ok) {
+    await restorePredecessorApproval();
     return { ok: false, command: "hf-replan" as const, previousPlanId, plan, feedbackDecision, comparison, activation: null, blockers: transition.blockers, kernel: { phaseAfter: transition.phaseAfter, state: transition.state } };
   }
 
@@ -85,6 +98,7 @@ export async function runReplanCommand(options: { target: string; feedback: stri
 
   const validation = await hf_validate_plan({ targetDir: root, planId: plan.id });
   if (!validation.ok) {
+    await restorePredecessorApproval();
     return {
       ok: false,
       command: "hf-replan" as const,
@@ -98,8 +112,18 @@ export async function runReplanCommand(options: { target: string; feedback: stri
     };
   }
 
+  if (previousPlan !== null && previousPlanId !== null) {
+    // Supersede only once the successor is valid, so a failed re-plan leaves
+    // the predecessor exactly as it was.
+    await repository.writePlan({
+      frontmatter: { ...previousPlan.frontmatter, status: "superseded", updatedAt: new Date().toISOString() },
+      body: previousPlan.body
+    });
+  }
+
   const stored = await repository.readPlan(plan.id);
   if (stored === null) {
+    await restorePredecessorApproval();
     return { ok: false, command: "hf-replan" as const, previousPlanId, plan, feedbackDecision, comparison, activation: null, blockers: [{ code: "PLAN_MISSING", message: `Plan ${plan.id} was not written.` }], kernel: { phaseAfter: transition.phaseAfter, state: transition.state } };
   }
   const now = new Date().toISOString();
@@ -118,6 +142,7 @@ export async function runReplanCommand(options: { target: string; feedback: stri
   );
 
   if (!transition.ok) {
+    await restorePredecessor();
     return { ok: false, command: "hf-replan" as const, previousPlanId, plan, feedbackDecision, comparison, activation: null, blockers: transition.blockers, kernel: { phaseAfter: transition.phaseAfter, state: transition.state } };
   }
 

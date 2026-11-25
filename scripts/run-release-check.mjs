@@ -13,7 +13,7 @@
  * Nothing is written into the working tree except `dist/`, which is ignored.
  */
 import { spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -47,6 +47,8 @@ try {
     console.error("release-check: the qualification script does not type-check against the built package.");
     exitCode = compiled;
   } else {
+    // The compiled helpers import the shared runtime module by relative path.
+    await copyFile(join(root, "scripts", "npm-invocation.mjs"), join(outDir, "npm-invocation.mjs"));
     exitCode = await run(process.execPath, [join(outDir, "release-check.js"), ...process.argv.slice(2)], { ...process.env, HYPERFLOW_RELEASE_ROOT: root });
   }
 } finally {

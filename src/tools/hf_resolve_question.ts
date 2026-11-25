@@ -2,6 +2,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 import { ArtifactRepository } from "../core/artifacts/index.js";
+import { invalidateApprovalsForProjectSpecChange } from "../core/workflow/approvals.js";
 import { DecisionFrontmatterSchema, SpecFrontmatterSchema, type DecisionFrontmatter, type QuestionFrontmatter, type SpecFrontmatter } from "../core/schemas/index.js";
 
 export interface ResolveQuestionInput {
@@ -56,6 +57,10 @@ export async function hf_resolve_question(input: ResolveQuestionInput): Promise<
       frontmatter: { ...spec.frontmatter, related_decisions: unique([...spec.frontmatter.related_decisions, decisionId]) },
       body: spec.body
     });
+  }
+  if (affectedSpecs.length > 0) {
+    const state = await repository.readState();
+    if (state !== null) await repository.writeState(invalidateApprovalsForProjectSpecChange(state));
   }
 
   return { ok: true, questionId: input.questionId, decisionId, affectedSpecs: affectedSpecs.map((spec) => spec.frontmatter.id) };

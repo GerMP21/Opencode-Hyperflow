@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { detectBrowserAutomation, hasBrowserStack, selectBrowserServer } from "../../src/plugin/browser-mcp.js";
+import { detectBrowserAutomation, hasBrowserStack, selectBrowserServer } from "../../src/core/browser-automation.js";
 
 const roots: string[] = [];
 

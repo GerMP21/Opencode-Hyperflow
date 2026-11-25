@@ -2,12 +2,14 @@ import { spawn } from "node:child_process";
 import { cp, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
+import { npmInvocation } from "../npm-invocation.mjs";
 import type { CommandResult } from "./types.js";
 
 export async function run(command: string, args: readonly string[], cwd: string): Promise<CommandResult> {
   const started = Date.now();
+  const invocation = command === "npm" ? npmInvocation(args) : { command, args: [...args], shell: false };
   return new Promise((resolveResult, reject) => {
-    const child = spawn(command, args, { cwd, env: process.env, windowsHide: true });
+    const child = spawn(invocation.command, invocation.args, { cwd, env: process.env, windowsHide: true, shell: invocation.shell });
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
     child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));

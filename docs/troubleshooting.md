@@ -203,6 +203,10 @@ An audit line has the shape `{ id, version, runId, event, phase, occurredAt, act
 `user`, `agent`, `tool`, or `system`. The static telemetry report is generated on request from the
 summary; it opens offline and needs no server or external asset.
 
+### Doctor reports `OPENCODE_HOST_MINOR_MISMATCH`
+
+The project or the package declares an `@opencode/plugin` range outside the minor this release was audited against (2.3). The plugin may still load, but its host calls are only verified for 2.3.x. Pin the range to `~2.3.2`, or run the conformance suite against the newer minor before relying on it.
+
 ## Reporting a problem
 
 Include:

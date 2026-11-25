@@ -11,6 +11,8 @@ HyperFlow's safety model is a permission posture, a set of phase-scoped rules, t
 
 Browser automation follows the same rule as any other capability: it is used only when the host already provides it. HyperFlow does not install a driver, does not write an MCP server definition, and does not enable a server the user disabled. A project with a browser stack and no configured server reports the absence; it does not create one.
 
+A specification approval belongs to the specification set it was granted for. Writing or changing a project specification after approval clears both the spec approval and the plan approval, and a specification write outside the PRD-ingestion and spec phases is refused. Change-workflow specifications (`SPEC-BUG-*`, `SPEC-REFACTOR-*`) are exempt because their commands own the approval for the change they create.
+
 ## Default permission posture
 
 The same posture applies in every phase until a phase narrows it. No phase widens it.

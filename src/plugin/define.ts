@@ -1,7 +1,7 @@
 import { Plugin } from "@opencode/plugin";
 
 import { buildCommandRegistryWithPrompts, renderCommandBlockers, runCommandEntry, type CommandSessionDriver } from "./command-registry.js";
-import { detectBrowserAutomation } from "./browser-mcp.js";
+import { detectBrowserAutomation } from "../core/browser-automation.js";
 import { createContextHook, createToolGuard } from "./hooks.js";
 import { createRuntime } from "./runtime.js";
 import { addSkillsToEditor, loadSkillDefinitions } from "./skill-registry.js";

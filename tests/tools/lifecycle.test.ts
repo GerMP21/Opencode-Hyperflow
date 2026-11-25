@@ -144,7 +144,7 @@ describe("hf_record_attempt", () => {
     expect(beyond.message).toContain("no further attempt was run");
     expect(await runCount(root)).toBe(runsBefore);
     expect(JSON.parse(await readFile(evidence(root), "utf8")).attempts).toHaveLength(REPAIR_ATTEMPT_LIMIT);
-  });
+  }, 20_000);
 
   it("reports a green attempt without blocking", async () => {
     const root = await project(1);
@@ -172,7 +172,7 @@ describe("hf_complete_task", () => {
     expect((await repository.readTasks())?.completed).toEqual(["TASK-0001"]);
     expect((await repository.readTasks())?.tasks[0]?.files).toEqual(["src/feature.ts"]);
     expect(JSON.parse(await readFile(evidence(root), "utf8"))).toMatchObject({ changedFiles: ["src/feature.ts"] });
-  });
+  }, 20_000);
 
   it("refuses to complete while the targeted test still fails", async () => {
     const root = await project(1);

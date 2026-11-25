@@ -144,3 +144,9 @@ vite.config.ts.timestamp-*
 # Agent tooling runtime state
 .ralph-loop.state.json
 .sisyphus/
+
+# HyperFlow derived state (regenerated on demand)
+.hyperflow/telemetry/
+.hyperflow/verification/
+.hyperflow/backups/
+.hyperflow/audit.log

@@ -6,11 +6,11 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       HYPERFLOW_REQUIRE_AUDIT: "1"
     steps:
@@ -35,6 +35,12 @@ jobs:
   publish:
     needs: verify
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      HYPERFLOW_REQUIRE_AUDIT: "1"
     steps:
       - name: Checkout
         uses: actions/checkout@v4

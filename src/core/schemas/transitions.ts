@@ -122,15 +122,3 @@ export function assertLegalPhaseTransition(from: WorkflowPhase, to: WorkflowPhas
     throw new Error(`Illegal phase transition: ${from} -> ${to}`);
   }
 }
-
-/** Every ordered pair the table refuses, identity excluded. */
-export function illegalPhaseTransitions(): readonly string[] {
-  const pairs: string[] = [];
-  for (const target of workflowPhases) {
-    for (const source of workflowPhases) {
-      if (source === target) continue;
-      if (!LEGAL_TRANSITIONS[target].includes(source)) pairs.push(`${source} -> ${target}`);
-    }
-  }
-  return pairs;
-}

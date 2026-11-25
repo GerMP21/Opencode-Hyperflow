@@ -442,6 +442,10 @@ export function renderHtmlReport(summary: TelemetrySummary): string {
     summary.unavailable.length === 0
       ? ""
       : `<h2>Not measured</h2><ul>${summary.unavailable.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>`;
+  const { total, byReason } = summary.excluded;
+  const exclusions = total === 0
+    ? "<h2>Exclusions</h2><p>No observations were excluded.</p>"
+    : `<h2>Exclusions</h2><p>${String(total)} observation(s) excluded: unattributable ${String(byReason.unattributable)}, unreadable ${String(byReason.unreadable)}, unsupported ${String(byReason.unsupported)}.</p>`;
 
   return `<!doctype html>
 <html lang="en">
@@ -469,6 +473,7 @@ ${questionSections}
 ${body}
 </table>
 ${unavailable}
+${exclusions}
 <footer>Produced by the HyperFlow plugin. Metrics that cannot be measured are listed as unavailable rather than estimated.</footer>
 </body>
 </html>
