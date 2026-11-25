@@ -2,6 +2,19 @@ import { readFile, readdir, stat } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 
+import type { Plugin as PluginModule } from "@opencode/plugin";
+
+/** The host skill shape, derived from the plugin context so it cannot drift. */
+type HostContext = Parameters<PluginModule.Plugin["setup"]>[0];
+type HostSkillEditor = HostContext["skill"] extends {
+  transform: (callback: (editor: infer Editor) => unknown) => unknown;
+}
+  ? Editor extends { add(skill: infer Info): void }
+    ? Info
+    : never
+  : never;
+type HostSkillInfo = HostSkillEditor;
+
 /**
  * The skill registry.
  *
@@ -71,19 +84,20 @@ export async function loadSkillDefinitions(directory: string = packagedSkillsDir
 /**
  * Registers the skills with the host.
  *
- * The editor type is deliberately minimal: the host brands its skill
- * identifiers, and this registry only needs to hand the editor a skill it can
- * accept. Keeping the shape here means the registry stays testable without a
- * host.
+ * The editor is the host's own shape, so a renamed or removed field fails the
+ * build. The host brands its identifiers; the three brand casts below are the
+ * only place where a plain string becomes a host id, and they are explicit
+ * rather than hidden behind `as never`.
  */
-export function addSkillsToEditor(editor: { add(skill: never): void }, definitions: readonly SkillDefinition[]): void {
+export function addSkillsToEditor(editor: { add(skill: HostSkillInfo): void }, definitions: readonly SkillDefinition[]): void {
   for (const skill of definitions) {
-    editor.add({
-      id: skill.id,
-      name: skill.name,
+    const info: HostSkillInfo = {
+      id: skill.id as HostSkillInfo["id"],
+      name: skill.name as HostSkillInfo["name"],
       description: skill.description,
-      path: skill.path,
+      path: skill.path as HostSkillInfo["path"],
       content: skill.content,
-    } as never);
+    };
+    editor.add(info);
   }
 }

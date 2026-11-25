@@ -11,6 +11,7 @@ import {
   inspectAgentModels,
   inspectPluginRegistration,
   isDirectoryPluginValue,
+  stripJsonComments,
   type PluginConfigInspection,
 } from "./config-merge.js";
 import { managedHash } from "./conflict-policy.js";
@@ -18,6 +19,7 @@ import { readAgentModelRecord } from "./agent-models.js";
 import { describePostureViolation, validateAgentPosture } from "./agent-posture.js";
 import { composeModelReference } from "./presets.js";
 import { HYPERFLOW_DIRS } from "./install.js";
+import { hasBrowserStack, selectBrowserServer, type McpServerView } from "../plugin/browser-mcp.js";
 import { resolvePluginPackage, unresolvedPluginPackageMessage } from "./package-resolution.js";
 import { readRecoveryRecord } from "./partial-recovery.js";
 import { digestManagedContent, renderTemplateAssets, type TemplateAsset } from "./template-renderer.js";
@@ -230,6 +232,7 @@ export async function runDoctor(options: Partial<DoctorOptions> = {}): Promise<D
   }
 
   const pluginRegistered = plugin.registered;
+  checks.push(await browserAutomationCheck(repoRoot, openCodeConfig));
   checks.push(availabilityCheck("commands", "COMMANDS_AVAILABLE", "COMMANDS_MISSING", assetCounts.commands, pluginRegistered, repoRoot));
   checks.push(availabilityCheck("skills", "SKILLS_AVAILABLE", "SKILLS_MISSING", assetCounts.skills, pluginRegistered, repoRoot));
   checks.push(availabilityCheck("tools", "TOOLS_AVAILABLE", "TOOLS_MISSING", assetCounts.tools, pluginRegistered, repoRoot));
@@ -797,4 +800,41 @@ function isFileNotFoundError(error: unknown): boolean {
 
 function isNotDirectoryError(error: unknown): boolean {
   return typeof error === "object" && error !== null && "code" in error && error.code === "ENOTDIR";
+}
+
+/**
+ * Browser automation is optional. Doctor reports whether a browser stack has a
+ * configured server; it never enables, writes, or installs one.
+ */
+async function browserAutomationCheck(root: string, configPath: string | null): Promise<DoctorCheck> {
+  if (!(await hasBrowserStack(root).catch(() => false))) {
+    return pass("BROWSER_STACK_ABSENT", "No browser stack is registered; browser automation is optional", root);
+  }
+  const status = selectBrowserServer(await readMcpServers(configPath), true);
+  return status.available
+    ? pass("BROWSER_SERVER_AVAILABLE", status.reason, configPath ?? root, { server: status.server })
+    : warn("BROWSER_SERVER_ABSENT", status.reason, configPath ?? root, { server: status.server });
+}
+
+async function readMcpServers(configPath: string | null): Promise<readonly McpServerView[]> {
+  if (configPath === null) return [];
+  const raw = await readFile(configPath, "utf8").catch(() => "");
+  if (raw.trim() === "") return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    try {
+      parsed = JSON.parse(stripJsonComments(raw));
+    } catch {
+      return [];
+    }
+  }
+  if (typeof parsed !== "object" || parsed === null) return [];
+  const mcp = (parsed as { mcp?: unknown }).mcp;
+  if (typeof mcp !== "object" || mcp === null) return [];
+  return Object.entries(mcp as Record<string, unknown>).map(([name, value]) => {
+    const disabled = typeof value === "object" && value !== null && (value as { disabled?: unknown }).disabled === true;
+    return { name, status: { status: disabled ? "disabled" : "connected" } };
+  });
 }

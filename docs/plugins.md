@@ -109,7 +109,7 @@ This asymmetry is deliberate and is the reason the installer still exists in v1.
 
 | Host domain | What HyperFlow uses it for | What it may not be used for |
 |---|---|---|
-| Tool registry | Registering the 36 registry entries under one namespace | Registering tools from outside the registry |
+| Tool registry | Registering the 43 registry entries under one namespace | Registering tools from outside the registry |
 | Command registry | Registering the 21 commands with their prompt bodies and owning agents | Installing command files into the project |
 | Skill registry | Registering skills from packaged content | Copying skill directories into the project |
 | Session context hook | Injecting phase, active blockers, next legal actions | Embedding raw logs or full artifacts |
@@ -117,6 +117,26 @@ This asymmetry is deliberate and is the reason the installer still exists in v1.
 | Event subscription | Feeding workflow telemetry | Sending data off the machine — telemetry is local-only |
 | Agent API | Reading the installed agent set for diagnostics | Adding agents — the host cannot, so agents are files |
 | Plugin storage | At most two preferences: telemetry consent and the last doctor run | Storing workflow state — `.hyperflow/` stays the state store |
+
+### The audited surface
+
+The package pins `@opencode/plugin` to `~2.3.2`, and a test fails when the installed minor moves. The surface the plugin calls is checked against the host declarations:
+
+| Host call | Use |
+|---|---|
+| `Plugin.define({ id, setup })` | One definition, one stable identity |
+| `context.location.directory` | The project root |
+| `context.tool.transform` → `namespace`, `add` | The tool registry |
+| `context.tool.hook("execute.before")` | The phase and deploy guard |
+| `context.command.transform` → `add` | The 21 commands |
+| `context.skill.transform` → `add` | The packaged skills |
+| `context.session.hook("context")` | Phase, blockers, next actions |
+| `context.session.create`, `prompt`, `wait`, `switchAgent` | Child sessions for the loop modes |
+| `context.permission.list` | Pending approvals reported to the user |
+| `context.mcp.list` | Browser automation availability, read-only |
+| `registration.dispose()` | Teardown on unload |
+
+`session.wait` is an experimental host API and the highest-risk call on the list; the pin is what keeps a host minor from changing it silently. Skill registration is typed against the host's `Skill.Info`, and the three branded identifiers are the only casts, each explicit.
 
 Workflow state lives in `.hyperflow/` files, which stay committable and diffable. Host plugin storage is opaque and invisible to the headless tests, so it never holds state, artifacts, approvals or gates.
 
@@ -213,6 +233,16 @@ Inside a session, `/hf-status` reports the current phase, active blockers and ne
 A healthy install answers three questions without ambiguity: the plugin is registered once, it registered its surfaces on load, and the phase it reports matches the state on disk.
 
 ---
+
+## Releasing
+
+1. Bump `version` in `package.json` and add a matching `## [x.y.z] — date` heading to `CHANGELOG.md`; the package-metadata test checks that heading.
+2. Run `npm run verify`. It must exit 0, including the production audit and the packed-install release check.
+3. Commit the bump, tag it `vX.Y.Z`, and push the tag.
+4. The tag workflow runs the same gate on the tagged commit, checks the tag against the manifest, and publishes with provenance. A mismatch stops before the publish step.
+5. Publishing stays human-initiated: nothing in `/hf-ship` publishes, tags, or deploys.
+
+CI and the tag workflow set `HYPERFLOW_REQUIRE_AUDIT=1`, which turns an unreachable registry into a failure instead of a skip. Locally, `npm run verify` reports the audit as skipped when `npm_config_offline` is set.
 
 ## Troubleshooting
 

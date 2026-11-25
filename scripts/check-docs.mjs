@@ -20,12 +20,18 @@ import {
   changelogCurrentSection,
   claimedSchemaVersion,
   claimedToolCount,
+  cliCommandsFromSource,
+  cliFlagsFromSource,
+  documentedCliFlags,
+  documentedGateIds,
   documentedSchemaVersion,
   findBrokenLinks,
   findStaleMarkers,
   futureTenseClaims,
+  gateIdsFromSource,
   missingApprovalKinds,
   registryEntryCount,
+  registryToolNames,
   schemaVersionFromSource
 } from "./docs-check-lib.mjs";
 
@@ -180,7 +186,6 @@ const documentedInventories = [
   { page: "docs/agents.md", keyword: "Agent", expected: inventory.agents },
   { page: "docs/commands.md", keyword: "Command", expected: inventory.commands },
   { page: "docs/skills.md", keyword: "Skill", expected: inventory.skills },
-  { page: "docs/tools.md", keyword: "Tool", expected: 36 },
 ];
 
 for (const { page, keyword, expected } of documentedInventories) {
@@ -193,10 +198,54 @@ for (const { page, keyword, expected } of documentedInventories) {
 }
 
 // The tool registry carries the PRD's 36 tools plus seven declared additions.
-// Both halves are declared, and the total is stated.
+// Every name is checked against the registry, not only the total.
 const toolsPage = read("docs/tools.md");
-if (!/43 entries/.test(toolsPage)) {
-  fail("docs/tools.md", "does not state the 43-entry registry total");
+const registryTools = registryToolNames(read("src/plugin/tool-registry.ts"));
+const documentedTools = [...toolsPage.matchAll(/^\|\s*`(hf_[a-z0-9_]+)`/gm)].map((match) => match[1]);
+const missingTools = registryTools.filter((name) => !documentedTools.includes(name));
+const phantomTools = documentedTools.filter((name) => !registryTools.includes(name));
+if (missingTools.length > 0) {
+  fail("docs/tools.md", `does not document: ${missingTools.join(", ")}`);
+}
+if (phantomTools.length > 0) {
+  fail("docs/tools.md", `documents tools the registry does not declare: ${phantomTools.join(", ")}`);
+}
+for (const match of toolsPage.matchAll(/(\d+) entries/g)) {
+  if (Number.parseInt(match[1] ?? "", 10) !== registryTools.length) {
+    fail("docs/tools.md", `states ${match[1]} entries, but the registry declares ${String(registryTools.length)}`);
+  }
+}
+
+// The README gate table is the operator-facing list; it must name exactly the
+// gates the code evaluates, plus the optional browser gate.
+const readmeGates = documentedGateIds(read("README.md"));
+const codeGates = gateIdsFromSource(read("src/core/schemas/index.ts"));
+const browserGate = "browserE2ePasses";
+const missingGates = codeGates.filter((id) => !readmeGates.includes(id));
+const phantomGates = readmeGates.filter((id) => !codeGates.includes(id) && id !== browserGate);
+if (missingGates.length > 0) {
+  fail("README.md", `does not document the gates: ${missingGates.join(", ")}`);
+}
+if (phantomGates.length > 0) {
+  fail("README.md", `documents gates the code does not evaluate: ${phantomGates.join(", ")}`);
+}
+
+// Every CLI command and flag named in operator documentation must be accepted
+// by the parser. Slash-command flags (`--approve`, `--confirm`) are excluded
+// because they belong to /hf-* commands, not the package CLI.
+const parserSource = read("src/cli/parse.ts");
+const cliCommands = cliCommandsFromSource(parserSource);
+const { flags: cliFlags, values: cliValues } = cliFlagsFromSource(parserSource);
+const cliDocs = ["README.md", "docs/commands.md", "docs/troubleshooting.md", "docs/migrations.md", "docs/plugins.md"];
+for (const page of cliDocs) {
+  for (const entry of documentedCliFlags(read(page))) {
+    if (!cliCommands.includes(entry.command)) {
+      fail(page, `documents unknown command "${entry.command}"`);
+    }
+    if (!cliFlags.includes(entry.flag) && !cliValues.includes(entry.flag)) {
+      fail(page, `documents flag --${entry.flag}, which the parser does not accept`);
+    }
+  }
 }
 for (const addition of ["hf_begin_task", "hf_record_attempt", "hf_complete_task", "hf_request_approval", "hf_verify_project", "hf_security_audit", "hf_write_bdd"]) {
   if (!toolsPage.includes(addition)) {

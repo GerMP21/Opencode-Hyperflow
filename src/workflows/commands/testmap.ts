@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import { ArtifactRepository } from "../../core/artifacts/index.js";
+import { loadWorkspace } from "../../core/workspace.js";
 import type { TestMap } from "../../core/schemas/index.js";
 import { checkPhaseTransition, requestPhaseTransition } from "../../core/workflow/command-transition.js";
 import { hf_select_tests } from "../../tools/testing.js";
@@ -100,6 +101,8 @@ async function withBrowserSlot(root: string, testMap: TestMap): Promise<TestMap>
     return writeTestMap(root, {
       ...testMap,
       browser: null,
+      browserFramework: null,
+      browserRepo: null,
       missingDependencies: sortedUnique([...testMap.missingDependencies, "@playwright/test"])
     });
   }
@@ -109,7 +112,39 @@ async function withBrowserSlot(root: string, testMap: TestMap): Promise<TestMap>
   const missing = dependencies[detected.dependency] === undefined
     ? sortedUnique([...testMap.missingDependencies, detected.dependency])
     : testMap.missingDependencies;
-  return writeTestMap(root, { ...testMap, browser: command, missingDependencies: missing });
+  const owner = await browserOwner(root, detected);
+  return writeTestMap(root, {
+    ...testMap,
+    browser: command,
+    browserFramework: detected.framework,
+    browserRepo: owner,
+    missingDependencies: missing
+  });
+}
+
+/**
+ * The registered secondary repository that declares the detected framework, if
+ * any. A suite that belongs to a secondary repository must run there, not in
+ * the primary root.
+ */
+async function browserOwner(root: string, framework: BrowserFramework): Promise<string | null> {
+  const workspace = await loadWorkspace(root).catch(() => null);
+  if (workspace === null || workspace.repositories.length < 2) return null;
+  for (const repository of workspace.repositories) {
+    if (repository.name === workspace.primary.name) continue;
+    const packageJson = await readPackageJson(repository.absolutePath).catch(() => null);
+    if (packageJson === null) continue;
+    const dependencies = {
+      ...packageJson.dependencies,
+      ...packageJson.devDependencies,
+      ...packageJson.peerDependencies
+    };
+    const scripts = packageJson.scripts ?? {};
+    const declaresDependency = dependencies[framework.dependency] !== undefined;
+    const declaresScript = Object.keys(scripts).some((name) => framework.scriptPattern.test(name) || framework.scriptPattern.test(scripts[name] ?? ""));
+    if (declaresDependency || declaresScript) return repository.name;
+  }
+  return null;
 }
 
 async function writeTestMap(root: string, testMap: TestMap): Promise<TestMap> {

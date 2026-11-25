@@ -4,6 +4,8 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import type { Plugin as PluginModule } from "@opencode/plugin";
+
 import HyperFlowDefault, { HyperFlowPlugin } from "../../src/index.js";
 import { ArtifactRepository } from "../../src/core/artifacts/index.js";
 import { createInitialState } from "../../src/core/schemas/index.js";
@@ -59,7 +61,12 @@ interface FakeSkill {
   id: string;
   name: string;
   description: string;
+  path?: string;
+  content?: string;
 }
+
+/** The host context shape, so the fake is checked against the real surface. */
+type HostContext = Parameters<PluginModule.Plugin["setup"]>[0];
 
 interface FakeCommand {
   name: string;
@@ -68,7 +75,7 @@ interface FakeCommand {
 }
 
 interface FakeHost {
-  context: unknown;
+  context: HostContext;
   namespaces: Array<{ name: string; description?: string }>;
   tools: FakeTool[];
   skills: FakeSkill[];
@@ -150,6 +157,9 @@ function fakeHost(directory: string): FakeHost {
         return register();
       },
     },
+    mcp: {
+      list: async () => ({ data: [] })
+    },
     session: {
       hook: async (name: string) => {
         hooks.push(`session.${name}`);
@@ -171,7 +181,10 @@ function fakeHost(directory: string): FakeHost {
     },
   };
 
-  return { context, namespaces, tools, skills, commands, registrations, hooks, switched, prompts, created };
+  // Only the domains HyperFlow reads are implemented. The cast is the boundary
+  // between those six domains and the host's full context; a signature change
+  // in any of them still fails this file at compile time.
+  return { context: context as unknown as HostContext, namespaces, tools, skills, commands, registrations, hooks, switched, prompts, created };
 }
 
 describe("plugin host contract", () => {
@@ -186,7 +199,7 @@ describe("plugin host contract", () => {
     const host = fakeHost(root);
     const registry = buildToolRegistry();
 
-    const cleanup = await HyperFlowPlugin.setup(host.context as never);
+    const cleanup = await HyperFlowPlugin.setup(host.context);
 
     expect(host.namespaces).toHaveLength(1);
     expect(host.namespaces[0]?.name).toBe(TOOL_NAMESPACE);
@@ -201,11 +214,12 @@ describe("plugin host contract", () => {
     const host = fakeHost(root);
     const commands = buildCommandRegistry();
 
-    const cleanup = await HyperFlowPlugin.setup(host.context as never);
+    const cleanup = await HyperFlowPlugin.setup(host.context);
 
     expect(host.commands.map((command) => command.name)).toEqual(commands.map((command) => command.name));
     expect(host.commands).toHaveLength(21);
     expect(host.skills).toHaveLength(37);
+    expect(host.skills.every((skill) => typeof skill.path === "string" && skill.path !== "" && typeof skill.content === "string")).toBe(true);
     expect(host.hooks).toEqual(expect.arrayContaining(["session.context", "tool.execute.before"]));
 
     if (typeof cleanup === "function") await cleanup();
@@ -215,7 +229,7 @@ describe("plugin host contract", () => {
     const root = await project();
     await new ArtifactRepository(root).writeState(createInitialState("host-contract", "2026-01-01T00:00:00.000Z"));
     const host = fakeHost(root);
-    const cleanup = await HyperFlowPlugin.setup(host.context as never);
+    const cleanup = await HyperFlowPlugin.setup(host.context);
     const status = host.commands.find((command) => command.name === "hf-status");
     if (status === undefined) throw new Error("hf-status was not registered");
 
@@ -232,7 +246,7 @@ describe("plugin host contract", () => {
     const root = await project();
     const host = fakeHost(root);
 
-    const cleanup = await HyperFlowPlugin.setup(host.context as never);
+    const cleanup = await HyperFlowPlugin.setup(host.context);
     expect(host.registrations).toHaveLength(5);
     expect(host.registrations.every((entry) => !entry.disposed)).toBe(true);
 
@@ -247,7 +261,7 @@ describe("plugin host contract", () => {
     const before = await snapshot(root);
     const host = fakeHost(root);
 
-    const cleanup = await HyperFlowPlugin.setup(host.context as never);
+    const cleanup = await HyperFlowPlugin.setup(host.context);
     if (typeof cleanup === "function") await cleanup();
 
     expect(await snapshot(root)).toEqual(before);

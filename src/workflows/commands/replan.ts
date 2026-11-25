@@ -17,7 +17,12 @@ export async function runReplanCommand(options: { target: string; feedback: stri
     return { ok: false, command: "hf-replan" as const, previousPlanId, plan: null, feedbackDecision: null, comparison: null, activation: null, blockers: rejectPreflight.blockers, kernel: { phaseAfter: rejectPreflight.phaseAfter, state: null } };
   }
 
-  const rejected = await requestPhaseTransition(root, reject, (state) => ({ state }));
+  // The recorded approval belongs to the plan being replaced. Clearing it here
+  // is what makes the new version require its own confirmation: an activation
+  // call cannot inherit the predecessor's grant.
+  const rejected = await requestPhaseTransition(root, reject, (state) => ({
+    state: { ...state, approvals: { ...state.approvals, planApproved: false } }
+  }));
   if (!rejected.ok) {
     return { ok: false, command: "hf-replan" as const, previousPlanId, plan: null, feedbackDecision: null, comparison: null, activation: null, blockers: rejected.blockers, kernel: { phaseAfter: rejected.phaseAfter, state: rejected.state } };
   }

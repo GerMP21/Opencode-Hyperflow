@@ -225,9 +225,11 @@ Rules the kernel enforces:
 
 1. Exactly one phase value at a time, always one of the 21 phases.
 2. The kernel is the only writer of `state.phase`. A repository check fails the build on any other assignment.
-3. A transition absent from the legal table is refused. The contract names at minimum these refusals: `SPEC_DRAFTED → IMPLEMENTING`, `PLAN_DRAFTED → SHIP_READY`, `PLAN_REJECTED → TASKS_READY`, `IMPLEMENTING → SHIP_READY`, `BLOCKED → SHIP_READY`, `STACK_UNKNOWN → PLAN_DRAFTED`.
+3. A transition absent from the legal table is refused. The table is an allowlist keyed by target phase, not a list of exceptions. It must always refuse at least: `SPEC_DRAFTED → IMPLEMENTING`, `PLAN_DRAFTED → SHIP_READY`, `PLAN_REJECTED → TASKS_READY`, `IMPLEMENTING → SHIP_READY`, `BLOCKED → SHIP_READY`, `STACK_UNKNOWN → PLAN_DRAFTED`.
 4. A refused transition leaves the phase unchanged and is recorded with the attempted target.
 5. Blockers are returned, not thrown: the caller gets the current phase, the blocking reasons, and the next legal action.
+
+The table lives in `src/core/schemas/transitions.ts`. Each entry lists the phases that may attempt its target, identity included, so an idempotent re-run is not a special case. `EMPTY` is a source for the phases a command can begin from, because a fresh project may enter at any command's entry phase. `INITIALIZED` and `BLOCKED` are enterable from every phase: a full reset returns the project to its initial state, and a failing command records the block in place. `BLOCKED` may recover to any phase except `SHIP_READY` and `HANDOFF_READY`, so release still passes through verification. Three targets — `IMPLEMENTING`, `VERIFIED`, and `SHIP_READY` — accept the attempt broadly so the finer gate can name the missing stack, approval, task, or source phase rather than returning a generic refusal.
 
 Every one of the 21 phases is reachable, including `SHIP_READY` and `HANDOFF_READY`, because `/hf-ship` and `/hf-handoff` are real commands that request those transitions. The full phase list, the approval kinds, and the state fields are specified in [Schemas](schemas.md).
 
@@ -314,7 +316,7 @@ Multi-repo is one project, one `.hyperflow/`, one task graph — not one workflo
 
 - The state gains a workspace manifest: each repository has an id, a root, a role, and its own detected languages and frameworks. Exactly one repository is primary.
 - A task names its repository. The scheduler refuses a task naming a repository that is not registered, and never dispatches work into a repository the task does not name.
-- Artifacts are written in the owning repository. The primary repository holds the aggregate quality report, with per-repository gate sections.
+- Evidence and gate results are written in the repository that produced them. The primary repository holds the aggregate report at `.hyperflow/verification/workspace-gates.json`, with every gate attributed to its repository. Project-wide artifacts — state, specs, plans, questions, decisions, and the task graph — stay in the primary repository, because they describe the project rather than one repository.
 - Stack detection runs per repository and reports separately; it does not merge two stacks into one answer.
 - A single-repository project keeps `project.root`, gets a manifest describing that one repository as primary, and behaves exactly as before.
 

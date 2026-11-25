@@ -11,7 +11,7 @@ import { COMMANDS, parseArguments, type Options } from "./cli/parse.js";
 import { runApprovalsCli } from "./cli/commands/approvals.js";
 import { runExportCli } from "./cli/commands/export.js";
 import { runInitCli } from "./cli/commands/init.js";
-import { runMetricsCli } from "./cli/commands/metrics.js";
+import { runMetricsCli, renderSummaryText } from "./cli/commands/metrics.js";
 import { runStatusCli } from "./cli/commands/status.js";
 
 const G = "\x1b[32m";
@@ -261,7 +261,7 @@ async function runInitCommand(options: Options): Promise<number> {
 }
 
 async function runStatusCommand(options: Options): Promise<number> {
-  const result = await runStatusCli({ target: targetFrom(options) });
+  const result = await runStatusCli({ target: targetFrom(options), metrics: options.metrics === true });
 
   if (wantsJson(options)) {
     console.log(JSON.stringify(result, null, 2));
@@ -287,6 +287,9 @@ async function runStatusCommand(options: Options): Promise<number> {
       ok("No blockers.");
     }
     console.log(`Next action: ${result.nextAction}`);
+    if (result.metrics !== null) {
+      for (const line of renderSummaryText(result.metrics)) console.log(line);
+    }
   }
   console.log();
   return result.exitCode;

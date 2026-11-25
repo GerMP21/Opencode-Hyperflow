@@ -431,7 +431,7 @@ Every scheduled worker is verified before the run advances: the task counts as c
 
 Process gates are judged from authoritative records, not file presence: specification validity from the specs' required content, question resolution from the question records, plan approval from the recorded approval, task atomicity from the task records. Measured gates compare against their configured threshold or maximum; coverage is parsed from the coverage output and compared with its threshold, and the refactor drift gate applies its maximum to unapproved drift, so an approved behaviour change is reported as approved rather than as zero. Each gate records its elapsed time. Per-gate evidence is written to disk and referenced from the report.
 
-**Writes.** `.hyperflow/quality-report.json` with the overall status, per-gate records, failures, warnings, recommendations, and generation time; per-gate evidence under `.hyperflow/verification/`.
+**Writes.** `.hyperflow/quality-report.json` with the overall status, per-gate records, failures, warnings, recommendations, and generation time; per-gate evidence under `.hyperflow/verification/`; the run's gate statuses in `.hyperflow/quality-gates.json`; and, in a multi-repository project, the per-repository roll-up at `.hyperflow/verification/workspace-gates.json` in the primary repository.
 
 **Refuses.** It does not mark a gate passing on file existence, and it does not treat setup-required as a pass. A gate that cannot run because its tooling is absent reports setup-required, names the missing prerequisite, and is listed separately from failures.
 

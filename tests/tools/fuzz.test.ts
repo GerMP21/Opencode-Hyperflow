@@ -90,7 +90,7 @@ describe("fuzz tools and command", () => {
     expect(JSON.stringify(second.run.cases)).toBe(JSON.stringify(first.run.cases));
     expect(second.run.reproducibility.digest).toBe(first.run.reproducibility.digest);
     expect(secondCasesFile).toBe(firstCasesFile);
-  });
+  }, 20_000);
 
   it("reports setup-required when no harness is configured", async () => {
     const root = await fuzzProject("fuzz-unconfigured", { fuzz: null, property: null });

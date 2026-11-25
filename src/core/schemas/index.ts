@@ -2,6 +2,13 @@ import { z, toJSONSchema } from "zod";
 
 export const CURRENT_SCHEMA_VERSION = 1;
 
+/**
+ * Version of a single telemetry/audit record. Distinct from the state schema
+ * version: an audit log is read across releases, so its records carry their
+ * own version and a reader refuses one it does not understand.
+ */
+export const TELEMETRY_EVENT_VERSION = 1;
+
 export const workflowPhases = [
   "EMPTY",
   "INITIALIZED",
@@ -375,6 +382,10 @@ export const TestMapSchema = z.object({
   typecheck: nullableStringSchema,
   /** The browser end-to-end command, when the project already has one. */
   browser: nullableStringSchema.optional(),
+  /** The detected browser framework, recorded apart from the command. */
+  browserFramework: nullableStringSchema.optional(),
+  /** The registered repository that owns the browser suite, when it is not the primary. */
+  browserRepo: nullableStringSchema.optional(),
   commands: commandMapSchema,
   missingDependencies: z.array(z.string().min(1))
 }).strict();
@@ -417,6 +428,8 @@ export const AuditEventSchema = z.object({
   phase: WorkflowPhaseSchema,
   occurredAt: isoDateTimeSchema,
   actor: z.enum(["user", "agent", "tool", "system"]),
+  /** Present on every record written by this release; older records read as version 1. */
+  version: z.number().int().min(1).optional(),
   details: z.record(z.string().min(1), z.unknown())
 }).strict();
 export type AuditEvent = z.infer<typeof AuditEventSchema>;

@@ -220,6 +220,7 @@ describe("artifact-repository", () => {
         phase: "PLAN_DRAFTED",
         occurredAt: now,
         actor: "system",
+        version: 1,
         details: { id: "PLAN-0001" }
       })
     );

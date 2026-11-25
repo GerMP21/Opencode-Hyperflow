@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { hf_collect_metrics, hf_report_metrics, readAuditEvents, renderHtmlReport } from "../../src/tools/telemetry.js";
+import { hf_collect_metrics, hf_report_metrics, readAuditEvents, readAuditStore, renderHtmlReport } from "../../src/tools/telemetry.js";
 
 function event(index: number, event: string, phase: string, occurredAt: string, details: Record<string, unknown> = {}) {
   return {
@@ -78,6 +78,29 @@ describe("telemetry capture", () => {
     const events = await readAuditEvents(root);
 
     expect(events.map((item) => item.id)).toEqual(["EVENT-0001", "EVENT-0002"]);
+    // A record written before the version field existed reads as version 1.
+    expect(events.every((item) => item.version === 1)).toBe(true);
+  });
+
+  it("counts unreadable, unattributable, and unsupported records as exclusions", async () => {
+    const root = await fixture([
+      event(1, "command.hf-init", "INITIALIZED", "2026-01-01T00:00:00.000Z"),
+      { ...event(2, "command.hf-plan", "PLAN_CONFIRMED", "2026-01-01T00:30:00.000Z"), version: 2 },
+      event(3, "command.hf-plan", "NOT_A_PHASE", "2026-01-01T01:00:00.000Z")
+    ]);
+    await appendFile(join(root, ".hyperflow", "audit.log"), "{not json}\n", "utf8");
+
+    const store = await readAuditStore(root);
+
+    expect(store.events.map((item) => item.id)).toEqual(["EVENT-0001"]);
+    expect(store.excluded).toEqual({
+      total: 3,
+      byReason: { unattributable: 1, unreadable: 1, unsupported: 1 }
+    });
+
+    const { summary } = await hf_collect_metrics({ targetDir: root });
+    expect(summary.excluded.total).toBe(3);
+    expect(summary.excluded.byReason.unsupported).toBe(1);
   });
 
   it("reports absence rather than zero when no events were recorded", async () => {

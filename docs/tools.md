@@ -456,6 +456,12 @@ This trio replaces a single implementation tool. A host tool call cannot supply 
 **Refuses.** Nothing beyond unreadable input. It does not invent a root cause: when the log does not support one, `likelyRootCause` is `null` and `truncated` says whether the input was truncated.
 **Evidence.** None written; the summary is the evidence.
 
+### Browser automation
+
+A browser stack is optional. HyperFlow never bundles, downloads, or installs a browser driver, and it never rewrites the host's MCP configuration. When the host exposes an MCP surface and the project records a browser stack in `.hyperflow/test-map.json` or its package manifest, the plugin reports the browser server the host already configures and the session context names it. When no server is configured, nothing is registered and `doctor` reports `BROWSER_SERVER_ABSENT` with the manual step. A server the user disabled stays disabled.
+
+The browser end-to-end suite itself is a test kind: `.hyperflow/test-map.json` records the detected framework, the command, and the repository that owns it. The gate is optional and never blocks release when no suite is configured.
+
 ### `hf_run_bdd`
 
 **Purpose.** Run the configured BDD suite and record the scenario count and verdict.

@@ -69,6 +69,28 @@ describe("plan comparison", () => {
     expect(markdown).toContain("Net: high +1, medium 0, low -1.");
   });
 
+  it("classifies completed predecessor work as abandoned when its specs leave the plan", async () => {
+    const root = await comparisonFixture();
+    const repository = new ArtifactRepository(root);
+    const tasks = await repository.readTasks();
+    if (tasks === null) throw new Error("missing tasks");
+    await repository.writeTasks({
+      ...tasks,
+      tasks: tasks.tasks.map((task) => ({ ...task, status: "completed" })),
+      completed: tasks.tasks.map((task) => task.id)
+    });
+
+    const comparison = await buildPlanComparison({ targetDir: root, previousPlanId: "PLAN-0001", planId: "PLAN-0002" });
+
+    expect(comparison.migration.required).toBe(true);
+    expect(comparison.migration.steps).toEqual([
+      expect.objectContaining({ taskId: "TASK-0001", classification: "valid" }),
+      expect.objectContaining({ taskId: "TASK-0002", classification: "abandon" })
+    ]);
+    expect(comparison.markdown).toContain("TASK-0002 (abandon)");
+    expect(comparison.markdown).toContain("Some completed work must be redone or abandoned");
+  });
+
   it("reports every dimension as unchanged when the recorded structures match", async () => {
     const root = await comparisonFixture();
     const repository = new ArtifactRepository(root);

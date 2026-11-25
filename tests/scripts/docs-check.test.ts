@@ -9,12 +9,18 @@ import {
   changelogCurrentSection,
   claimedSchemaVersion,
   claimedToolCount,
+  cliCommandsFromSource,
+  cliFlagsFromSource,
+  documentedCliFlags,
+  documentedGateIds,
   documentedSchemaVersion,
   findBrokenLinks,
   findStaleMarkers,
   futureTenseClaims,
+  gateIdsFromSource,
   missingApprovalKinds,
   registryEntryCount,
+  registryToolNames,
   schemaVersionFromSource
 } from "../../scripts/docs-check-lib.mjs";
 
@@ -82,5 +88,40 @@ describe("documentation truth helpers", () => {
     expect(futureTenseClaims("The v1.0 release will contain 36 tools.")).toEqual(["will contain"]);
     expect(claimedToolCount("The 36 tools are registry entries.")).toBe(36);
     expect(registryEntryCount('entry("a", "", z.object({}), run);\nentry("b", "", z.object({}), run);')).toBe(2);
+  });
+
+  it("reads the registry names, gate ids, and CLI surface from source", () => {
+    const registry = 'entry("hf_one", "One", z.object({}), run);\nentry("hf_two", "Two", z.object({}), run);';
+    expect(registryToolNames(registry)).toEqual(["hf_one", "hf_two"]);
+
+    const gates = 'export const gateIds = [\n  "stackKnown",\n  "unitTestsPass"\n] as const;';
+    expect(gateIdsFromSource(gates)).toEqual(["stackKnown", "unitTestsPass"]);
+
+    const parser = [
+      'export const COMMANDS = ["install", "status", "metrics"] as const;',
+      'const FLAG_OPTIONS = new Set(["json", "metrics", "help"]);',
+      'const VALUE_OPTIONS = new Set(["target", "reason"]);'
+    ].join("\n");
+    expect(cliCommandsFromSource(parser)).toEqual(["install", "status", "metrics"]);
+    expect(cliFlagsFromSource(parser)).toEqual({ flags: ["json", "metrics", "help"], values: ["target", "reason"] });
+  });
+
+  it("finds the README gate table and documented CLI flags", () => {
+    const markdown = [
+      "## Quality gates",
+      "|---|---|---|",
+      "| `stackKnown` | yes | — |",
+      "| `browserE2ePasses` (browser, optional) | no | — |",
+      "",
+      "## Safety model",
+      "| `notAGate` | yes | — |"
+    ].join("\n");
+    expect(documentedGateIds(markdown)).toEqual(["stackKnown", "browserE2ePasses"]);
+
+    const docs = "Run `npx opencode-hyperflow status --metrics` or `opencode-hyperflow install --dry-run`.";
+    expect(documentedCliFlags(docs)).toEqual([
+      { command: "status", flag: "metrics" },
+      { command: "install", flag: "dry-run" }
+    ]);
   });
 });

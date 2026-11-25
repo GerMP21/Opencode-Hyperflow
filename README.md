@@ -108,22 +108,22 @@ npx opencode-hyperflow install --preset none       # remove HyperFlow's assignme
 
 | Agent | Model |
 |---|---|
-| `hyper-conductor` | `qwen4-max#high` |
-| `spec-architect` | `kimi-k3.1-pro#high` |
-| `prd-ingestor` | `deepseek-v4.1-flash#high` |
-| `planning-master` | `qwen4-max#high` |
-| `task-slicer` | `deepseek-v4.1-flash#low` |
-| `bdd-writer` | `deepseek-v4.1-flash#low` |
-| `test-strategist` | `glm-5.3#high` |
-| `build-engineer` | `deepseek-v4.1-flash#high` |
-| `review-sentinel` | `deepseek-v4-pro#high` |
-| `security-auditor` | `deepseek-v4-pro#max` |
-| `fuzz-smith` | `deepseek-v4.1-flash#high` |
-| `ablation-analyst` | `deepseek-v4.1-flash#low` |
-| `product-interviewer` | `qwen4-max#low` |
-| `docs-librarian` | `minimax-m3.1-flash#low` |
-| `release-guardian` | `glm-5.3#high` |
-| `context-steward` | `minimax-m3.1-flash#low` |
+| `hyper-conductor` | `opencode-go/qwen4-max#high` |
+| `spec-architect` | `opencode-go/kimi-k3.1-pro#high` |
+| `prd-ingestor` | `opencode-go/deepseek-v4.1-flash#high` |
+| `planning-master` | `opencode-go/qwen4-max#high` |
+| `task-slicer` | `opencode-go/deepseek-v4.1-flash#low` |
+| `bdd-writer` | `opencode-go/deepseek-v4.1-flash#low` |
+| `test-strategist` | `opencode-go/glm-5.3#high` |
+| `build-engineer` | `opencode-go/deepseek-v4.1-flash#high` |
+| `review-sentinel` | `opencode-go/deepseek-v4-pro#high` |
+| `security-auditor` | `opencode-go/deepseek-v4-pro#max` |
+| `fuzz-smith` | `opencode-go/deepseek-v4.1-flash#high` |
+| `ablation-analyst` | `opencode-go/deepseek-v4.1-flash#low` |
+| `product-interviewer` | `opencode-go/qwen4-max#low` |
+| `docs-librarian` | `opencode-go/minimax-m3.1-flash#low` |
+| `release-guardian` | `opencode-go/glm-5.3#high` |
+| `context-steward` | `opencode-go/minimax-m3.1-flash#low` |
 
 </details>
 
@@ -202,7 +202,7 @@ Sixteen gates are evaluated during `/hf-verify`. A gate that cannot run reports 
 | `securityReviewPasses` | yes | — |
 | `specDrift` | yes | max 0 |
 | `behaviorDriftForRefactor` | yes | max 0 |
-| `e2ePasses` (browser, optional) | no | — |
+| `browserE2ePasses` (browser, optional) | no | — |
 
 ## Safety model
 

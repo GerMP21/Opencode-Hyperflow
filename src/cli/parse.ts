@@ -8,7 +8,7 @@ export const ALIASES: Record<string, (typeof COMMANDS)[number]> = {
   "hf-approvals": "approvals",
 };
 
-const FLAG_OPTIONS = new Set(["global", "dry-run", "json", "force", "minimal", "remove-backups", "allow-unresolved", "html", "help"]);
+const FLAG_OPTIONS = new Set(["global", "dry-run", "json", "force", "minimal", "remove-backups", "allow-unresolved", "html", "metrics", "help"]);
 const VALUE_OPTIONS = new Set(["target", "output", "preset", "reason"]);
 
 export type OptionValue = string | boolean;

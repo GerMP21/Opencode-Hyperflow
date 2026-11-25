@@ -53,6 +53,29 @@ describe("replan version chain", () => {
     expect(history[1]).toMatchObject({ id: "PLAN-0001", version: 1, supersedes: null, status: "superseded" });
   });
 
+  it("keeps the previous plan active until the new version is confirmed", async () => {
+    const root = await confirmedProject("replan-activation");
+    const repository = new ArtifactRepository(root);
+    await runPlanCommand({ target: root, approve: true });
+
+    const unconfirmed = await runReplanCommand({ target: root, feedback: "Shift the storage layer.", approve: false });
+    const afterUnconfirmed = await repository.readState();
+    const draft = await repository.readPlan(unconfirmed.plan?.id ?? "PLAN-0002");
+
+    expect(unconfirmed.ok).toBe(true);
+    expect(afterUnconfirmed?.activePlanId).toBe("PLAN-0001");
+    expect(afterUnconfirmed?.approvals.planApproved).toBe(false);
+    expect(draft?.frontmatter.status).toBe("draft");
+    expect(unconfirmed.activation).toBeNull();
+
+    const confirmed = await runReplanCommand({ target: root, feedback: "Shift the storage layer.", approve: true });
+    const afterConfirmed = await repository.readState();
+
+    expect(confirmed.ok).toBe(true);
+    expect(afterConfirmed?.activePlanId).toBe("PLAN-0003");
+    expect(afterConfirmed?.approvals.planApproved).toBe(true);
+  });
+
   it("preserves declared independence and leaves a new spec undeclared", async () => {
     const root = await confirmedProject("replan-inherit");
     const repository = new ArtifactRepository(root);

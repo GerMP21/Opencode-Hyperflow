@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import type { CommandResult } from "./types.js";
@@ -103,7 +103,16 @@ export async function independentDependencies(target: string): Promise<Record<st
 export async function linkPackageForInstall(target: string, root: string): Promise<void> {
   const destination = join(target, "node_modules", "opencode-hyperflow");
   await mkdir(dirname(destination), { recursive: true });
-  await symlink(root, destination, "dir");
+  try {
+    await symlink(root, destination, "dir");
+  } catch {
+    // Windows runners cannot always create directory symlinks. The installer
+    // only needs the manifest and the built tree, so copy those instead.
+    await mkdir(destination, { recursive: true });
+    for (const entry of ["package.json", "dist"]) {
+      await cp(join(root, entry), join(destination, entry), { recursive: true });
+    }
+  }
 }
 
 export function errorMessage(error: unknown): string {

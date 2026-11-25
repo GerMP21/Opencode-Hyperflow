@@ -212,6 +212,13 @@ async function shipQualityFixture(ctx: ReleaseContext): Promise<string> {
   const target = await ctx.fixture("v02-quality-project");
   await ctx.writeFixtureFiles(target, { ...mvpFiles("release-quality"), ".github/workflows/ci.yml": "name: existing\n" });
   await initFixture(ctx, target);
+  // This fixture exercises CI generation, not the journey: place the project at
+  // the phase the test-map step belongs to instead of relying on a permissive
+  // transition from an earlier phase.
+  const artifacts = await ctx.load<Artifacts>("core/artifacts/index.js");
+  const repository = new artifacts.ArtifactRepository(target);
+  const state = await repository.readState();
+  if (state !== null) await repository.writeState({ ...state, phase: "TASKS_READY" });
   const testmap = await ctx.load<TestmapModule>("workflows/commands/testmap.js");
   const ship = await ctx.load<ShipModule>("workflows/commands/ship.js");
   const tools = await ctx.load<Tools>("tools/index.js");

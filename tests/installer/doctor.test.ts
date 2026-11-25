@@ -396,3 +396,35 @@ async function listFiles(directory: string): Promise<string[]> {
 	);
 	return nested.flat();
 }
+
+describe("browser automation check", () => {
+	it("reports a configured browser server without enabling it", async () => {
+		const root = await installedProject("browser-server", { unit: null, lint: null });
+		await writeFile(join(root, "package.json"), JSON.stringify({ name: "fixture", devDependencies: { "@playwright/test": "1.0.0" } }), "utf8");
+		await writeFile(join(root, "opencode.json"), JSON.stringify({
+			plugins: [".opencode/plugins/hyperflow"],
+			mcp: { playwright: { type: "local", command: ["npx", "@playwright/mcp"] } }
+		}), "utf8");
+
+		const result = await runDoctor({ target: root, executeCommands: false });
+
+		expect(result.checks.find((check) => check.code === "BROWSER_SERVER_AVAILABLE")).toBeDefined();
+	});
+
+	it("reports a missing server for a browser stack", async () => {
+		const root = await installedProject("browser-missing", { unit: null, lint: null });
+		await writeFile(join(root, "package.json"), JSON.stringify({ name: "fixture", devDependencies: { "@playwright/test": "1.0.0" } }), "utf8");
+
+		const result = await runDoctor({ target: root, executeCommands: false });
+
+		expect(result.checks.find((check) => check.code === "BROWSER_SERVER_ABSENT")).toBeDefined();
+	});
+
+	it("does not require browser automation when no stack is registered", async () => {
+		const root = await installedProject("browser-absent", { unit: null, lint: null });
+
+		const result = await runDoctor({ target: root, executeCommands: false });
+
+		expect(result.checks.find((check) => check.code === "BROWSER_STACK_ABSENT")).toBeDefined();
+	});
+});

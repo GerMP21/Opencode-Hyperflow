@@ -122,7 +122,6 @@ function nextActionFor(phase: string, blocked: boolean): string {
     TEST_STRATEGY_READY: "Run hf-implement.",
     IMPLEMENTED: "Run hf-verify.",
     VERIFIED: "Run hf-review.",
-    REVIEWED: "Run hf-ship.",
     SHIP_READY: "Run hf-ship.",
   };
   return map[phase] ?? "No next action is defined for this phase.";

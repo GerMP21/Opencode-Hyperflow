@@ -81,3 +81,47 @@ export function futureTenseClaims(section) {
 export function registryEntryCount(source) {
   return (source.match(/\bentry\("/g) ?? []).length;
 }
+
+/** Every tool name declared in the registry table. */
+export function registryToolNames(source) {
+  return [...source.matchAll(/\bentry\("([a-z0-9_]+)"/g)].map((match) => match[1]);
+}
+
+/** The sixteen evaluated gate ids, read from the schema array. */
+export function gateIdsFromSource(source) {
+  const block = /export const gateIds = \[([\s\S]*?)\] as const;/.exec(source);
+  return block?.[1] === undefined ? [] : [...block[1].matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+}
+
+/** The package commands the parser accepts. */
+export function cliCommandsFromSource(source) {
+  const block = /export const COMMANDS = \[([\s\S]*?)\] as const;/.exec(source);
+  return block?.[1] === undefined ? [] : [...block[1].matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+}
+
+/** The boolean and value flags the parser accepts. */
+export function cliFlagsFromSource(source) {
+  const read = (name) => {
+    const block = new RegExp(`const ${name} = new Set\\(\\[([\\s\\S]*?)\\]\\);`).exec(source);
+    return block?.[1] === undefined ? [] : [...block[1].matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+  };
+  return { flags: read("FLAG_OPTIONS"), values: read("VALUE_OPTIONS") };
+}
+
+/** Gate identifiers presented in the README's quality-gate table. */
+export function documentedGateIds(markdown) {
+  const section = /## Quality gates[\s\S]*?(?=\n## )/.exec(markdown)?.[0] ?? "";
+  return [...section.matchAll(/^\|\s*`([A-Za-z0-9]+)`/gm)].map((match) => match[1]);
+}
+
+/** Every `opencode-hyperflow <command> --flag` occurrence in operator documentation. */
+export function documentedCliFlags(markdown) {
+  const found = [];
+  for (const match of markdown.matchAll(/`?opencode-hyperflow\s+([a-z][a-z-]*)([^`\n]*)/g)) {
+    const command = match[1];
+    const rest = match[2] ?? "";
+    for (const flag of rest.matchAll(/--([a-z][a-z-]*)/g)) found.push({ command, flag: flag[1] });
+  }
+  const unique = new Map(found.map((entry) => [`${entry.command}:${entry.flag}`, entry]));
+  return [...unique.values()];
+}

@@ -1,5 +1,5 @@
 import { type ArtifactRepository } from "../artifacts/index.js";
-import { assertLegalPhaseTransition, isLegalPhaseTransition } from "../schemas/transitions.js";
+import { assertLegalPhaseTransition, isLegalPhaseTransition, legalSourcesFor } from "../schemas/transitions.js";
 import { createInitialState, type ActiveChange, type State, type WorkflowPhase } from "../schemas/index.js";
 
 export type WorkflowOperation = "read" | "edit-hyperflow" | "edit-app-code" | "dependency-install" | string;
@@ -69,7 +69,12 @@ export class WorkflowKernel {
         ok: false,
         phaseBefore,
         phaseAfter: phaseBefore,
-        blockers: [{ code: "ILLEGAL_PHASE_TRANSITION", message: `Illegal phase transition: ${phaseBefore} -> ${request.targetPhase}` }]
+        blockers: [{
+          code: "ILLEGAL_PHASE_TRANSITION",
+          message:
+            `Illegal phase transition: ${phaseBefore} -> ${request.targetPhase}. ` +
+            `${request.targetPhase} can only be reached from ${legalSourcesFor(request.targetPhase).join(" or ")}.`
+        }]
       };
     }
 

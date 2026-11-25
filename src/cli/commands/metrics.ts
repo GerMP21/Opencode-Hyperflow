@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 
-import { hf_collect_metrics, hf_report_metrics, type TelemetryMeasure } from "../../tools/telemetry.js";
+import { hf_collect_metrics, hf_report_metrics, type TelemetryMeasure, type TelemetrySummary } from "../../tools/telemetry.js";
 
 /**
  * `metrics` collects the workflow summary and, optionally, renders the static
@@ -33,6 +33,32 @@ function renderMeasures(title: string, measures: readonly TelemetryMeasure[]): s
   return lines;
 }
 
+/**
+ * The text summary shared by the `metrics` command and `status --metrics`, so
+ * the two surfaces cannot drift apart.
+ */
+export function renderSummaryText(summary: TelemetrySummary): string[] {
+  const lines = ["", `${B}[i]${RESET} workflow metrics — local only, nothing left this project`, ""];
+  const groups = [
+    ["Speed", summary.questions.speed],
+    ["Quality", summary.questions.quality],
+    ["Token efficiency", summary.questions.tokens],
+    ["Adoption", summary.questions.adoption]
+  ] as const;
+  for (const [title, measures] of groups) {
+    lines.push(...renderMeasures(title, measures), "");
+  }
+  if (summary.excluded.total > 0) {
+    const { unattributable, unreadable, unsupported } = summary.excluded.byReason;
+    lines.push(
+      `${Y}excluded${RESET}: ${String(summary.excluded.total)} observation(s) — ` +
+        `unattributable ${String(unattributable)}, unreadable ${String(unreadable)}, unsupported ${String(unsupported)}`,
+      ""
+    );
+  }
+  return lines;
+}
+
 export async function runMetricsCli(options: MetricsCliOptions): Promise<number> {
   const target = resolve(options.target);
   const collected = await hf_collect_metrics({ targetDir: target });
@@ -54,15 +80,6 @@ export async function runMetricsCli(options: MetricsCliOptions): Promise<number>
     console.log(`${G}[ok]${RESET} summary: ${collected.path}`);
   }
 
-  console.log("");
-  console.log(`${B}[i]${RESET} workflow metrics — local only, nothing left this project`);
-  console.log("");
-  for (const line of renderMeasures("Speed", collected.summary.questions.speed)) console.log(line);
-  console.log("");
-  for (const line of renderMeasures("Quality", collected.summary.questions.quality)) console.log(line);
-  console.log("");
-  for (const line of renderMeasures("Token efficiency", collected.summary.questions.tokens)) console.log(line);
-  console.log("");
-  for (const line of renderMeasures("Adoption", collected.summary.questions.adoption)) console.log(line);
+  for (const line of renderSummaryText(collected.summary)) console.log(line);
   return 0;
 }

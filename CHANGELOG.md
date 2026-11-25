@@ -36,6 +36,18 @@ The repository carries the v1.0 feature set on OpenCode 2 at package version `0.
 - **Schema v1** carries gate thresholds and maximums, task repository bindings and plan supersede chains; multi-repository data lives in the separate `.hyperflow/workspace.json` manifest at version 1.
 - **Every shipped asset carries version and status metadata**, and the documentation describes the shipped contract rather than a target state.
 
+### Fixed
+
+- **`status --metrics` is accepted and prints the telemetry summary**, instead of failing as an unknown option while the documentation promised it.
+- **Telemetry records carry an event version**; a newer store is refused rather than misread, and excluded observations are counted by reason.
+- **The host SDK is pinned to the audited minor**, and `zod` is raised to 4.6.7 to clear a high-severity advisory.
+- **Browser automation is passed through from the host**, never installed, written, or enabled: a configured server is reported, and an absent one is reported instead of invented.
+- **Phase transitions are an explicit allowlist**, so a pair that was never legal cannot be reached by omission.
+- **Initialisation detects every registered repository's stack**, and verification writes the per-repository gate roll-up into the primary repository.
+- **The documentation check validates gate identifiers, CLI flags, and registry tool names**, so a claim the code cannot satisfy fails the build.
+- **A tag-triggered release workflow** runs the gate, checks the tag against the manifest, and publishes with provenance; the CI matrix covers Linux, macOS, and Windows on Node 20 and 22.
+- **The production dependency audit** fails on a high advisory in a direct dependency and reports upstream advisories with their owning package.
+
 ## [0.1.0] — 2026-05-21
 
 First published line. The deterministic core, built for the OpenCode 1 SDK.

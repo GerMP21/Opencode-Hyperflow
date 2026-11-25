@@ -199,7 +199,7 @@ jq -c 'select(.event | test("migration"))' .hyperflow/audit.log
 cat .hyperflow/telemetry/summary.json
 ```
 
-An audit line has the shape `{ id, runId, event, phase, occurredAt, actor, details }`. The `actor` is
+An audit line has the shape `{ id, version, runId, event, phase, occurredAt, actor, details }`; a record written before the version field existed reads as version 1. The `actor` is
 `user`, `agent`, `tool`, or `system`. The static telemetry report is generated on request from the
 summary; it opens offline and needs no server or external asset.
 

@@ -6,6 +6,7 @@ import { detectProjectConventions } from "../adapters/project-conventions.js";
 import { detectStack } from "../adapters/stack-detection.js";
 import { selectTests, type TestSelection } from "../adapters/test-selection.js";
 import { ArtifactRepository, atomicWriteFile, atomicWriteJson } from "../core/artifacts/index.js";
+import { collectWorkspaceGates, findRepositoryByName, loadWorkspace, readWorkspaceManifest, type CollectWorkspaceGatesResult } from "../core/workspace.js";
 import { isDeployCommand } from "../core/shell/classify.js";
 import {
   CURRENT_SCHEMA_VERSION,
@@ -54,6 +55,8 @@ export interface VerifyProjectResult {
   path: string;
   report: QualityReport;
   parsedFailures: ParsedFailures[];
+  /** Present for a multi-repository project: the roll-up written in the primary repository. */
+  workspaceGates: CollectWorkspaceGatesResult | null;
 }
 
 export interface SelectTestsOptions {
@@ -606,7 +609,16 @@ export async function hf_verify_project(options: VerifyProjectOptions): Promise<
         durationMs: Date.now() - started
       }, { id: browserGateId, status: "setup-required", command: null });
     } else {
-      const run = await hf_run_tests({ targetDir: root, command, logName: "browser" });
+      // A suite owned by a secondary repository runs there and is attributed
+      // to it; the suite itself is never copied into the primary root.
+      const ownerName = testMap?.browserRepo ?? null;
+      let runDirectory = root;
+      if (ownerName !== null) {
+        const workspace = await loadWorkspace(root).catch(() => null);
+        const owner = workspace === null ? undefined : findRepositoryByName(workspace, ownerName);
+        if (owner !== undefined) runDirectory = owner.absolutePath;
+      }
+      const run = await hf_run_tests({ targetDir: runDirectory, command, logName: "browser" });
       if (!run.ok) parsedFailures.push(hf_parse_failures(run));
       // A configured suite that fails is a failure, never setup-required.
       const status: QualityGate["status"] = run.ok ? "passed" : "failed";
@@ -623,7 +635,7 @@ export async function hf_verify_project(options: VerifyProjectOptions): Promise<
         maximum: settings.maximum,
         value: run.exitCode,
         durationMs: Date.now() - started
-      }, { id: browserGateId, status, command, exitCode: run.exitCode, stdout: run.stdout, stderr: run.stderr, durationMs: run.durationMs }, run.logPath ?? undefined);
+      }, { id: browserGateId, status, command, repository: ownerName, exitCode: run.exitCode, stdout: run.stdout, stderr: run.stderr, durationMs: run.durationMs }, run.logPath ?? undefined);
     }
   }
 
@@ -654,7 +666,16 @@ export async function hf_verify_project(options: VerifyProjectOptions): Promise<
   if (state !== null) {
     await repository.writeState({ ...state, updatedAt: new Date().toISOString(), gates: Object.fromEntries(gates.map((gate) => [gate.id, gate.status])) });
   }
-  return { ok: blocking.length === 0, path, report, parsedFailures };
+
+  // Record this run's gate statuses where the workspace roll-up reads them,
+  // then aggregate every registered repository into the primary repository.
+  await atomicWriteJson(join(root, ".hyperflow", "quality-gates.json"), QualityGatesSchema.parse({ version: CURRENT_SCHEMA_VERSION, gates }));
+  const workspaceManifest = await readWorkspaceManifest(root).catch(() => null);
+  const workspaceGates = workspaceManifest !== null && workspaceManifest.repositories.length > 1
+    ? await collectWorkspaceGates(root)
+    : null;
+
+  return { ok: blocking.length === 0, path, report, parsedFailures, workspaceGates };
 }
 
 function stripRecommendations(selection: TestSelection): TestMap {

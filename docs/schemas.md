@@ -118,7 +118,28 @@ interface WorkspaceManifest {
 | Duplicate registration | Registering the same path twice is refused; the manifest is unchanged. |
 | Unknown repository | A task naming a repository absent from the manifest is refused at execution. |
 | Task binding | A generated task binds the repository its spec declares, or the primary repository when it declares none. An unregistered name is refused. |
-| Detection | Stacks are detected per repository and never merged into one project-wide answer. |
+| Detection | Stacks are detected per repository and never merged into one project-wide answer. `/hf-init` detects every registered repository and persists the result with the manifest; a repository that cannot be read is reported without discarding the others. |
+| Gate roll-up | `/hf-verify` writes each run's gate record, then the aggregate report at `.hyperflow/verification/workspace-gates.json` in the primary repository. A single-repository project produces no roll-up. |
+
+### Workspace gate roll-up — `.hyperflow/verification/workspace-gates.json`
+
+```ts
+interface WorkspaceGateReport {
+  version: 1;
+  primaryRepository: string;
+  repositories: Array<{
+    repository: string;
+    path: string;
+    role: "primary" | "secondary";
+    gates: QualityGate[];
+    summary: { passed: number; failed: number; pending: number; skipped: number; setupRequired: number };
+    evidencePath: string | null;   // that repository's own gate record
+  }>;
+  summary: { passed: number; failed: number; pending: number; skipped: number; setupRequired: number };
+}
+```
+
+The roll-up is written by `/hf-verify` in the primary repository. Every gate stays attributed to the repository that produced it; a repository that recorded no gates is still listed, with an empty summary, so its absence is visible rather than silent.
 
 ## Phases and transitions
 
@@ -559,35 +580,51 @@ interface TelemetryEvent {
 ### Summary — `.hyperflow/telemetry/summary.json`
 
 ```ts
+interface TelemetryMeasure {
+  name: string;
+  value: number | string | null;   // null means it could not be measured
+  unit: string;
+  reason: string | null;
+}
+
 interface TelemetrySummary {
   version: 1;
-  eventFormatVersion: number;      // the store version it aggregated
   generatedAt: string;
-  eventCount: number;
-  speed: {
-    timeBetweenPhases: Record<string, number>;   // phase → ms
-    timePerTask: number | null;
+  phase: string;
+  counters: {
+    specsCreated: number;
+    questionsResolved: number;
+    decisionsRecorded: number;
+    planVersions: number;
+    tasksCompleted: number;
+    repairLoops: number;
+    fuzzRuns: number;
+    ablationRuns: number;
+    events: number;
+    approvalsRecorded: number;
   };
+  gates: { total: number; passed: number; failed: number; setupRequired: number };
   quality: {
-    testPassRate: number | null;
-    driftFindings: number | null;
+    overall: string | null;
     coverage: number | null;
-    fuzzFailures: number | null;
-    ablationSensitivity: number | null;
+    ablationSensitivity: string | null;
+    fuzzStatus: string | null;
   };
-  efficiency: {
-    tokensApproxPerPhase: Record<string, number>;
-  };
-  adoption: {
-    commandsUsed: string[];
-    dropOffPhase: WorkflowPhase | null;
-    overrideFrequency: number | null;
-    approvalsRequested: number | null;
+  durations: { firstEventAt: string | null; lastEventAt: string | null; spanMs: number | null };
+  questions: {
+    speed: TelemetryMeasure[];
+    quality: TelemetryMeasure[];
+    tokens: TelemetryMeasure[];
+    adoption: TelemetryMeasure[];
   };
   unavailable: string[];           // metrics the events cannot determine
-  exclusions: {
-    count: number;
-    reasons: string[];             // why observations were left out
+  excluded: {
+    total: number;
+    byReason: {
+      unattributable: number;      // no phase or time to tie the event to
+      unreadable: number;          // the line could not be parsed
+      unsupported: number;         // written under a newer event version
+    };
   };
 }
 ```
@@ -595,9 +632,10 @@ interface TelemetrySummary {
 Rules:
 
 - A metric that cannot be measured is listed in `unavailable` and is not estimated. An empty history reports absence, not zeros.
-- An observation that cannot be attributed to a phase, task, or command is excluded and counted in `exclusions`.
+- An observation that cannot be attributed to a phase, task, or command is excluded and counted in `excluded.byReason`, never estimated.
+- Every aggregated value is a `TelemetryMeasure`: a null value carries the reason it could not be measured.
 - The static HTML report is generated from the summary and shows no figure the summary does not contain.
-- A reader that meets an unsupported store version reports the incompatibility and produces no summary.
+- A reader that meets an unsupported event version reports the incompatibility, counts the observation as `unsupported`, and produces no aggregated value from it.
 
 ## Scheduler run artifact
 
@@ -732,6 +770,7 @@ interface WorkflowRun {
 ```ts
 interface AuditEvent {
   id: string;                      // AUD-*
+  version: 1;                      // event format version; older records read as 1
   runId: string | null;
   event: string;                   // phase.transition, approval.granted, operation.refused, ...
   phase: WorkflowPhase;

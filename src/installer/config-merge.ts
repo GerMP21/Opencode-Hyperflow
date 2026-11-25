@@ -910,6 +910,10 @@ function validateEdit(before: string, after: string): void {
   }
 }
 
+export function stripJsonComments(text: string): string {
+  return stripComments(text);
+}
+
 function stripComments(text: string): string {
   let output = "";
   let index = 0;

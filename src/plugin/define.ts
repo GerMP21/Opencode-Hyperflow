@@ -1,6 +1,7 @@
 import { Plugin } from "@opencode/plugin";
 
 import { buildCommandRegistryWithPrompts, renderCommandBlockers, runCommandEntry, type CommandSessionDriver } from "./command-registry.js";
+import { detectBrowserAutomation } from "./browser-mcp.js";
 import { createContextHook, createToolGuard } from "./hooks.js";
 import { createRuntime } from "./runtime.js";
 import { addSkillsToEditor, loadSkillDefinitions } from "./skill-registry.js";
@@ -22,6 +23,9 @@ export const HyperFlowPlugin = Plugin.define({
     const runtime = createRuntime(context.location.directory);
     const registry = buildToolRegistry();
     const skills = await loadSkillDefinitions();
+    // Browser automation is passed through, never installed or rewritten: the
+    // host already owns the MCP servers, and the project decides the stack.
+    const browserAutomation = await detectBrowserAutomation(runtime.root, context.mcp ?? null).catch(() => null);
     const disposers: Array<() => Promise<void>> = [];
 
     try {
@@ -110,7 +114,9 @@ export const HyperFlowPlugin = Plugin.define({
         await skillRegistration.dispose();
       });
 
-      const contextHook = await context.session.hook("context", createContextHook(runtime));
+      const contextHook = await context.session.hook("context", createContextHook(runtime, {
+        browserAutomation: browserAutomation === null ? null : `${browserAutomation.available ? "available" : "unavailable"} — ${browserAutomation.reason}`
+      }));
       disposers.push(async () => {
         await contextHook.dispose();
       });

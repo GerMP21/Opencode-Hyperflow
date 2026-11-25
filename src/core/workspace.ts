@@ -100,6 +100,8 @@ export interface WorkspaceRepositoryStack {
   path: string;
   role: WorkspaceRepository["role"];
   stack: WorkspaceStack | null;
+  /** Present when this repository's detection failed; the others are unaffected. */
+  error?: string;
 }
 
 export interface WorkspaceStackReport {
@@ -332,16 +334,30 @@ export async function detectWorkspaceStacks(
   options: DetectWorkspaceStacksOptions
 ): Promise<WorkspaceStackReport> {
   const workspace = options.workspace ?? (await loadWorkspace(options.targetDir));
+  // One repository that cannot be read must not discard the others; the
+  // failure is reported on its own entry instead.
   const repositories = await Promise.all(
-    workspace.repositories.map(async (repository) => ({
-      name: repository.name,
-      path: repository.path,
-      role: repository.role,
-      stack: {
-        ...toWorkspaceStack(await detectStack(repository.absolutePath)),
-        packages: await detectWorkspacePackages(repository.absolutePath)
+    workspace.repositories.map(async (repository) => {
+      try {
+        return {
+          name: repository.name,
+          path: repository.path,
+          role: repository.role,
+          stack: {
+            ...toWorkspaceStack(await detectStack(repository.absolutePath)),
+            packages: await detectWorkspacePackages(repository.absolutePath)
+          }
+        };
+      } catch (error) {
+        return {
+          name: repository.name,
+          path: repository.path,
+          role: repository.role,
+          stack: null,
+          error: error instanceof Error ? error.message : String(error)
+        };
       }
-    }))
+    })
   );
 
   return {

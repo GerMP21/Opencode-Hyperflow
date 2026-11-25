@@ -101,7 +101,13 @@ async function materializePackedInstall(ctx: ReleaseContext, project: string, wo
       const to = join(nodeModules, dependency);
       await mkdir(dirname(to), { recursive: true });
       await rm(to, { recursive: true, force: true });
-      await symlink(from, to, "dir");
+      try {
+        await symlink(from, to, "dir");
+      } catch {
+        // A Windows runner may refuse a directory symlink; a copy is the same
+        // dependency graph for this check.
+        await cp(from, to, { recursive: true });
+      }
     }
   }
   await rm(extract, { recursive: true, force: true });

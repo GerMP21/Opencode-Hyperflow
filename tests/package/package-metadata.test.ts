@@ -47,4 +47,24 @@ describe("package metadata", () => {
       expect(existsSync(join(root, "dist", "index.d.ts"))).toBe(true);
     }
   });
+
+  it("keeps the README role table consistent with the opencode-go preset", async () => {
+    const readme = await readFile(join(root, "README.md"), "utf8");
+    const start = readme.indexOf("<summary>opencode-go role mapping</summary>");
+    const end = readme.indexOf("</details>", start);
+    expect(start).toBeGreaterThan(-1);
+    const section = readme.slice(start, end);
+    const rows = [...section.matchAll(/^\|\s*`([a-z-]+)`\s*\|\s*`([^`]+)`\s*\|$/gm)].map((match) => [match[1], match[2]] as const);
+
+    const preset = JSON.parse(await readFile(join(root, "src", "assets", "opencode", "presets", "opencode-go.json"), "utf8")) as {
+      agents: Record<string, { model: string; variant: string }>;
+    };
+
+    expect(rows).toHaveLength(Object.keys(preset.agents).length);
+    for (const [agent, shown] of rows) {
+      const entry = preset.agents[agent];
+      expect(entry, `${agent} is in the preset`).toBeDefined();
+      expect(shown, agent).toBe(`${entry?.model}#${entry?.variant}`);
+    }
+  });
 });

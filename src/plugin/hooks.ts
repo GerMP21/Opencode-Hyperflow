@@ -246,10 +246,18 @@ export function renderPermissionRefusal(verdict: PermissionVerdict): string {
  * system part, bounded to the phase, the blockers and the next actions — never
  * raw artifacts or logs.
  */
-export function createContextHook(runtime: PluginRuntime) {
+export function createContextHook(
+  runtime: PluginRuntime,
+  options: { browserAutomation?: string | null } = {}
+) {
   return async (input: { system: Array<{ type: "text"; text: string }> }): Promise<void> => {
     const summary = await summarizeWorkflow(runtime);
-    input.system.push({ type: "text", text: renderContextBlock(summary) });
+    const block = renderContextBlock(summary);
+    const note = options.browserAutomation ?? null;
+    input.system.push({
+      type: "text",
+      text: note === null ? block : `${block}\n\nBrowser automation:\n- ${note}`
+    });
   };
 }
 

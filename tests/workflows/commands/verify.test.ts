@@ -1,4 +1,5 @@
-import { cp, mkdtemp, readFile, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -35,4 +36,60 @@ describe("hf-verify command", () => {
     await expect(readFile(join(root, ".hyperflow", "handoff.md"), "utf8")).resolves.toContain("## Next action");
     await expect(readFile(join(root, ".hyperflow", "verification", "unit.log"), "utf8")).resolves.toContain("$ npm test");
   }, 10_000);
+
+  it("rolls each registered repository's gates into the primary repository", async () => {
+    const root = await mkdtemp(join(tmpdir(), "hyperflow-verify-workspace-"));
+    roots.push(root);
+    await cp(resolve("fixtures/mvp-workflow-project"), root, { recursive: true });
+    await writeFile(join(root, ".hyperflow", "workspace.json"), JSON.stringify({
+      version: 1,
+      repositories: [
+        { name: "root", path: ".", role: "primary", stack: null },
+        { name: "ml", path: "services/ml", role: "secondary", stack: null }
+      ]
+    }), "utf8");
+    await mkdir(join(root, "services", "ml", ".hyperflow"), { recursive: true });
+    await writeFile(join(root, "services", "ml", ".hyperflow", "quality-gates.json"), JSON.stringify({ version: 1, gates: [] }), "utf8");
+
+    const result = await runVerifyCommand({ target: root });
+
+    expect(result.verification.workspaceGates).not.toBeNull();
+    expect(result.verification.workspaceGates?.report.primaryRepository).toBe("root");
+    expect(result.verification.workspaceGates?.report.repositories.map((entry) => entry.repository)).toEqual(["ml", "root"]);
+    await expect(stat(join(root, ".hyperflow", "verification", "workspace-gates.json"))).resolves.toBeTruthy();
+  });
+
+  it("runs a browser suite in the repository that owns it", async () => {
+    const root = await mkdtemp(join(tmpdir(), "hyperflow-verify-browser-"));
+    roots.push(root);
+    await cp(resolve("fixtures/mvp-workflow-project"), root, { recursive: true });
+    await writeFile(join(root, ".hyperflow", "workspace.json"), JSON.stringify({
+      version: 1,
+      repositories: [
+        { name: "root", path: ".", role: "primary", stack: null },
+        { name: "ml", path: "services/ml", role: "secondary", stack: null }
+      ]
+    }), "utf8");
+    const testMapPath = join(root, ".hyperflow", "test-map.json");
+    const testMap = JSON.parse(await readFile(testMapPath, "utf8")) as Record<string, unknown>;
+    await writeFile(testMapPath, JSON.stringify({ ...testMap, browser: "node browser-run.cjs", browserFramework: "Playwright", browserRepo: "ml" }), "utf8");
+    await mkdir(join(root, "services", "ml"), { recursive: true });
+    await writeFile(join(root, "services", "ml", "browser-run.cjs"), "require('node:fs').writeFileSync('browser-ran.txt', '1');\n", "utf8");
+
+    const result = await runVerifyCommand({ target: root });
+
+    expect(result.verification.report.gates.find((gate) => gate.id === "browserE2ePasses")?.status).toBe("passed");
+    expect(existsSync(join(root, "services", "ml", "browser-ran.txt"))).toBe(true);
+    expect(existsSync(join(root, "browser-ran.txt"))).toBe(false);
+  });
+
+  it("leaves a single-repository verification without a workspace roll-up", async () => {
+    const root = await mkdtemp(join(tmpdir(), "hyperflow-verify-single-"));
+    roots.push(root);
+    await cp(resolve("fixtures/mvp-workflow-project"), root, { recursive: true });
+
+    const result = await runVerifyCommand({ target: root });
+
+    expect(result.verification.workspaceGates).toBeNull();
+  });
 });

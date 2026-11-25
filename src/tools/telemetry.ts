@@ -2,7 +2,7 @@ import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 import { ArtifactRepository, atomicWriteJson } from "../core/artifacts/index.js";
-import { type QualityReport, type State } from "../core/schemas/index.js";
+import { TELEMETRY_EVENT_VERSION, WorkflowPhaseSchema, type QualityReport, type State } from "../core/schemas/index.js";
 
 /**
  * Workflow telemetry.
@@ -12,15 +12,29 @@ import { type QualityReport, type State } from "../core/schemas/index.js";
  * reported as unavailable — never estimated, and never quietly omitted.
  */
 
-export const TELEMETRY_VERSION = 1;
+export const TELEMETRY_VERSION = TELEMETRY_EVENT_VERSION;
 
 export interface TelemetryEvent {
   readonly id: string;
+  readonly version: number;
   readonly event: string;
   readonly phase: string;
   readonly occurredAt: string;
   readonly actor: string;
   readonly details: Record<string, unknown>;
+}
+
+/**
+ * Observations that were read but could not be aggregated. Each one is counted
+ * by reason, so an exclusion is visible instead of silently dropping data.
+ */
+export interface ExcludedObservations {
+  readonly total: number;
+  readonly byReason: {
+    readonly unattributable: number;
+    readonly unreadable: number;
+    readonly unsupported: number;
+  };
 }
 
 export interface TelemetrySummary {
@@ -64,6 +78,8 @@ export interface TelemetrySummary {
     readonly adoption: readonly TelemetryMeasure[];
   };
   readonly unavailable: readonly string[];
+  /** Observations excluded from aggregation, with the reason each was excluded. */
+  readonly excluded: ExcludedObservations;
 }
 
 /** One named measurement. `value: null` means it could not be measured. */
@@ -96,35 +112,74 @@ export interface ReportMetricsResult {
   summary: TelemetrySummary;
 }
 
-/** Reads the audit trail. A missing trail is an empty trail, not an error. */
-export async function readAuditEvents(root: string): Promise<TelemetryEvent[]> {
+/** The audit trail, plus a count of what could not be aggregated. */
+export interface AuditStore {
+  readonly events: TelemetryEvent[];
+  readonly excluded: ExcludedObservations;
+}
+
+/**
+ * Reads the audit trail. A missing trail is an empty trail, not an error.
+ *
+ * A record is excluded, not silently dropped, when it cannot be parsed, was
+ * written under a newer event version, or cannot be attributed to a phase and
+ * a time.
+ */
+export async function readAuditStore(root: string): Promise<AuditStore> {
+  const excluded = { unattributable: 0, unreadable: 0, unsupported: 0 };
   let raw: string;
   try {
     raw = await readFile(join(root, ".hyperflow", "audit.log"), "utf8");
   } catch {
-    return [];
+    return { events: [], excluded: { total: 0, byReason: excluded } };
   }
 
   const events: TelemetryEvent[] = [];
   for (const line of raw.split("\n")) {
     const trimmed = line.trim();
     if (trimmed === "") continue;
+
+    let parsed: Partial<TelemetryEvent> & { details?: unknown; version?: unknown };
     try {
-      const parsed = JSON.parse(trimmed) as Partial<TelemetryEvent> & { details?: unknown };
-      if (typeof parsed.event !== "string") continue;
-      events.push({
-        id: parsed.id ?? "",
-        event: parsed.event,
-        phase: parsed.phase ?? "UNKNOWN",
-        occurredAt: parsed.occurredAt ?? "",
-        actor: parsed.actor ?? "system",
-        details: (parsed.details ?? {}) as Record<string, unknown>,
-      });
+      parsed = JSON.parse(trimmed) as Partial<TelemetryEvent> & { details?: unknown; version?: unknown };
     } catch {
-      // A truncated line is skipped; the rest of the trail stays readable.
+      excluded.unreadable += 1;
+      continue;
     }
+    if (typeof parsed.event !== "string") {
+      excluded.unreadable += 1;
+      continue;
+    }
+
+    const version = typeof parsed.version === "number" ? parsed.version : TELEMETRY_EVENT_VERSION;
+    if (version > TELEMETRY_EVENT_VERSION) {
+      excluded.unsupported += 1;
+      continue;
+    }
+
+    const phase = WorkflowPhaseSchema.safeParse(parsed.phase);
+    if (!phase.success || typeof parsed.occurredAt !== "string" || parsed.occurredAt === "") {
+      excluded.unattributable += 1;
+      continue;
+    }
+
+    events.push({
+      id: parsed.id ?? "",
+      version,
+      event: parsed.event,
+      phase: phase.data,
+      occurredAt: parsed.occurredAt,
+      actor: parsed.actor ?? "system",
+      details: (parsed.details ?? {}) as Record<string, unknown>,
+    });
   }
-  return events;
+
+  const total = excluded.unattributable + excluded.unreadable + excluded.unsupported;
+  return { events, excluded: { total, byReason: excluded } };
+}
+
+export async function readAuditEvents(root: string): Promise<TelemetryEvent[]> {
+  return (await readAuditStore(root)).events;
 }
 
 async function countArtifacts(root: string, directory: string): Promise<number> {
@@ -262,7 +317,8 @@ export async function hf_collect_metrics(options: CollectMetricsOptions): Promis
   const root = resolve(options.targetDir);
   const repository = new ArtifactRepository(root);
   const state: State | null = await repository.readState();
-  const events = await readAuditEvents(root);
+  const store = await readAuditStore(root);
+  const events = store.events;
   const report = await readJson<QualityReport>(join(root, ".hyperflow", "quality-report.json"));
   const fuzz = await readJson<{ status?: string }>(join(root, ".hyperflow", "fuzz", "latest.json"));
   const ablation = await readJson<{ status?: string }>(join(root, ".hyperflow", "ablation", "latest.json"));
@@ -314,6 +370,7 @@ export async function hf_collect_metrics(options: CollectMetricsOptions): Promis
     },
     questions,
     unavailable,
+    excluded: store.excluded,
   };
 
   const directory = join(root, ".hyperflow", "telemetry");

@@ -50,16 +50,17 @@
     "test": "vitest run",
     "docs:check": "node scripts/check-docs.mjs",
     "check:phases": "node scripts/check-phase-writes.mjs",
+    "audit:prod": "node scripts/audit-production.mjs",
     "build:ts": "tsc",
     "build:assets": "node scripts/copy-assets.js",
     "build": "npm run clean && npm run build:ts && npm run build:assets",
     "prepublishOnly": "npm run verify",
     "release:check": "node scripts/run-release-check.mjs",
-    "verify": "npm run typecheck && npm run lint && npm run docs:check && npm run check:phases && npm test && npm run build && npm run release:check"
+    "verify": "npm run typecheck && npm run lint && npm run docs:check && npm run check:phases && npm run audit:prod && npm test && npm run build && npm run release:check"
   },
   "dependencies": {
-    "@opencode/plugin": "^2.3.2",
-    "zod": "^4.4.3"
+    "@opencode/plugin": "~2.3.2",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",

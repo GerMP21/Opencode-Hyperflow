@@ -9,6 +9,8 @@ HyperFlow's safety model is a permission posture, a set of phase-scoped rules, t
 
 ---
 
+Browser automation follows the same rule as any other capability: it is used only when the host already provides it. HyperFlow does not install a driver, does not write an MCP server definition, and does not enable a server the user disabled. A project with a browser stack and no configured server reports the absence; it does not create one.
+
 ## Default permission posture
 
 The same posture applies in every phase until a phase narrows it. No phase widens it.
