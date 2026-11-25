@@ -505,7 +505,7 @@ Rules:
 - Exactly one plan version is `active`. The chain of `supersedes` references is traversable back to version 1.
 - Writing a new draft does not change the active plan. Activation requires the `plan` or `replan` approval.
 - `.hyperflow/active-plan.md` is a regenerated mirror, never an authority.
-- `/hf-tasks` refuses a multi-task plan with no `task_dependencies` entry for every spec. A plan written without a declaration uses the plan's spec order (each spec after the one before it); independence is only ever recorded explicitly.
+- `/hf-tasks` refuses a multi-task plan with no `task_dependencies` entry for every spec; it never invents an order from the spec list. A re-plan inherits the predecessor's entries for retained specs and leaves a new spec undeclared until the planner supplies an entry.
 
 ## Plan comparison artifact
 

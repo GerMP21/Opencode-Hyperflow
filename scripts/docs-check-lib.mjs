@@ -54,3 +54,30 @@ export function approvalKindsFromSource(source) {
 export function missingApprovalKinds(markdown, kinds) {
   return kinds.filter((kind) => !markdown.includes(`\`${kind}\``) && !markdown.includes(kind));
 }
+
+/** The changelog section for the current tree: Unreleased, else the newest version. */
+export function changelogCurrentSection(markdown) {
+  const start = /^## \[Unreleased\][^\n]*$/m.exec(markdown) ?? /^## \[[^\]]+\][^\n]*$/m.exec(markdown);
+  if (start === null) return "";
+  const rest = markdown.slice(start.index + start[0].length);
+  const next = /^## \[/m.exec(rest);
+  return rest.slice(0, next?.index ?? rest.length).trim();
+}
+
+export function claimedSchemaVersion(section) {
+  const match = /schema\s+v(?:ersion\s+)?(\d+)/i.exec(section);
+  return match?.[1] === undefined ? null : Number.parseInt(match[1], 10);
+}
+
+export function claimedToolCount(section) {
+  const match = /(\d+)\s+tools?\b/i.exec(section);
+  return match?.[1] === undefined ? null : Number.parseInt(match[1], 10);
+}
+
+export function futureTenseClaims(section) {
+  return [...section.matchAll(/\b(is planned|will contain|will be built|will ship)\b/gi)].map((match) => (match[1] ?? "").toLowerCase());
+}
+
+export function registryEntryCount(source) {
+  return (source.match(/\bentry\("/g) ?? []).length;
+}

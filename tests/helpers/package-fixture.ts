@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -10,10 +11,12 @@ import { join } from "node:path";
  * enough: the check resolves `<package>/package.json`, which the published
  * export map exposes.
  */
+const PACKAGE_VERSION = (JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string }).version;
+
 export async function provideResolvablePackage(root: string): Promise<void> {
   const directory = join(root, "node_modules", "opencode-hyperflow");
   await mkdir(directory, { recursive: true });
-  await writeFile(join(directory, "package.json"), "{\"name\":\"opencode-hyperflow\",\"version\":\"0.1.0\"}\n", "utf8");
+  await writeFile(join(directory, "package.json"), `{"name":"opencode-hyperflow","version":"${PACKAGE_VERSION}"}\n`, "utf8");
 }
 
 /** Removes the fixture dependency so the resolution check fails. */

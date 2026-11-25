@@ -6,6 +6,7 @@ import { detectProjectConventions } from "../adapters/project-conventions.js";
 import { detectStack } from "../adapters/stack-detection.js";
 import { selectTests, type TestSelection } from "../adapters/test-selection.js";
 import { ArtifactRepository, atomicWriteFile, atomicWriteJson } from "../core/artifacts/index.js";
+import { isDeployCommand } from "../core/shell/classify.js";
 import {
   CURRENT_SCHEMA_VERSION,
   QualityGatesSchema,
@@ -26,99 +27,8 @@ import {
 import { hf_detect_behavior_drift, hf_detect_spec_drift } from "./drift.js";
 import { hf_validate_specs } from "./prd.js";
 import { hf_security_audit } from "./security.js";
-
-export interface RunTestsOptions {
-  targetDir: string;
-  command: string;
-  timeoutMs?: number;
-  logName?: string;
-}
-
-/** The test-map slots a command-running tool may name. */
-export const CONFIGURED_TEST_KINDS = ["unit", "integration", "bdd", "property", "fuzz", "coverage", "lint", "typecheck", "browser"] as const;
-export type ConfiguredTestKind = (typeof CONFIGURED_TEST_KINDS)[number];
-
-export interface ConfiguredTestRunOptions {
-  targetDir: string;
-  kind: ConfiguredTestKind;
-  /** Narrow a unit or integration run to the task's expected test files. */
-  taskId?: string | null;
-  timeoutMs?: number;
-  logName?: string;
-}
-
-export interface ConfiguredTestRunResult {
-  ok: boolean;
-  kind: ConfiguredTestKind;
-  command: string | null;
-  result: TestRunResult | null;
-  message: string;
-  available: ConfiguredTestKind[];
-}
-
-/**
- * Runs a test kind the project configured, never an arbitrary command.
- *
- * This is the model-facing command runner: the tool registry points at it, so
- * the only command a model can execute through `hf_run_tests` is one the
- * project's test map already names. Internal callers keep the lower-level
- * `hf_run_tests`, which accepts the command the lifecycle generated.
- */
-export async function hf_run_configured_tests(options: ConfiguredTestRunOptions): Promise<ConfiguredTestRunResult> {
-  const root = resolve(options.targetDir);
-  const repository = new ArtifactRepository(root);
-  const testMap = await repository.readTestMap();
-  if (testMap === null) {
-    return { ok: false, kind: options.kind, command: null, result: null, message: "No test-map.json found. Run /hf-testmap first.", available: [] };
-  }
-
-  const available = CONFIGURED_TEST_KINDS.filter((kind) => {
-    const value = testMap[kind] ?? null;
-    return typeof value === "string" && value.trim() !== "";
-  });
-  if (!CONFIGURED_TEST_KINDS.includes(options.kind)) {
-    return { ok: false, kind: options.kind, command: null, result: null, message: `Unknown test kind "${options.kind}".`, available };
-  }
-
-  const configured = testMap[options.kind];
-  if (typeof configured !== "string" || configured.trim() === "") {
-    return {
-      ok: false,
-      kind: options.kind,
-      command: null,
-      result: null,
-      message: `No ${options.kind} command is configured in .hyperflow/test-map.json. Available kinds: ${available.join(", ") || "none"}.`,
-      available
-    };
-  }
-
-  let command = configured;
-  if (options.taskId !== undefined && options.taskId !== null && (options.kind === "unit" || options.kind === "integration")) {
-    const targeted = await hf_generate_test_command({ targetDir: root, taskId: options.taskId });
-    if (targeted.ok && targeted.command !== null) command = targeted.command;
-  }
-
-  const result = await hf_run_tests({
-    targetDir: root,
-    command,
-    ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
-    ...(options.logName === undefined ? {} : { logName: options.logName })
-  });
-  return { ok: result.ok, kind: options.kind, command, result, message: `${options.kind} command ${result.ok ? "passed" : "failed"}: ${command}`, available };
-}
-
-export interface TestRunResult {
-  ok: boolean;
-  command: string;
-  exitCode: number | null;
-  signal: NodeJS.Signals | null;
-  stdout: string;
-  stderr: string;
-  durationMs: number;
-  startedAt: string;
-  finishedAt: string;
-  logPath: string | null;
-}
+import type { RunTestsOptions, TestRunResult } from "./test-run-types.js";
+export type { RunTestsOptions, TestRunResult } from "./test-run-types.js";
 
 export interface ParsedFailures {
   ok: boolean;
@@ -185,6 +95,24 @@ export async function hf_generate_test_command(options: { targetDir: string; tas
 export async function hf_run_tests(options: RunTestsOptions): Promise<TestRunResult> {
   const root = resolve(options.targetDir);
   const startedAt = new Date().toISOString();
+  if (isDeployCommand(options.command)) {
+    const refusal = `Refused to run a deployment command: ${options.command}`;
+    await auditDeployRun(root, options.command);
+    return {
+      ok: false,
+      command: options.command,
+      exitCode: null,
+      signal: null,
+      stdout: "",
+      stderr: refusal,
+      durationMs: 0,
+      startedAt,
+      finishedAt: new Date().toISOString(),
+      logPath: null,
+      refused: true,
+      reason: refusal
+    };
+  }
   const started = Date.now();
   const parts = splitCommand(options.command);
   if (parts.length === 0) throw new Error("Cannot run an empty test command.");
@@ -951,6 +879,24 @@ export function parseCoveragePercentage(raw: string): number | null {
 
 function normalizeRelative(value: string): string {
   return value.replace(/\\/g, "/");
+}
+
+async function auditDeployRun(root: string, command: string): Promise<void> {
+  try {
+    const repository = new ArtifactRepository(root);
+    const state = await repository.readState();
+    await repository.appendAuditEvent({
+      id: `AUD-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+      runId: null,
+      event: "deploy.refused",
+      phase: state?.phase ?? "EMPTY",
+      occurredAt: new Date().toISOString(),
+      actor: "system",
+      details: { tool: "hf_run_tests", command, outcome: "denied" }
+    });
+  } catch {
+    // The refusal is the contract; an unwritable audit log must not hide it.
+  }
 }
 
 async function writeRunLog(root: string, name: string, result: Omit<TestRunResult, "logPath">): Promise<string> {

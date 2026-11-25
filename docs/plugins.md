@@ -162,7 +162,7 @@ That key is legacy: it is still read, and it is read without producing a duplica
 
 ### Install and uninstall lifecycle
 
-**Install plans before it writes.** Every asset decision is computed first. If a user-modified file conflicts and `--force` is absent, the install returns the conflict and writes nothing: no directory, no `opencode.json` change, no model update. If a write fails after the plan starts, the files created in that run are removed and any overwritten file is restored from its backup. A rollback that cannot complete is reported as `partial: true` with the written paths, and `doctor` reports `PARTIAL_INSTALL_DETECTED`.
+**Install plans before it writes.** Every asset decision is computed first. If a user-modified file conflicts and `--force` is absent, the install returns the conflict and writes nothing: no directory, no `opencode.json` change, no model update. If a write fails after the plan starts, the files created in that run are removed and any overwritten file is restored from its backup. A rollback that cannot complete is reported as `partial: true` with the written paths, and `doctor` reports `PARTIAL_INSTALL_DETECTED`. A setup failure after the plugin has registered some surfaces releases those registrations before the failure is reported.
 
 **Uninstall backs up the configuration.** Before editing `opencode.json`, uninstall writes a backup beside it and then removes the plugin registrations and the agent model entries. An `agents` object left empty is removed; other keys and comments are preserved. It deletes the ownership record `.hyperflow/agent-models.json`; the workflow state and the user's artifacts remain.
 

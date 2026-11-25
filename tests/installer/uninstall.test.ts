@@ -24,6 +24,23 @@ afterEach(async () => {
 });
 
 describe("uninstall", () => {
+  it("backs up the configuration when only the model entries remain", async () => {
+    const root = await tempProject("models-only");
+    await installHyperflow({ target: root });
+    const configPath = join(root, "opencode.json");
+    const config = JSON.parse(await readFile(configPath, "utf8")) as Record<string, unknown>;
+    delete config.plugins;
+    delete config.plugin;
+    await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
+
+    const result = await uninstall({ target: root });
+
+    expect(result.ok).toBe(true);
+    const rootEntries = await readdir(root);
+    expect(rootEntries.some((entry) => entry.startsWith("opencode.json.") && entry.endsWith(".bak"))).toBe(true);
+    const after = JSON.parse(await readFile(configPath, "utf8")) as Record<string, unknown>;
+    expect(after.agents).toBeUndefined();
+  });
   it("removes exactly what install wrote and leaves the rest alone", async () => {
     const root = await tempProject("symmetric");
     await writeFile(join(root, "opencode.json"), "{\n  // keep this comment\n  \"theme\": \"dark\",\n  \"plugins\": [\"./plugins/other\"]\n}\n", "utf8");

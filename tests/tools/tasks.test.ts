@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { ArtifactRepository } from "../../src/core/artifacts/index.js";
 import { createInitialState, CURRENT_SCHEMA_VERSION, type SpecFrontmatter, type Task } from "../../src/core/schemas/index.js";
-import { hf_compact_context, hf_next_task, hf_update_task, hf_validate_tasks, hf_write_tasks } from "../../src/tools/index.js";
+import { hf_compact_context, hf_next_task, hf_update_task, hf_validate_tasks, hf_write_tasks, appendGeneratedTask } from "../../src/tools/index.js";
 
 const roots: string[] = [];
 const now = "2026-01-01T00:00:00.000Z";
@@ -170,6 +170,28 @@ describe("task graph generation", () => {
 
     await repository.writeSpec({ frontmatter: { ...second.frontmatter, repo: "missing-repo" }, body: second.body });
     await expect(hf_write_tasks({ targetDir: root })).rejects.toThrow(/not registered/);
+  });
+
+  it("appends a workflow task without losing provenance and binds the primary repository", async () => {
+    const root = await projectWithPlan("append-provenance", { "SPEC-0001": [], "SPEC-0002": [] });
+    await hf_write_tasks({ targetDir: root });
+    const repository = new ArtifactRepository(root);
+    const extra = task({ id: "TASK-0003", title: "Fix the defect", specIds: ["SPEC-0001"], related_specs: ["SPEC-0001"], filesLikelyTouched: ["src/fix.ts"], files: ["src/fix.ts"] });
+
+    await appendGeneratedTask(repository, extra);
+    const stored = await repository.readTasks();
+
+    expect(stored?.dependenciesDeclared).toBe(true);
+    expect(stored?.tasks.find((candidate) => candidate.id === "TASK-0003")?.repo).toBe("root");
+    expect(stored?.tasks.find((candidate) => candidate.id === "TASK-0002")?.dependencies).toEqual([]);
+  });
+
+  it("refuses an appended task that names an unregistered repository", async () => {
+    const root = await projectWithPlan("append-unknown-repo", { "SPEC-0001": [], "SPEC-0002": [] });
+    await hf_write_tasks({ targetDir: root });
+    const repository = new ArtifactRepository(root);
+
+    await expect(appendGeneratedTask(repository, task({ id: "TASK-0003", repo: "nope" }))).rejects.toThrow(/not registered/);
   });
 });
 

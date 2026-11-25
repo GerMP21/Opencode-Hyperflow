@@ -32,9 +32,93 @@ export interface ToolEntry {
   readonly name: string;
   readonly description: string;
   readonly args: z.ZodTypeAny;
+  /**
+   * What the tool does to the project, declared once. The guard classifies a
+   * call from this field instead of keeping a second map that can drift.
+   */
+  readonly effect?: ToolEffect;
+  readonly effectTarget?: ToolEffectTarget;
   // The host validates the call against the schema before it reaches the
   // implementation, so the boundary type is erased here.
   readonly run: (input: unknown, context: ToolExecutionContext) => Promise<unknown>;
+}
+
+export type ToolEffect = "read" | "edit-hyperflow" | "edit-app-code" | "shell";
+export type ToolEffectTarget = string | ((input: unknown) => string | null);
+
+export interface ToolEffectDeclaration {
+  readonly effect: ToolEffect;
+  readonly target?: ToolEffectTarget;
+}
+
+/**
+ * Every tool's effect, keyed by its unsuffixed name. A tool that writes an
+ * artifact is `edit-hyperflow`; a tool that executes a project command is
+ * `shell`; only a tool that reads is `read`. `buildToolRegistry` refuses to
+ * build an entry without a declaration, and the contract test pins the set.
+ */
+const TOOL_EFFECTS: Readonly<Record<string, ToolEffectDeclaration>> = {
+  hf_detect_stack: { effect: "read" },
+  hf_prompt_for_stack: { effect: "edit-hyperflow", target: ".hyperflow/questions/Q-0001.md" },
+  hf_detect_project_conventions: { effect: "read" },
+  hf_read_state: { effect: "read" },
+  hf_write_state: { effect: "edit-hyperflow", target: ".hyperflow/state.json" },
+  hf_update_task: { effect: "edit-hyperflow", target: ".hyperflow/tasks.json" },
+  hf_request_approval: { effect: "edit-hyperflow", target: ".hyperflow/state.json" },
+  hf_ingest_prd: { effect: "edit-hyperflow", target: ".hyperflow/prd/source.md" },
+  hf_atomize_prd: { effect: "edit-hyperflow", target: ".hyperflow/specs/SPEC-0001.md" },
+  hf_write_atomic_spec: { effect: "edit-hyperflow", target: ".hyperflow/specs/SPEC-0001.md" },
+  hf_write_atomic_question: { effect: "edit-hyperflow", target: ".hyperflow/questions/Q-0001.md" },
+  hf_write_atomic_decision: { effect: "edit-hyperflow", target: ".hyperflow/decisions/DEC-0001.md" },
+  hf_resolve_question: { effect: "edit-hyperflow", target: ".hyperflow/decisions/DEC-0001.md" },
+  hf_validate_specs: { effect: "read" },
+  hf_write_plan: { effect: "edit-hyperflow", target: ".hyperflow/plans/PLAN-0001.md" },
+  hf_validate_plan: { effect: "read" },
+  hf_activate_plan: { effect: "edit-hyperflow", target: ".hyperflow/state.json" },
+  hf_write_tasks: { effect: "edit-hyperflow", target: ".hyperflow/tasks.json" },
+  hf_next_task: { effect: "read" },
+  hf_select_tests: { effect: "edit-hyperflow", target: ".hyperflow/test-map.json" },
+  hf_generate_test_command: { effect: "read" },
+  hf_run_tests: { effect: "shell" },
+  hf_parse_failures: { effect: "read" },
+  hf_run_bdd: { effect: "shell" },
+  hf_run_lint: { effect: "shell" },
+  hf_run_typecheck: { effect: "shell" },
+  hf_run_coverage: { effect: "shell" },
+  hf_security_audit: { effect: "read" },
+  hf_score_quality: { effect: "edit-hyperflow", target: ".hyperflow/quality-score.json" },
+  hf_detect_spec_drift: { effect: "edit-hyperflow", target: ".hyperflow/drift/spec-drift.json" },
+  hf_detect_behavior_drift: { effect: "edit-hyperflow", target: ".hyperflow/drift/behavior-drift.json" },
+  hf_run_fuzz: { effect: "shell" },
+  hf_run_ablation: {
+    effect: "edit-app-code",
+    target: (input) => {
+      const targetFile = (input as { targetFile?: unknown }).targetFile;
+      return typeof targetFile === "string" && targetFile !== "" ? targetFile : null;
+    }
+  },
+  hf_generate_ci: { effect: "edit-hyperflow", target: ".hyperflow/ci/github-actions.yml" },
+  hf_generate_release_notes: { effect: "edit-hyperflow", target: ".hyperflow/release.md" },
+  hf_compact_context: { effect: "read" },
+  hf_handoff: { effect: "edit-hyperflow", target: ".hyperflow/handoff.md" },
+  hf_doctor: { effect: "shell" },
+  hf_verify_project: { effect: "shell" },
+  hf_write_bdd: { effect: "edit-hyperflow", target: ".hyperflow/bdd/scenarios.json" },
+  hf_begin_task: { effect: "edit-hyperflow", target: ".hyperflow/state.json" },
+  hf_record_attempt: { effect: "edit-hyperflow", target: ".hyperflow/state.json" },
+  hf_complete_task: { effect: "edit-hyperflow", target: ".hyperflow/state.json" }
+};
+
+/** The declared effect for a tool, normalizing the host namespace. */
+export function toolEffect(name: string): ToolEffectDeclaration | null {
+  const lower = name.toLowerCase();
+  const bare = lower.startsWith("hyperflow_") ? lower.slice("hyperflow_".length) : lower;
+  return TOOL_EFFECTS[bare] ?? null;
+}
+
+/** The names that declare an effect; used by the contract test. */
+export function declaredToolEffects(): readonly string[] {
+  return Object.keys(TOOL_EFFECTS);
 }
 
 const targetDir = z
@@ -77,7 +161,7 @@ function rooted<T extends { targetDir?: string | null | undefined }>(
 }
 
 export function buildToolRegistry(): readonly ToolEntry[] {
-  return [
+  const entries: readonly ToolEntry[] = [
     // --- detection -------------------------------------------------------
     entry("hf_detect_stack", "Detect the project's languages, frameworks, package manager and test runners.", z.object({ targetDir }), async (input, context) => {
       const { targetDir: root } = rooted(input, context);
@@ -269,6 +353,17 @@ export function buildToolRegistry(): readonly ToolEntry[] {
       return hf_complete_task({ targetDir: root, ...options(rest) });
     }),
   ];
+  return entries.map((entry) => {
+    const declared = TOOL_EFFECTS[entry.name];
+    if (declared === undefined) {
+      throw new Error(`Tool ${entry.name} declares no effect`);
+    }
+    return {
+      ...entry,
+      effect: declared.effect,
+      ...(declared.target === undefined ? {} : { effectTarget: declared.target })
+    };
+  });
 }
 
 export const TOOL_NAMESPACE = "hyperflow";

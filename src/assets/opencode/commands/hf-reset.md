@@ -7,10 +7,10 @@ status: released
 
 Reset the HyperFlow workflow state.
 
-Modes:
-- Soft reset: Clear task status but keep specs and plans
-- Task reset: Reset only task progress
-- Full reset: Clear everything (requires approval)
+Modes are selected by the first positional token:
+- `soft`: Clear task status but keep specs and plans (default).
+- `task`: Reset only task progress.
+- `full`: Clear everything. Requires the explicit `--approve` flag; the word "full" in prose does not select it.
 
 Steps:
 1. Confirm reset scope with user

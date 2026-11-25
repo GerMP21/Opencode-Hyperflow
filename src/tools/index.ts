@@ -3,6 +3,7 @@ export * from "./planning.js";
 export * from "./hf_resolve_question.js";
 export * from "./tasks.js";
 export * from "./testing.js";
+export * from "./configured-tests.js";
 export * from "./bdd.js";
 export * from "./coverage.js";
 export * from "./security.js";

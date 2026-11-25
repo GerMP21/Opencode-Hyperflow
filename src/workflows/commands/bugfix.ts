@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import { ArtifactRepository, atomicWriteJson } from "../../core/artifacts/index.js";
 import { CURRENT_SCHEMA_VERSION, type Task } from "../../core/schemas/index.js";
+import { appendGeneratedTask } from "../../tools/tasks.js";
 import { rootOf } from "./shared.js";
 
 export interface BugfixCommandOptions {
@@ -135,13 +136,7 @@ function auditId(): string {
 }
 
 async function appendTask(repository: ArtifactRepository, task: Task): Promise<void> {
-  const tasks = await repository.readTasks();
-  await repository.writeTasks({
-    version: CURRENT_SCHEMA_VERSION,
-    tasks: [...(tasks?.tasks ?? []), task],
-    blocked: tasks?.blocked ?? [],
-    completed: tasks?.completed ?? []
-  });
+  await appendGeneratedTask(repository, task);
 }
 
 async function nextBugSpecId(root: string): Promise<string> {

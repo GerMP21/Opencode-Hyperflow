@@ -6,10 +6,15 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import {
   approvalKindsFromSource,
+  changelogCurrentSection,
+  claimedSchemaVersion,
+  claimedToolCount,
   documentedSchemaVersion,
   findBrokenLinks,
   findStaleMarkers,
+  futureTenseClaims,
   missingApprovalKinds,
+  registryEntryCount,
   schemaVersionFromSource
 } from "../../scripts/docs-check-lib.mjs";
 
@@ -54,5 +59,28 @@ describe("documentation truth helpers", () => {
     expect(kinds).toEqual(["specs", "plan", "replan"]);
     expect(missingApprovalKinds("`specs` `plan`", kinds)).toEqual(["replan"]);
     expect(missingApprovalKinds("`specs` `plan` `replan`", kinds)).toEqual([]);
+  });
+
+  it("extracts the current changelog section and its claims", () => {
+    const markdown = [
+      "# Changelog",
+      "## [Unreleased] — 1.0.0",
+      "The tree carries 43 tools at state schema v1.",
+      "## [0.1.0] — 2026-05-21",
+      "The older line carried 36 tools at state schema v2."
+    ].join("\n");
+
+    const section = changelogCurrentSection(markdown);
+    expect(section).toContain("43 tools");
+    expect(section).not.toContain("36 tools");
+    expect(claimedSchemaVersion(section)).toBe(1);
+    expect(claimedToolCount(section)).toBe(43);
+    expect(futureTenseClaims(section)).toEqual([]);
+  });
+
+  it("detects a future-tense claim and a planted tool count", () => {
+    expect(futureTenseClaims("The v1.0 release will contain 36 tools.")).toEqual(["will contain"]);
+    expect(claimedToolCount("The 36 tools are registry entries.")).toBe(36);
+    expect(registryEntryCount('entry("a", "", z.object({}), run);\nentry("b", "", z.object({}), run);')).toBe(2);
   });
 });

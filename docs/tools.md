@@ -326,10 +326,10 @@ Checks: every spec has a title, a type, a status, and acceptance criteria or a r
 
 ### `hf_activate_plan`
 
-**Purpose.** Make a confirmed plan the active one, recording the approval that authorised it.
+**Purpose.** Make a plan active when its approval is already recorded by the human-initiated command path. Activation never grants an approval.
 **Arguments.** `targetDir`, `planId`.
-**Result.** `ok`, `planId`, `previousPlanId`, `activePlanPath`, `validation`.
-**Refuses.** A plan that does not validate. A plan with no recorded approval or explicit confirmation — the previously active plan stays in force. A `planId` that is not the version the user confirmed.
+**Result.** `ok`, `planId`, `previousPlanId`, `activePlanPath`, `validation`, and `reason` on a refusal.
+**Refuses.** A plan that does not validate. A plan whose approval is not recorded — the plan keeps its status, the state flags are unchanged, and the refusal names the command path that records the approval. A `planId` that is not the version the user confirmed.
 **Evidence.** `.hyperflow/active-plan.md`, the approval record in `state.json`, and the audit event naming the superseded plan.
 
 ---
@@ -594,7 +594,7 @@ Every re-plan produces a comparison against the plan it replaces, in the same op
 
 The comparison enumerates changed assumptions; added, removed, and changed risks in separate sections; the specification-coverage delta; the impact on the task graph by task id; and the migration steps, stating which completed work stays valid and what must be redone or abandoned. A dimension with no change is reported as unchanged, not omitted. It is computed from the recorded plan structures, so narrative-only differences produce no deltas.
 
-`hf_activate_plan` still requires explicit confirmation: until it is given, the previous plan stays active and the new version is retained but inactive. A decision that contradicts an accepted one is superseded through an explicit link rather than left effective alongside it.
+`hf_activate_plan` requires a recorded plan approval and never writes one: until the approval exists, the previous plan stays active and the new version is retained but inactive. A decision that contradicts an accepted one is superseded through an explicit link rather than left effective alongside it.
 
 ### Telemetry report
 

@@ -5,6 +5,7 @@ import { ArtifactRepository, atomicWriteFile, atomicWriteJson } from "../../core
 import { CURRENT_SCHEMA_VERSION, type Task } from "../../core/schemas/index.js";
 import { hf_has_approval } from "../../tools/approvals.js";
 import { hf_detect_behavior_drift } from "../../tools/drift.js";
+import { appendGeneratedTask } from "../../tools/tasks.js";
 import { rootOf } from "./shared.js";
 
 export interface RefactorCommandOptions {
@@ -228,13 +229,7 @@ function auditId(): string {
 }
 
 async function appendTask(repository: ArtifactRepository, task: Task): Promise<void> {
-  const tasks = await repository.readTasks();
-  await repository.writeTasks({
-    version: CURRENT_SCHEMA_VERSION,
-    tasks: [...(tasks?.tasks ?? []), task],
-    blocked: tasks?.blocked ?? [],
-    completed: tasks?.completed ?? []
-  });
+  await appendGeneratedTask(repository, task);
 }
 
 async function nextRefactorSpecId(root: string): Promise<string> {

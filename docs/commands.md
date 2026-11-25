@@ -48,6 +48,12 @@ Two invariants follow from this model:
 
 A command never claims success it cannot evidence. If a required artifact was not written, the command reports a failure naming the artifact.
 
+## Explicit command tokens
+
+Gate-changing and destructive inputs are explicit. `--approve` records a plan or re-plan approval (and a deep fuzz run); `--confirm` overrides a dirty tree for `/hf-ship`; the first positional token selects a mode (`/hf-reset full`, `/hf-fuzz deep`, `/hf-implement complete`). A matching word elsewhere in the prompt does not change the command's effect, so `/hf-plan design the approve-button flow` writes a draft and records no approval.
+
+A command that returns a failure says whether it refused at preflight or ran and failed; it never claims that nothing was run after its module executed.
+
 ## Command quick reference
 
 | Command | Owning agent | Entry phase | Exit phase | Key artifacts |
@@ -304,7 +310,7 @@ The same check rejects an agent definition that declares broader edit or shell a
 
 **Refuses.** It does not plan against an unknown stack, does not set the active plan before approval, and does not write application code.
 
-**How it fails.** A plan version that cannot map a spec to a component is reported as incomplete and the plan stays unapproved. If the active plan is not approved, `planApproved` fails and planning is reported as the blocker, not as done.
+**How it fails.** A plan version that cannot map a spec to a component is reported as incomplete and the plan stays unapproved. If the active plan is not approved, `planApproved` fails and planning is reported as the blocker, not as done. The plan carries no dependency map unless the planner supplies one; `/hf-tasks` is where an undeclared multi-task plan is refused.
 
 ### `/hf-replan <feedback>`
 
@@ -336,7 +342,7 @@ The same check rejects an agent definition that declares broader edit or shell a
 
 **Refuses.** It rejects a graph that depends on an unknown task or that contains a cycle, names the offending identifiers, and preserves the previous graph. It refuses a multi-task plan with no `task_dependencies` entry for every spec, names the missing spec ids, and writes nothing. It refuses a spec declaring an unregistered repository. It does not accept a task without a done condition or without test expectations; a spec that maps to no task must be recorded as an explicit non-implementation note.
 
-**How it fails.** Empty dependency data is a failure, not a default: a plan that declares nothing cannot produce a multi-task graph, and the refusal names the specs that need an entry. A plan written without a declaration uses the plan's spec order; only an explicit empty list records independence.
+**How it fails.** Empty dependency data is a failure, not a default: a plan that declares nothing cannot produce a multi-task graph, and the refusal names the specs that need an entry. No spec order is invented. A re-plan inherits the predecessor's entries for specs that remain related and leaves a newly added spec undeclared until the planner supplies it.
 
 ### `/hf-testmap`
 

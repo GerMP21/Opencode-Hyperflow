@@ -5,7 +5,7 @@ import { hf_validate_plan, hf_write_plan } from "../../tools/planning.js";
 import { hf_write_atomic_decision } from "../../tools/prd.js";
 import { rootOf } from "./shared.js";
 
-export async function runReplanCommand(options: { target: string; feedback: string; approve?: boolean; json?: boolean }) {
+export async function runReplanCommand(options: { target: string; feedback: string; approve?: boolean; json?: boolean; taskDependencies?: Record<string, string[]> }) {
   const root = rootOf(options.target);
   const repository = new ArtifactRepository(root);
   const previousPlanId = (await repository.readState())?.activePlanId ?? null;
@@ -23,7 +23,18 @@ export async function runReplanCommand(options: { target: string; feedback: stri
   }
 
   const feedbackDecision = await hf_write_atomic_decision({ targetDir: root, title: "Replan feedback", decision: options.feedback, consequences: ["Create a new plan version from feedback."] });
-  const plan = await hf_write_plan({ targetDir: root, feedback: options.feedback, relatedDecisionIds: [feedbackDecision.id], supersedes: previousPlanId });
+  const inheritedDependencies = previousPlan?.frontmatter.task_dependencies;
+  const plan = await hf_write_plan({
+    targetDir: root,
+    feedback: options.feedback,
+    relatedDecisionIds: [feedbackDecision.id],
+    supersedes: previousPlanId,
+    ...(options.taskDependencies === undefined
+      ? inheritedDependencies === undefined
+        ? {}
+        : { partialTaskDependencies: inheritedDependencies }
+      : { taskDependencies: options.taskDependencies })
+  });
 
   // The comparison is mandatory: when it cannot be produced the operation
   // fails before the predecessor is touched and the new version is left as a

@@ -58,8 +58,20 @@ export async function uninstall(options: UninstallOptions = {}): Promise<Uninsta
 
     // Plan and back up the configuration before removing anything: a failed
     // backup refuses the uninstall instead of editing the file unprotected.
+    // Any of the three edits (registration, model entries, empty-object prune)
+    // needs the backup, so decide them together first.
     const configPlan = await planPluginRemoval(target);
-    if (configPlan.changed && configPlan.configPath !== null && configPlan.before !== null) {
+    const record = await readAgentModelRecord(target);
+    const desiredModels: Record<string, string | null> = {};
+    if (record !== null) {
+      const current = (await inspectAgentModels(target)).models;
+      for (const [agent, entry] of Object.entries(record.agents)) {
+        if (current[agent] === composeModelReference(entry)) desiredModels[agent] = null;
+      }
+    }
+    const agentModelsRemoved = Object.keys(desiredModels).length;
+    const emptyPrunePlanned = configPlan.before === null ? false : planEmptyAgentsRemoval(configPlan.before).changed;
+    if ((configPlan.changed || agentModelsRemoved > 0 || emptyPrunePlanned) && configPlan.configPath !== null && configPlan.before !== null) {
       await createBackup(configPlan.configPath);
     }
 
@@ -95,20 +107,15 @@ export async function uninstall(options: UninstallOptions = {}): Promise<Uninsta
       result.configRemoved = configPlan.removed;
     }
 
-    const record = await readAgentModelRecord(target);
-    if (record !== null) {
-      const current = (await inspectAgentModels(target)).models;
-      const desired: Record<string, string | null> = {};
-      for (const [agent, entry] of Object.entries(record.agents)) {
-        if (current[agent] === composeModelReference(entry)) {
-          desired[agent] = null;
-        }
-      }
-      if (Object.keys(desired).length > 0) {
-        const modelPlan = await planAgentModels(target, desired);
+    const recordAfter = await readAgentModelRecord(target);
+    if (recordAfter !== null) {
+      if (agentModelsRemoved > 0) {
+        // Plan against the configuration after the registration removal, so
+        // the model edit does not restore the stale file.
+        const modelPlan = await planAgentModels(target, desiredModels);
         if (modelPlan.changed) {
           await writeAgentModels(modelPlan);
-          result.agentModelsRemoved = Object.keys(desired).length;
+          result.agentModelsRemoved = agentModelsRemoved;
         }
       }
       await rm(join(target, AGENT_MODELS_PATH), { force: true });

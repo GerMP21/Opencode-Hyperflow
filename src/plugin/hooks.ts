@@ -4,6 +4,7 @@ import { ApprovalKindSchema, type ApprovalKind, type State } from "../core/schem
 import { hf_has_approval } from "../tools/approvals.js";
 import type { PluginRuntime } from "./runtime.js";
 import { classifyCommand, isDeployCommand } from "./shell-classifier.js";
+import { toolEffect } from "./tool-registry.js";
 
 /**
  * Session hooks.
@@ -33,19 +34,8 @@ const APPROVAL_RESOLUTION_REFUSAL =
 const APPROVAL_SELF_GRANT_REFUSAL =
   "The model cannot grant an approval. Request one with hf_request_approval; the user resolves it.";
 
-/**
- * State/lifecycle/approval tools are not read operations. Each is evaluated
- * against the phase that governs the state file it writes, so a phase that
- * cannot write state refuses it.
- */
-const PRIVILEGED_HYPERFLOW_TARGETS: Readonly<Record<string, string>> = {
-  hf_write_state: ".hyperflow/state.json",
-  hf_update_task: ".hyperflow/tasks.json",
-  hf_begin_task: ".hyperflow/state.json",
-  hf_record_attempt: ".hyperflow/state.json",
-  hf_complete_task: ".hyperflow/state.json",
-  hf_request_approval: ".hyperflow/state.json"
-};
+const STATE_MISSING_REFUSAL =
+  "HyperFlow is not initialized: missing .hyperflow/state.json. Run /hf-init before a tool that writes or executes.";
 
 const APPROVAL_PAYLOAD_KEYS = ["specsApproved", "planApproved", "dependenciesApproved"] as const;
 
@@ -206,9 +196,11 @@ export function resolveToolOperation(tool: string, input: unknown): { operation:
   // shell operation and is judged as one.
   if (isHyperflowTool(name)) {
     if (command !== null) return { operation: resolveShellOperation(command), target };
-    const tool = hyperflowToolName(name);
-    const privileged = tool === null ? undefined : PRIVILEGED_HYPERFLOW_TARGETS[tool];
-    if (privileged !== undefined) return { operation: "edit-hyperflow", target: privileged };
+    const declared = toolEffect(name);
+    if (declared !== null) {
+      const effectTarget = typeof declared.target === "function" ? declared.target(input) : (declared.target ?? "");
+      return { operation: declared.effect, target: effectTarget ?? "" };
+    }
     return { operation: "read", target };
   }
 
@@ -310,14 +302,21 @@ export function createToolGuard(runtime?: PluginRuntime) {
       await auditDeployRefusal(runtime, input.tool, command ?? resolved.target);
       throw new Error(DEPLOY_REFUSAL);
     }
-    if (resolved !== null && resolved.operation === "deploy") throw new Error(DEPLOY_REFUSAL);
 
     // Without a runtime there is no project to read. The deploy denial above
     // still applies; everything else is left to the host.
     if (runtime === undefined) return;
 
     const state = await runtime.repository().readState();
-    if (state === null) return;
+    if (state === null) {
+      // A HyperFlow write or command before initialization would create the
+      // state tree as a side effect of the operation the guard is meant to
+      // govern. Reads still work, and host tools are left to the host.
+      if (hyperflowTool !== null && resolved !== null && resolved.operation !== "read") {
+        throw new Error(STATE_MISSING_REFUSAL);
+      }
+      return;
+    }
 
     // A refactor with unapproved behaviour drift must not be completed. The
     // approval may have been granted after the refactor started, so the grant

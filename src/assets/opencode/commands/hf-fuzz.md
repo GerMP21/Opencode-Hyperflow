@@ -7,16 +7,13 @@ status: released
 
 Run fuzz testing including property-based and targeted fuzz tests.
 
-Types of fuzz testing:
-- Smoke: Quick sanity check (fast)
-- Property-based: Test invariants with random inputs
-- Targeted: Focus on specific functions/components
+Modes are selected by the first positional token:
+- `smoke` (default): quick sanity check.
+- `targeted`: focus on specific functions or components.
+- `deep`: longer run; requires the explicit `--approve` flag.
 
 Steps:
-1. Use hf_run_fuzz with appropriate mode:
-   - smoke: Quick validation
-   - property: Test invariants
-   - targeted: Deep testing of critical paths
+1. Use hf_run_fuzz with the selected mode (`smoke`, `targeted`, or `deep`).
 2. Monitor for:
    - Crashes
    - Assertions failures

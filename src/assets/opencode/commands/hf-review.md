@@ -10,7 +10,7 @@ Perform structured code review of completed implementation.
 Steps:
 1. Use hf_validate_specs to verify specs are met
 2. Review all modified files against specifications
-3. Use hf_run_tests to verify test coverage
+3. Use hf_run_tests with the `unit` or `integration` kind to verify test coverage
 4. Use hf_security_audit to check for vulnerabilities
 5. Use hf_score_quality to assess code quality
 6. Generate review report with:

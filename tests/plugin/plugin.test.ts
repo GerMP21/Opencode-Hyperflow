@@ -240,4 +240,32 @@ describe("deploy guard", () => {
       guard({ tool: "hyperflow_hf_request_approval", input: { kind: "commit", resources: ["src/a.ts"] } })
     ).resolves.toBeUndefined();
   });
+
+  it("refuses an artifact writer in a phase that does not permit writes", async () => {
+    const root = await project("VERIFIED");
+    const guard = createToolGuard(createRuntime(root));
+
+    await expect(
+      guard({ tool: "hyperflow_hf_write_plan", input: { title: "late plan" } })
+    ).rejects.toThrow(/VERIFICATION/i);
+  });
+
+  it("refuses a command runner in a phase that does not permit shell", async () => {
+    const root = await project("PLAN_CONFIRMED");
+    const guard = createToolGuard(createRuntime(root));
+
+    await expect(
+      guard({ tool: "hyperflow_hf_run_tests", input: { kind: "unit" } })
+    ).rejects.toThrow(/shell|PLANNING/i);
+  });
+
+  it("refuses a write tool before initialization and allows a read", async () => {
+    const root = await project(null);
+    const guard = createToolGuard(createRuntime(root));
+
+    await expect(
+      guard({ tool: "hyperflow_hf_write_plan", input: { title: "too early" } })
+    ).rejects.toThrow(/not initialized/i);
+    await expect(guard({ tool: "hyperflow_hf_read_state", input: {} })).resolves.toBeUndefined();
+  });
 });

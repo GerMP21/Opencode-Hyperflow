@@ -25,7 +25,7 @@ The same posture applies in every phase until a phase narrows it. No phase widen
 | Edit security-critical code | Ask | Requires the modify-security-critical-code grant |
 | Deploy | Denied | Refused even when a deploy approval is recorded |
 
-An installed agent definition that declares broader edit or shell access than this posture fails the asset check, and the broader declaration does not become the effective rule. The posture is the contract; agent files may narrow it, never widen it. Seven installed agents narrow it by denying edits: `product-interviewer`, `bdd-writer`, `fuzz-smith`, `release-guardian`, `docs-librarian`, `review-sentinel`, and `security-auditor`; the other nine declare `edit: ask` and `bash: ask`.
+An installed agent definition that declares broader edit or shell access than this posture fails the asset check, and the broader declaration does not become the effective rule. The check reads scalar, inline-map, flow-style, and block-map permission declarations at any indentation, strips trailing comments, and rejects a declaration it cannot interpret rather than skipping it. The posture is the contract; agent files may narrow it, never widen it. Seven installed agents narrow it by denying edits: `product-interviewer`, `bdd-writer`, `fuzz-smith`, `release-guardian`, `docs-librarian`, `review-sentinel`, and `security-auditor`; the other nine declare `edit: ask` and `bash: ask`.
 
 ---
 
@@ -84,9 +84,11 @@ Release is the only phase that produces shipping artifacts, and it stops at arti
 
 ### How deploy denial is decided
 
-Denial is decided from the parsed command — the executable and its first subcommand — not from a keyword anywhere in the string. `docker compose up`, `helm upgrade --install`, `pulumi up`, `terraform apply`, `kubectl apply`, `aws s3 sync --delete`, and the named hosting deploys are denied in every phase, including when they are composed with `&&`, `;`, a pipe, a nested `sh -c`, or command substitution. A read-only command that merely mentions the word — `rg deploy docs/`, `cat docs/migration.md` — is a read and is not refused.
+Denial is decided from the parsed action — the executable, its subcommand, and any script target — not from a keyword anywhere in the string. `docker compose up`, `docker compose -f docker-compose.yml up`, `docker stack deploy`, `helm upgrade --install`, `pulumi up`, `terraform apply`, `kubectl apply`, `kubectl set image`, `aws cloudformation deploy`, `aws s3 sync --delete`, and the named hosting deploys are denied in every phase. So are launcher-wrapped forms (`npx vercel --prod`, `pnpm dlx wrangler deploy`, `xargs docker compose up`, `timeout -s KILL 5 docker compose up`), indirect forms (`eval`, `find -exec`, a nested `sh -c`, command substitution), and deploy-script invocations (`npm run deploy`, `make deploy`, `bash scripts/deploy.sh`, `./scripts/deploy.sh`). A read-only command that merely mentions the word — `rg deploy docs/`, `cat docs/migration.md`, `docker compose ps`, `git log --grep=deploy` — is a read and is not refused.
 
-A command-bearing HyperFlow tool is not a shell escape hatch: `hf_run_tests` runs a configured test kind, `hf_run_lint` runs the configured lint command, and the other `hf_run_*` tools likewise read their command from `.hyperflow/test-map.json`. The tool schemas do not accept an arbitrary command. Every deploy refusal is appended to `.hyperflow/audit.log` as `deploy.refused`.
+A command-bearing HyperFlow tool is not a shell escape hatch: `hf_run_tests` runs a configured test kind, `hf_run_lint` runs the configured lint command, and the other `hf_run_*` tools likewise read their command from `.hyperflow/test-map.json`. The tool schemas do not accept an arbitrary command, and the command that is about to run is classified again at the spawn seam: a configured deploy is refused even though the guard never saw the string. Every deploy refusal is appended to `.hyperflow/audit.log` as `deploy.refused`.
+
+Every HyperFlow tool declares its effect. Artifact and state writers are evaluated as `edit-hyperflow`, command executors as `shell`, and only readers as `read`. A non-read HyperFlow tool called before `.hyperflow/state.json` exists is refused and names `/hf-init`; it does not create the state tree as a side effect. The registry contract test fails if an entry declares no effect.
 
 ---
 

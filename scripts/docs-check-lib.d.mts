@@ -4,3 +4,8 @@ export function schemaVersionFromSource(source: string): number | null;
 export function documentedSchemaVersion(markdown: string): number | null;
 export function approvalKindsFromSource(source: string): string[];
 export function missingApprovalKinds(markdown: string, kinds: readonly string[]): string[];
+export function changelogCurrentSection(markdown: string): string;
+export function claimedSchemaVersion(section: string): number | null;
+export function claimedToolCount(section: string): number | null;
+export function futureTenseClaims(section: string): string[];
+export function registryEntryCount(source: string): number;

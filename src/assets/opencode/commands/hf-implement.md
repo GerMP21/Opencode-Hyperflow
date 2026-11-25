@@ -5,7 +5,7 @@ version: 1.0.0
 status: released
 ---
 
-Implement the task requested by `$1`, or the next ready task if `$1` is omitted.
+Implement the task requested by `$1`, or the next ready task if `$1` is omitted. The action is selected by the first positional token: `begin` (default), `attempt`, or `complete`; a task id may follow it. The same words elsewhere in the prose do not change the action.
 
 Steps:
 1. Use `hf_read_state` to confirm the workflow has tasks and a test strategy.

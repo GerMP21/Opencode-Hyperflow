@@ -8,7 +8,7 @@ import { ArtifactRepository } from "../../src/core/artifacts/index.js";
 import { createInitialState, type SpecFrontmatter } from "../../src/core/schemas/index.js";
 import { runParallelScheduler } from "../../src/core/scheduler.js";
 import { hf_write_plan } from "../../src/tools/planning.js";
-import { hf_write_tasks } from "../../src/tools/tasks.js";
+import { appendGeneratedTask, hf_write_tasks } from "../../src/tools/tasks.js";
 
 const roots: string[] = [];
 const now = "2026-01-01T00:00:00.000Z";
@@ -27,7 +27,7 @@ describe("generated task graph scheduling", () => {
       concurrency: 2,
       executor: async (task) => {
         events.push({ taskId: task.id, event: "start", at: Date.now() });
-        await delay(40);
+        await delay(100);
         events.push({ taskId: task.id, event: "end", at: Date.now() });
       }
     });
@@ -70,6 +70,37 @@ describe("generated task graph scheduling", () => {
     const independent = await generatedGraph("dag-independent", { "SPEC-0001": [], "SPEC-0002": [] });
     const independentDag = await readFile(join(independent.root, ".hyperflow", "task-dag.mmd"), "utf8");
     expect(independentDag).not.toContain("-->");
+  });
+
+  it("keeps declared independence after a workflow task is appended", async () => {
+    const { root, repository } = await generatedGraph("generated-append", { "SPEC-0001": [], "SPEC-0002": [] });
+    const stored = await repository.readTasks();
+    const base = stored?.tasks[0];
+    if (base === undefined) throw new Error("missing generated task");
+    await appendGeneratedTask(repository, {
+      ...base,
+      id: "TASK-0003",
+      title: "Fix the defect",
+      dependencies: [],
+      depends_on: [],
+      filesLikelyTouched: ["src/fix.ts"],
+      files: ["src/fix.ts"]
+    });
+    const events: Array<{ taskId: string; event: "start" | "end"; at: number }> = [];
+
+    const run = await runParallelScheduler(root, {
+      repository,
+      concurrency: 2,
+      executor: async (task) => {
+        events.push({ taskId: task.id, event: "start", at: Date.now() });
+        await delay(100);
+        events.push({ taskId: task.id, event: "end", at: Date.now() });
+      }
+    });
+
+    expect((await repository.readTasks())?.dependenciesDeclared).toBe(true);
+    expect(eventTime(events, "TASK-0002", "start")).toBeLessThan(eventTime(events, "TASK-0001", "end"));
+    expect(run.results.map((result) => result.status)).toEqual(["completed", "completed", "completed"]);
   });
 });
 

@@ -15,10 +15,17 @@ export interface WritePlanOptions {
   supersedes?: string | null;
   /**
    * Declared task dependencies, keyed by spec id. An empty list declares the
-   * spec independent; omit the whole map to accept the plan's spec order
-   * (each spec after the one before it).
+   * spec independent. Omit the whole map to leave the plan undeclared; a
+   * multi-task plan is then refused by `/hf-tasks` rather than given a
+   * fabricated order.
    */
   taskDependencies?: Record<string, string[]>;
+  /**
+   * Dependencies inherited from a superseded plan. Entries for specs no longer
+   * related are dropped, and a spec introduced by this plan simply has no
+   * entry. Used by `/hf-replan`; an explicit `taskDependencies` wins.
+   */
+  partialTaskDependencies?: Record<string, string[]>;
 }
 
 export interface WritePlanResult {
@@ -42,6 +49,8 @@ export interface ActivatePlanResult {
   previousPlanId: string | null;
   activePlanPath: string | null;
   validation: PlanValidationResult;
+  /** Present when activation was refused, naming the missing precondition. */
+  reason?: string;
 }
 
 interface ArtifactWithPath<TFrontmatter> extends MarkdownArtifact<TFrontmatter> {
@@ -69,7 +78,9 @@ export async function hf_write_plan(options: WritePlanOptions): Promise<WritePla
   const version = Number.parseInt(id.slice(id.lastIndexOf("-") + 1), 10);
   const relatedDecisionIds = unique([...decisions.map((decision) => decision.frontmatter.id), ...(options.relatedDecisionIds ?? [])]);
   const specIds = specs.map((spec) => spec.frontmatter.id);
-  const taskDependencies = resolveTaskDependencies(specIds, options.taskDependencies);
+  const declaredDependencies = resolveTaskDependencies(specIds, options.taskDependencies, { requireComplete: true });
+  const inheritedDependencies = resolveTaskDependencies(specIds, options.partialTaskDependencies, { requireComplete: false });
+  const taskDependencies = declaredDependencies ?? inheritedDependencies;
   const frontmatter: PlanFrontmatter = PlanFrontmatterSchema.parse({
     id,
     title: options.title ?? `Technical plan ${version}`,
@@ -79,7 +90,7 @@ export async function hf_write_plan(options: WritePlanOptions): Promise<WritePla
     related_decisions: relatedDecisionIds,
     blocked_by: unresolvedBlocking.map((question) => question.frontmatter.id),
     supersedes: options.supersedes ?? null,
-    task_dependencies: taskDependencies,
+    ...(taskDependencies === undefined ? {} : { task_dependencies: taskDependencies }),
     createdAt: now,
     updatedAt: now
   });
@@ -124,7 +135,9 @@ export async function hf_validate_plan(options: { targetDir: string; planId: str
   const declaredDependencies = plan.frontmatter.task_dependencies;
   if (declaredDependencies !== undefined) {
     for (const id of plan.frontmatter.related_specs) {
-      if (!(id in declaredDependencies)) errors.push(`${options.planId}: task_dependencies has no entry for ${id}`);
+      // A missing entry is a warning, not a plan error: the plan is valid and
+      // `/hf-tasks` is the point that refuses a multi-task graph without it.
+      if (!(id in declaredDependencies)) warnings.push(`${options.planId}: task_dependencies has no entry for ${id}`);
     }
     for (const [id, dependencies] of Object.entries(declaredDependencies)) {
       if (!plan.frontmatter.related_specs.includes(id)) errors.push(`${options.planId}: task_dependencies names ${id}, which is not a related spec`);
@@ -165,6 +178,22 @@ export async function hf_activate_plan(options: { targetDir: string; planId: str
     throw new Error(`Cannot activate invalid plan ${options.planId}: ${validation.errors.join("; ")}`);
   }
 
+  // Activation is not an approval. The approval is recorded by the
+  // human-initiated command path; a model tool call must not be able to open
+  // the kernel gate by activating a plan it wrote.
+  if (state.approvals.planApproved !== true) {
+    return {
+      ok: false,
+      planId: options.planId,
+      previousPlanId: state.activePlanId,
+      activePlanPath: null,
+      validation,
+      reason:
+        "The plan approval is not recorded. Approve the plan through the human-initiated command path " +
+        "(/hf-plan --approve or /hf-replan --approve) before activating it."
+    };
+  }
+
   const now = new Date().toISOString();
   await repository.writePlan({ frontmatter: { ...plan.frontmatter, status: "active", updatedAt: now }, body: plan.body });
   // The workflow phase is owned by the kernel. The command layer requests the
@@ -174,7 +203,6 @@ export async function hf_activate_plan(options: { targetDir: string; planId: str
     ...state,
     activePlanId: options.planId,
     updatedAt: now,
-    approvals: { ...state.approvals, planApproved: true },
     metrics: { ...state.metrics, planVersions: Math.max(state.metrics.planVersions, plan.frontmatter.version) }
   };
   await repository.writeState(nextState);
@@ -390,35 +418,52 @@ function unique(values: readonly string[]): string[] {
 /**
  * Normalises the plan's declared dependencies.
  *
- * A plan written without a declaration accepts the plan's spec order as the
- * execution order: each spec follows the one before it. Independence is never
- * assumed — it is written as an explicit empty list. The result is validated
- * before the plan exists, so an unknown spec id, a self-edge, or a cycle is
- * refused rather than written.
+ * Dependencies are never inferred: with no declaration the map is absent, and
+ * `/hf-tasks` refuses a multi-task plan rather than inventing an order. A
+ * complete declaration is validated strictly. A partial declaration is the
+ * re-plan inheritance path: entries for specs that no longer exist are
+ * dropped, unknown edges are dropped, and a new spec simply has no entry yet.
  */
-function resolveTaskDependencies(specIds: readonly string[], declared: Record<string, string[]> | undefined): Record<string, string[]> {
-  if (declared === undefined) {
-    return Object.fromEntries(specIds.map((id, index) => [id, index === 0 ? [] : [specIds[index - 1] as string]]));
-  }
+function resolveTaskDependencies(
+  specIds: readonly string[],
+  declared: Record<string, string[]> | undefined,
+  options: { requireComplete: boolean }
+): Record<string, string[]> | undefined {
+  if (declared === undefined) return undefined;
 
   const known = new Set(specIds);
-  const missing = specIds.filter((id) => !(id in declared));
-  if (missing.length > 0) {
-    throw new Error(`taskDependencies is missing an entry for: ${missing.join(", ")}`);
-  }
-  for (const id of Object.keys(declared)) {
-    if (!known.has(id)) throw new Error(`taskDependencies names ${id}, which is not a related spec`);
-  }
-  for (const [id, dependencies] of Object.entries(declared)) {
-    for (const dependency of dependencies) {
-      if (dependency === id) throw new Error(`taskDependencies for ${id} names itself`);
-      if (!known.has(dependency)) throw new Error(`taskDependencies for ${id} names ${dependency}, which is not a related spec`);
+  if (options.requireComplete) {
+    const missing = specIds.filter((id) => !(id in declared));
+    if (missing.length > 0) {
+      throw new Error(`taskDependencies is missing an entry for: ${missing.join(", ")}`);
+    }
+    for (const id of Object.keys(declared)) {
+      if (!known.has(id)) throw new Error(`taskDependencies names ${id}, which is not a related spec`);
     }
   }
-  const cycle = findDependencyCycle(declared);
+
+  const retained: Record<string, string[]> = {};
+  for (const [id, dependencies] of Object.entries(declared)) {
+    if (!known.has(id)) {
+      if (options.requireComplete) throw new Error(`taskDependencies names ${id}, which is not a related spec`);
+      continue;
+    }
+    const filtered: string[] = [];
+    for (const dependency of dependencies) {
+      if (dependency === id) throw new Error(`taskDependencies for ${id} names itself`);
+      if (!known.has(dependency)) {
+        if (options.requireComplete) throw new Error(`taskDependencies for ${id} names ${dependency}, which is not a related spec`);
+        continue;
+      }
+      filtered.push(dependency);
+    }
+    retained[id] = unique(filtered).sort((left, right) => specIds.indexOf(left) - specIds.indexOf(right));
+  }
+
+  const cycle = findDependencyCycle(retained);
   if (cycle !== null) throw new Error(`taskDependencies contains a cycle: ${cycle.join(" → ")}`);
 
-  return Object.fromEntries(specIds.map((id) => [id, unique(declared[id] ?? []).sort((left, right) => specIds.indexOf(left) - specIds.indexOf(right))]));
+  return retained;
 }
 
 /** Returns the ids of one dependency cycle, or null when the graph is acyclic. */

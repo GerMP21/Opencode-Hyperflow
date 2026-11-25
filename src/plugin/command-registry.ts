@@ -250,8 +250,20 @@ function firstToken(prompt: string): string {
   return prompt.trim().split(/\s+/)[0] ?? "";
 }
 
-function hasWord(prompt: string, word: string): boolean {
-  return new RegExp(`\\b${word}\\b`, "i").test(prompt);
+/** True only for an explicit `--flag` token, never for the same word in prose. */
+export function hasExplicitFlag(prompt: string, name: string): boolean {
+  return new RegExp(`(^|\\s)--${name}(\\s|$)`, "i").test(prompt);
+}
+
+/** A mode is selected by the first positional token, never by a later word. */
+export function explicitMode(prompt: string, modes: readonly string[], fallback: string): string {
+  const first = firstToken(prompt);
+  return modes.includes(first) ? first : fallback;
+}
+
+/** Removes a flag token before free text is stored as feedback. */
+function stripFlag(prompt: string, name: string): string {
+  return prompt.replace(new RegExp(`(^|\\s)--${name}(?=\\s|$)`, "gi"), " ").replace(/\s+/g, " ").trim();
 }
 
 /**
@@ -313,7 +325,7 @@ export function buildCommandRegistry(agents: ReadonlyMap<string, string> = new M
       ["SPEC_CONFIRMED", "PLAN_REJECTED", "PLAN_DRAFTED"],
       "PLAN_DRAFTED",
       ["read", "edit-hyperflow"],
-      async (context) => invoke("plan", { target: context.root, ...(hasWord(context.prompt, "approve") ? { approve: true } : {}) })
+      async (context) => invoke("plan", { target: context.root, ...(hasExplicitFlag(context.prompt, "approve") ? { approve: true } : {}) })
     ),
     describe(
       "Re-plan from recorded feedback while preserving earlier plan versions.",
@@ -321,7 +333,7 @@ export function buildCommandRegistry(agents: ReadonlyMap<string, string> = new M
       ["PLAN_CONFIRMED", "PLAN_DRAFTED", "PLAN_REJECTED"],
       "PLAN_DRAFTED",
       ["read", "edit-hyperflow"],
-      async (context) => invoke("replan", { target: context.root, feedback: context.prompt, ...(hasWord(context.prompt, "approve") ? { approve: true } : {}) })
+      async (context) => invoke("replan", { target: context.root, feedback: stripFlag(context.prompt, "approve"), ...(hasExplicitFlag(context.prompt, "approve") ? { approve: true } : {}) })
     ),
     describe(
       "Build the dependency-aware task graph from the active plan.",
@@ -347,7 +359,7 @@ export function buildCommandRegistry(agents: ReadonlyMap<string, string> = new M
       ["read", "edit-app-code"],
       async (context) => {
         const taskId = parseTaskId(context.prompt);
-        const action = hasWord(context.prompt, "complete") ? "complete" : hasWord(context.prompt, "attempt") ? "attempt" : "begin";
+        const action = explicitMode(context.prompt, ["begin", "attempt", "complete"], "begin");
         return invoke("implement", {
           target: context.root,
           action,
@@ -429,7 +441,7 @@ export function buildCommandRegistry(agents: ReadonlyMap<string, string> = new M
       ["VERIFIED", "SHIP_READY"],
       "SHIP_READY",
       ["read", "edit-hyperflow"],
-      async (context) => invoke("ship", { target: context.root, ...(hasWord(context.prompt, "confirm") ? { confirmDirty: true } : {}) })
+      async (context) => invoke("ship", { target: context.root, ...(hasExplicitFlag(context.prompt, "confirm") ? { confirmDirty: true } : {}) })
     ),
     describe(
       "Write the compact handoff a later session continues from.",
@@ -462,8 +474,8 @@ export function buildCommandRegistry(agents: ReadonlyMap<string, string> = new M
       null,
       ["read", "shell"],
       async (context) => {
-        const mode = hasWord(context.prompt, "deep") ? "deep" : hasWord(context.prompt, "targeted") ? "targeted" : "smoke";
-        return invoke("fuzz", { target: context.root, mode, ...(hasWord(context.prompt, "approve") ? { approveDeep: true } : {}) });
+        const mode = explicitMode(context.prompt, ["smoke", "targeted", "deep"], "smoke");
+        return invoke("fuzz", { target: context.root, mode, ...(hasExplicitFlag(context.prompt, "approve") ? { approveDeep: true } : {}) });
       }
     ),
     describe(
@@ -487,8 +499,8 @@ export function buildCommandRegistry(agents: ReadonlyMap<string, string> = new M
       "INITIALIZED",
       ["read", "edit-hyperflow"],
       async (context) => {
-        const mode = hasWord(context.prompt, "full") ? "full" : hasWord(context.prompt, "task") ? "task" : "soft";
-        return invoke("reset", { target: context.root, mode, ...(hasWord(context.prompt, "approve") ? { approve: true } : {}) });
+        const mode = explicitMode(context.prompt, ["soft", "task", "full"], "soft");
+        return invoke("reset", { target: context.root, mode, ...(hasExplicitFlag(context.prompt, "approve") ? { approve: true } : {}) });
       }
     ),
     describe(
@@ -666,9 +678,12 @@ export async function runCommandEntry(entry: CommandEntry, context: CommandConte
   return { ok, command: entry.name, blockers, ran: true, result };
 }
 
-/** Renders the refusal a registered command reports to the host. */
+/** Renders the refusal or failure a registered command reports to the host. */
 export function renderCommandBlockers(outcome: CommandOutcome): string {
-  const lines = [`/${outcome.command} refused its preflight; nothing was run.`, ""];
+  const intro = outcome.ran
+    ? `/${outcome.command} ran and reported failure.`
+    : `/${outcome.command} refused its preflight; nothing was run.`;
+  const lines = [intro, ""];
   for (const blocker of outcome.blockers) {
     lines.push(`- ${blocker.code}: ${blocker.message}`);
   }

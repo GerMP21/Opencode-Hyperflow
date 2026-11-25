@@ -11,11 +11,14 @@ import {
   buildCommandRegistryWithPrompts,
   commandModuleExports,
   findCommandEntry,
+  hasExplicitFlag,
+  explicitMode,
   implementationPrompt,
   packagedAgentsDirectory,
   packagedCommandsDirectory,
   parseLoopInvocation,
   parseParallel,
+  renderCommandBlockers,
   runCommandEntry,
   type CommandEntry
 } from "../../src/plugin/command-registry.js";
@@ -56,6 +59,29 @@ async function project(phase: WorkflowPhase): Promise<string> {
   const repository = new ArtifactRepository(root);
   const base = createInitialState("command-registry", "2026-01-01T00:00:00.000Z");
   await repository.writeState({ ...base, phase });
+  return root;
+}
+
+async function projectWithSpec(phase: WorkflowPhase): Promise<string> {
+  const root = await project(phase);
+  const repository = new ArtifactRepository(root);
+  const state = await repository.readState();
+  if (state === null) throw new Error("missing state");
+  await repository.writeState({ ...state, approvals: { ...state.approvals, specsApproved: true } });
+  await repository.writeSpec({
+    frontmatter: {
+      id: "SPEC-0001",
+      title: "Alpha",
+      type: "feature",
+      status: "confirmed",
+      source: null,
+      related_questions: [],
+      related_decisions: [],
+      acceptance_criteria: ["Alpha works."],
+      edge_cases: []
+    },
+    body: "# Alpha\n"
+  });
   return root;
 }
 
@@ -280,3 +306,56 @@ function greenTest() {
     logPath: null
   };
 }
+
+describe("explicit command inputs", () => {
+  it("recognizes only an explicit flag token", () => {
+    expect(hasExplicitFlag("design the approve-button flow", "approve")).toBe(false);
+    expect(hasExplicitFlag("please approve", "approve")).toBe(false);
+    expect(hasExplicitFlag("--approve", "approve")).toBe(true);
+    expect(hasExplicitFlag("--approve --json", "approve")).toBe(true);
+    expect(hasExplicitFlag("the confirm dialog", "confirm")).toBe(false);
+    expect(hasExplicitFlag("--confirm", "confirm")).toBe(true);
+  });
+
+  it("selects a mode from the first positional token only", () => {
+    expect(explicitMode("the full design needs a rethink", ["soft", "task", "full"], "soft")).toBe("soft");
+    expect(explicitMode("full", ["soft", "task", "full"], "soft")).toBe("full");
+    expect(explicitMode("complete TASK-0001", ["begin", "attempt", "complete"], "begin")).toBe("complete");
+    expect(explicitMode("TASK-0001 complete", ["begin", "attempt", "complete"], "begin")).toBe("begin");
+  });
+
+  it("does not approve a plan from prose and does approve it from the flag", async () => {
+    const proseRoot = await projectWithSpec("SPEC_CONFIRMED");
+    const prose = await runCommandEntry(findCommandEntry(buildCommandRegistry(), "hf-plan") as CommandEntry, {
+      root: proseRoot,
+      prompt: "design the approve-button flow"
+    });
+    expect(prose.ok).toBe(true);
+    expect((await new ArtifactRepository(proseRoot).readState())?.approvals.planApproved).toBe(false);
+
+    const flagRoot = await projectWithSpec("SPEC_CONFIRMED");
+    const flag = await runCommandEntry(findCommandEntry(buildCommandRegistry(), "hf-plan") as CommandEntry, {
+      root: flagRoot,
+      prompt: "--approve"
+    });
+    expect(flag.ok).toBe(true);
+    expect((await new ArtifactRepository(flagRoot).readState())?.approvals.planApproved).toBe(true);
+  });
+
+  it("reports whether a failed command ran", () => {
+    const blocker = { code: "TEST", message: "a blocker" };
+    expect(renderCommandBlockers({ ok: false, command: "hf-implement", blockers: [blocker], ran: false, result: null })).toContain("nothing was run");
+    expect(renderCommandBlockers({ ok: false, command: "hf-implement", blockers: [blocker], ran: true, result: null })).toContain("ran and reported failure");
+    expect(renderCommandBlockers({ ok: false, command: "hf-implement", blockers: [blocker], ran: true, result: null })).not.toContain("nothing was run");
+  });
+
+  it("documents the explicit tokens in the packaged prompts", async () => {
+    const read = async (name: string) => readFile(join(packagedCommandsDirectory(), `${name}.md`), "utf8");
+    expect(await read("hf-plan")).toContain("--approve");
+    expect(await read("hf-replan")).toContain("--approve");
+    expect(await read("hf-ship")).toContain("--confirm");
+    expect(await read("hf-reset")).toContain("--approve");
+    expect(await read("hf-fuzz")).toContain("--approve");
+    expect(await read("hf-implement")).toContain("first positional token");
+  });
+});

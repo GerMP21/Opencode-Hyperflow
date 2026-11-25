@@ -24,6 +24,10 @@ describe("CLI argument parsing", () => {
     expect(parsed.arguments).toEqual(["install"]);
   });
 
+  it("accepts the explicit unresolved-package opt-in", () => {
+    expect(parseArguments(["install", "--allow-unresolved"]).options["allow-unresolved"]).toBe(true);
+  });
+
   it("keeps positional arguments for subcommands", () => {
     const parsed = parseArguments(["approvals", "approve", "APR-abc123", "--reason", "reviewed"]);
     expect(parsed.command).toBe("approvals");

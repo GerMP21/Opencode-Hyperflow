@@ -9,6 +9,7 @@ import { createInitialState, type SpecFrontmatter } from "../../../src/core/sche
 import { runPlanCommand } from "../../../src/workflows/commands/plan.js";
 import { runReplanCommand } from "../../../src/workflows/commands/replan.js";
 import { hf_plan_history } from "../../../src/tools/planning.js";
+import { hf_write_tasks } from "../../../src/tools/tasks.js";
 
 const roots: string[] = [];
 const now = "2026-01-01T00:00:00.000Z";
@@ -50,6 +51,27 @@ describe("replan version chain", () => {
     expect(history.map((entry) => entry.id)).toEqual(["PLAN-0002", "PLAN-0001"]);
     expect(history[0]).toMatchObject({ id: "PLAN-0002", version: 2, supersedes: "PLAN-0001", status: "active" });
     expect(history[1]).toMatchObject({ id: "PLAN-0001", version: 1, supersedes: null, status: "superseded" });
+  });
+
+  it("preserves declared independence and leaves a new spec undeclared", async () => {
+    const root = await confirmedProject("replan-inherit");
+    const repository = new ArtifactRepository(root);
+    await repository.writeSpec({
+      frontmatter: { id: "SPEC-0002", title: "Select tasks", type: "feature", status: "confirmed", source: null, related_questions: [], related_decisions: [], acceptance_criteria: ["Selection works."], edge_cases: [] },
+      body: "# Select tasks\n"
+    });
+    await runPlanCommand({ target: root, approve: true, taskDependencies: { "SPEC-0001": [], "SPEC-0002": [] } });
+
+    await repository.writeSpec({
+      frontmatter: { id: "SPEC-0003", title: "Report tasks", type: "feature", status: "confirmed", source: null, related_questions: [], related_decisions: [], acceptance_criteria: ["Reporting works."], edge_cases: [] },
+      body: "# Report tasks\n"
+    });
+    const result = await runReplanCommand({ target: root, feedback: "Add the report spec.", approve: true });
+    const replanned = await repository.readPlan(result.plan.id);
+
+    expect(result.ok).toBe(true);
+    expect(replanned?.frontmatter.task_dependencies).toEqual({ "SPEC-0001": [], "SPEC-0002": [] });
+    await expect(hf_write_tasks({ targetDir: root })).rejects.toThrow(/SPEC-0003/);
   });
 });
 

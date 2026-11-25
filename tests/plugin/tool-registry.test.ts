@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
-import { buildToolRegistry, type ToolEntry } from "../../src/plugin/tool-registry.js";
+import { buildToolRegistry, declaredToolEffects, type ToolEntry } from "../../src/plugin/tool-registry.js";
 import * as tools from "../../src/tools/index.js";
 
 /**
@@ -201,6 +201,17 @@ describe("tool registry", () => {
 
   it("holds exactly the 43 declared entries", () => {
     expect(registry).toHaveLength(43);
+  });
+
+  it("declares an effect for every entry and nothing extra", () => {
+    const declared = declaredToolEffects();
+    expect(new Set(declared)).toEqual(new Set(registry.map((tool) => tool.name)));
+    for (const tool of registry) {
+      expect(tool.effect, `${tool.name} effect`).toBeDefined();
+      if (tool.effect !== "read" && tool.effect !== "shell") {
+        expect(tool.effectTarget, `${tool.name} write target`).toBeDefined();
+      }
+    }
   });
 
   it("gives every tool a description and a schema", () => {

@@ -3,7 +3,7 @@ import { checkPhaseTransition, requestPhaseTransition } from "../../core/workflo
 import { hf_validate_plan, hf_write_plan } from "../../tools/planning.js";
 import { rootOf } from "./shared.js";
 
-export async function runPlanCommand(options: { target: string; approve?: boolean; json?: boolean }) {
+export async function runPlanCommand(options: { target: string; approve?: boolean; json?: boolean; taskDependencies?: Record<string, string[]> }) {
   const root = rootOf(options.target);
   const draft = { command: "hf-plan", targetPhase: "PLAN_DRAFTED" as const, operations: ["read", "edit-hyperflow"] };
 
@@ -12,7 +12,10 @@ export async function runPlanCommand(options: { target: string; approve?: boolea
     return { ok: false, command: "hf-plan" as const, plan: null, activation: null, blockers: preflight.blockers, kernel: { phaseAfter: preflight.phaseAfter, state: null } };
   }
 
-  const plan = await hf_write_plan({ targetDir: root });
+  const plan = await hf_write_plan({
+    targetDir: root,
+    ...(options.taskDependencies === undefined ? {} : { taskDependencies: options.taskDependencies })
+  });
   let transition = await requestPhaseTransition(root, draft, (state) => ({ state }));
   if (!transition.ok) {
     return { ok: false, command: "hf-plan" as const, plan, activation: null, blockers: transition.blockers, kernel: { phaseAfter: transition.phaseAfter, state: transition.state } };

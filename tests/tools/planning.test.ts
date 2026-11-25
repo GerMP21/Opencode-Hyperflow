@@ -21,6 +21,10 @@ describe("planning tools", () => {
 
     const plan = await hf_write_plan({ targetDir: root });
     const validation = await hf_validate_plan({ targetDir: root, planId: plan.id });
+    const repository = new ArtifactRepository(root);
+    const before = await repository.readState();
+    if (before === null) throw new Error("missing state");
+    await repository.writeState({ ...before, approvals: { ...before.approvals, planApproved: true } });
     const activation = await hf_activate_plan({ targetDir: root, planId: plan.id });
 
     expect(plan.id).toBe("PLAN-0001");
@@ -30,6 +34,27 @@ describe("planning tools", () => {
     // Activation bookkeeping belongs to the tool; the workflow phase is left
     // to the kernel-issuing command layer.
     await expect(new ArtifactRepository(root).readState()).resolves.toMatchObject({ phase: "SPEC_CONFIRMED", activePlanId: "PLAN-0001" });
+  });
+
+  it("refuses activation without a recorded plan approval and never grants one", async () => {
+    const root = await projectWithSpec("tools-activation-unapproved");
+    const plan = await hf_write_plan({ targetDir: root });
+    const repository = new ArtifactRepository(root);
+
+    const refused = await hf_activate_plan({ targetDir: root, planId: plan.id });
+
+    expect(refused.ok).toBe(false);
+    expect(refused.reason).toContain("approval is not recorded");
+    expect((await repository.readPlan(plan.id))?.frontmatter.status).toBe("draft");
+    expect((await repository.readState())?.approvals.planApproved).toBe(false);
+
+    const state = await repository.readState();
+    if (state === null) throw new Error("missing state");
+    await repository.writeState({ ...state, approvals: { ...state.approvals, planApproved: true } });
+    const activated = await hf_activate_plan({ targetDir: root, planId: plan.id });
+
+    expect(activated.ok).toBe(true);
+    expect((await repository.readState())?.approvals.planApproved).toBe(true);
   });
 
   it("walks supersedes links to report the plan history newest first", async () => {
@@ -75,13 +100,14 @@ describe("planning tools", () => {
     await expect(hf_write_plan({ targetDir: root })).rejects.toThrow(/blocking stack questions/i);
   });
 
-  it("writes a task dependency entry for every spec, defaulting to plan order", async () => {
-    const root = await projectWithTwoSpecs("tools-dependencies-default");
+  it("leaves the declaration absent when the planner supplies none", async () => {
+    const root = await projectWithTwoSpecs("tools-dependencies-absent");
 
     const plan = await hf_write_plan({ targetDir: root });
     const stored = await new ArtifactRepository(root).readPlan(plan.id);
 
-    expect(stored?.frontmatter.task_dependencies).toEqual({ "SPEC-0001": [], "SPEC-0002": ["SPEC-0001"] });
+    expect(stored?.frontmatter.task_dependencies).toBeUndefined();
+    expect(stored?.body).toContain("No task dependency declaration");
   });
 
   it("records explicit independence as an empty list", async () => {

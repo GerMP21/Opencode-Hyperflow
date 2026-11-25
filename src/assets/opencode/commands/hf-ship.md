@@ -10,6 +10,7 @@ Prepare the project for release by generating release artifacts and deployment c
 Prerequisites:
 - All quality gates must pass (phase VERIFIED or later)
 - Code review must be approved
+- A dirty working tree requires the explicit `--confirm` flag; a word in the prose does not override it
 
 Steps:
 1. Use hf_generate_ci to create CI/CD workflows for:

@@ -10,6 +10,11 @@ const file = (permission: string): { path: string; content: string } => ({
   content: `---\nname: agent\ndescription: An agent.\nmode: subagent\npermission:\n${permission}\nversion: 1.0.0\nstatus: released\n---\n\nBody.\n`
 });
 
+const raw = (permission: string): { path: string; content: string } => ({
+  path: "agent.md",
+  content: `---\nname: agent\ndescription: An agent.\nmode: subagent\n${permission}\nversion: 1.0.0\nstatus: released\n---\n\nBody.\n`
+});
+
 describe("agent permission posture", () => {
   it("parses the edit and bash entries", () => {
     expect(parseAgentPermissions(file("  edit: ask\n  bash:\n    \"*\": ask\n    \"git status\": allow").content)).toEqual({
@@ -46,6 +51,27 @@ describe("agent permission posture", () => {
     expect(validateAgentPosture([file("  edit: ask\n  bash:\n    \"*\": ask\n    \"git status\": allow")])).toEqual([
       { file: "agent.md", key: "bash", value: "git status" }
     ]);
+  });
+
+  it("rejects a flow-style permission map", () => {
+    const violations = validateAgentPosture([raw("permission: { edit: allow }")]);
+    expect(violations).toEqual([{ file: "agent.md", key: "edit", value: "allow" }]);
+  });
+
+  it("rejects a block map at an indentation other than two spaces", () => {
+    const violations = validateAgentPosture([raw("permission:\n    edit: allow\n    bash: ask")]);
+    expect(violations).toEqual([{ file: "agent.md", key: "edit", value: "allow" }]);
+  });
+
+  it("strips a trailing comment before deciding", () => {
+    const violations = validateAgentPosture([file("  edit: allow # temporary\n  bash: \"ask\" # note")]);
+    expect(violations).toEqual([{ file: "agent.md", key: "edit", value: "allow" }]);
+  });
+
+  it("fails closed on a declaration it cannot interpret", () => {
+    const violations = validateAgentPosture([raw("permission: [edit, allow]")]);
+    expect(violations).toHaveLength(1);
+    expect(violations[0]?.reason).toContain("not a block or flow map");
   });
 
   it("passes every shipped agent", async () => {

@@ -24,100 +24,107 @@ export const HyperFlowPlugin = Plugin.define({
     const skills = await loadSkillDefinitions();
     const disposers: Array<() => Promise<void>> = [];
 
-    const toolRegistration = await context.tool.transform((editor) => {
-      editor.namespace({ name: TOOL_NAMESPACE, description: TOOL_NAMESPACE_DESCRIPTION });
-      for (const tool of registry) {
-        editor.add({
-          name: tool.name,
-          description: tool.description,
-          input: tool.args,
-          execute: async (input, toolContext) => {
-            const result = await tool.run(input, {
-              root: runtime.root,
-              signal: toolContext.signal,
-            });
-            return { content: JSON.stringify(result, null, 2) };
-          },
-        });
+    try {
+      const toolRegistration = await context.tool.transform((editor) => {
+        editor.namespace({ name: TOOL_NAMESPACE, description: TOOL_NAMESPACE_DESCRIPTION });
+        for (const tool of registry) {
+          editor.add({
+            name: tool.name,
+            description: tool.description,
+            input: tool.args,
+            execute: async (input, toolContext) => {
+              const result = await tool.run(input, {
+                root: runtime.root,
+                signal: toolContext.signal,
+              });
+              return { content: JSON.stringify(result, null, 2) };
+            },
+          });
+        }
+      });
+      disposers.push(async () => {
+        await toolRegistration.dispose();
+      });
+
+      const commands = await buildCommandRegistryWithPrompts();
+      // The host's session API, narrowed to what a command may drive: a child
+      // session bound to a working directory, one prompt, and a wait.
+      const sessions: CommandSessionDriver = {
+        open: async ({ directory, title, prompt, agent }) => {
+          const session = await context.session.create({ title, location: { directory }, agent });
+          await context.session.prompt({ sessionID: session.id, text: prompt });
+          return session.id;
+        },
+        wait: async (sessionID) => {
+          await context.session.wait({ sessionID });
+        },
+        // The host owns permission prompts. Reading them lets a stopped worker be
+        // reported as waiting for the user instead of as an unexplained failure.
+        pendingApprovals: async (sessionID) => {
+          const requests = await context.permission.list({ sessionID });
+          return requests.map((request) => ({ id: request.id, action: request.action, resources: request.resources }));
+        },
+      };
+      const commandRegistration = await context.command.transform((editor) => {
+        for (const command of commands) {
+          editor.add({
+            name: command.name,
+            description: command.description,
+            execute: async (input) => {
+              const outcome = await runCommandEntry(command, {
+                root: runtime.root,
+                prompt: input.prompt.text,
+                sessionID: input.sessionID,
+                sessions,
+              });
+              if (!outcome.ok) {
+                throw new Error(renderCommandBlockers(outcome));
+              }
+              if (command.agent === null) {
+                throw new Error(`/${command.name} has no owning agent; registration is incomplete.`);
+              }
+              // Preflight passed. The deterministic module has run; switch the
+              // session to the owning agent before the model sees the body.
+              await context.session.switchAgent({ sessionID: input.sessionID, agent: command.agent });
+              // The host's command API has no prompt/template field in 2.3.x:
+              // a command is a name, a description and an execute callback. The
+              // closest equivalent is to deliver the packaged prompt body to the
+              // session ourselves, after preflight has passed and only then.
+              if (command.promptBody !== undefined) {
+                const request = input.prompt.text.trim();
+                const text = request === "" ? command.promptBody : `${command.promptBody}\n\nUser request: ${request}`;
+                await context.session.prompt({ sessionID: input.sessionID, text });
+              }
+            },
+          });
+        }
+      });
+      disposers.push(async () => {
+        await commandRegistration.dispose();
+      });
+
+      const skillRegistration = await context.skill.transform((editor) => {
+        addSkillsToEditor(editor, skills);
+      });
+      disposers.push(async () => {
+        await skillRegistration.dispose();
+      });
+
+      const contextHook = await context.session.hook("context", createContextHook(runtime));
+      disposers.push(async () => {
+        await contextHook.dispose();
+      });
+
+      const toolGuard = await context.tool.hook("execute.before", createToolGuard(runtime));
+      disposers.push(async () => {
+        await toolGuard.dispose();
+      });
+    } catch (error) {
+      for (const dispose of disposers.reverse()) {
+        await dispose();
       }
-    });
-    disposers.push(async () => {
-      await toolRegistration.dispose();
-    });
-
-    const commands = await buildCommandRegistryWithPrompts();
-    // The host's session API, narrowed to what a command may drive: a child
-    // session bound to a working directory, one prompt, and a wait.
-    const sessions: CommandSessionDriver = {
-      open: async ({ directory, title, prompt, agent }) => {
-        const session = await context.session.create({ title, location: { directory }, agent });
-        await context.session.prompt({ sessionID: session.id, text: prompt });
-        return session.id;
-      },
-      wait: async (sessionID) => {
-        await context.session.wait({ sessionID });
-      },
-      // The host owns permission prompts. Reading them lets a stopped worker be
-      // reported as waiting for the user instead of as an unexplained failure.
-      pendingApprovals: async (sessionID) => {
-        const requests = await context.permission.list({ sessionID });
-        return requests.map((request) => ({ id: request.id, action: request.action, resources: request.resources }));
-      },
-    };
-    const commandRegistration = await context.command.transform((editor) => {
-      for (const command of commands) {
-        editor.add({
-          name: command.name,
-          description: command.description,
-          execute: async (input) => {
-            const outcome = await runCommandEntry(command, {
-              root: runtime.root,
-              prompt: input.prompt.text,
-              sessionID: input.sessionID,
-              sessions,
-            });
-            if (!outcome.ok) {
-              throw new Error(renderCommandBlockers(outcome));
-            }
-            if (command.agent === null) {
-              throw new Error(`/${command.name} has no owning agent; registration is incomplete.`);
-            }
-            // Preflight passed. The deterministic module has run; switch the
-            // session to the owning agent before the model sees the body.
-            await context.session.switchAgent({ sessionID: input.sessionID, agent: command.agent });
-            // The host's command API has no prompt/template field in 2.3.x:
-            // a command is a name, a description and an execute callback. The
-            // closest equivalent is to deliver the packaged prompt body to the
-            // session ourselves, after preflight has passed and only then.
-            if (command.promptBody !== undefined) {
-              const request = input.prompt.text.trim();
-              const text = request === "" ? command.promptBody : `${command.promptBody}\n\nUser request: ${request}`;
-              await context.session.prompt({ sessionID: input.sessionID, text });
-            }
-          },
-        });
-      }
-    });
-    disposers.push(async () => {
-      await commandRegistration.dispose();
-    });
-
-    const skillRegistration = await context.skill.transform((editor) => {
-      addSkillsToEditor(editor, skills);
-    });
-    disposers.push(async () => {
-      await skillRegistration.dispose();
-    });
-
-    const contextHook = await context.session.hook("context", createContextHook(runtime));
-    disposers.push(async () => {
-      await contextHook.dispose();
-    });
-
-    const toolGuard = await context.tool.hook("execute.before", createToolGuard(runtime));
-    disposers.push(async () => {
-      await toolGuard.dispose();
-    });
+      throw error;
+    }
 
     return async () => {
       for (const dispose of disposers.reverse()) {

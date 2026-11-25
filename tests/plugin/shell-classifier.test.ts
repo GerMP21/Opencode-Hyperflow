@@ -32,7 +32,30 @@ describe("shell command classification", () => {
     "npm test && docker compose up -d",
     "echo hi; helm upgrade --install app chart",
     'bash -c "docker compose up"',
-    "echo $(docker compose up)"
+    "echo $(docker compose up)",
+    "docker compose -f docker-compose.yml up -d",
+    "docker compose --profile prod up",
+    "docker stack deploy -c docker-compose.yml app",
+    "docker service update --image app:2 app",
+    "kubectl set image deployment/app app=img",
+    "kubectl scale deployment app --replicas=3",
+    "npx vercel --prod",
+    "pnpm dlx wrangler deploy",
+    "xargs docker compose up",
+    "timeout -s KILL 5 docker compose up",
+    'eval "docker compose up -d"',
+    "npm run deploy",
+    "pnpm run deploy:prod",
+    "yarn run publish",
+    "make deploy",
+    "just deploy",
+    "bash scripts/deploy-prod.sh",
+    "node scripts/deploy.js",
+    "./scripts/deploy.sh",
+    "./scripts/deploy-prod.sh",
+    "aws cloudformation deploy --stack-name app",
+    "aws ecs update-service --cluster c --service s",
+    "find . -name x -exec docker compose up ;"
   ])("denies %s", (command) => {
     expect(isDeployCommand(command)).toBe(true);
     expect(classifyCommand(command).operation).toBe("deploy");
@@ -46,13 +69,18 @@ describe("shell command classification", () => {
     "git status",
     "git -C /repo status",
     "git log --oneline",
+    "git log --grep=deploy",
     "kubectl get pods",
     "helm list",
+    "helm template app chart",
     "terraform plan",
     "pulumi preview",
     "echo deploy",
     "npm test",
-    "docker compose ps"
+    "npm run build",
+    "docker compose ps",
+    "docker ps",
+    "cat deploy.md"
   ])("does not deny %s", (command) => {
     expect(isDeployCommand(command)).toBe(false);
   });
@@ -67,6 +95,21 @@ describe("shell command classification", () => {
     expect(classifyCommand("alembic upgrade head").operation).toBe("migration");
     expect(classifyCommand("sed -i s/a/b/ src/auth.ts").operation).toBe("edit-app-code");
     expect(classifyCommand("npx vitest run").operation).toBe("shell");
+  });
+
+  it("classifies read-only inspection by its read operation", () => {
+    expect(classifyCommand("docker compose ps").operation).toBe("read");
+    expect(classifyCommand("docker ps").operation).toBe("read");
+    expect(classifyCommand("kubectl get pods").operation).toBe("read");
+    expect(classifyCommand("helm template app chart").operation).toBe("read");
+    expect(classifyCommand("terraform plan").operation).toBe("read");
+    expect(classifyCommand("pulumi preview").operation).toBe("read");
+    expect(classifyCommand("git log --grep=deploy").operation).toBe("read");
+  });
+
+  it("keeps builds and tests out of the deploy class", () => {
+    expect(classifyCommand("npm test").operation).toBe("shell");
+    expect(classifyCommand("npm run build").operation).toBe("shell");
   });
 
   it("takes the most severe operation in a composed command", () => {

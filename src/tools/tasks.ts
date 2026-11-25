@@ -1,5 +1,5 @@
 import { readdir, readFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 import { ArtifactRepository, atomicWriteFile } from "../core/artifacts/index.js";
 import { detectStack } from "../adapters/stack-detection.js";
@@ -76,6 +76,36 @@ export async function hf_write_tasks(options: WriteTasksOptions): Promise<WriteT
   const dagPath = join(root, ".hyperflow", "task-dag.mmd");
   await atomicWriteFile(dagPath, renderDag(tasks));
   return { ok: true, path: join(root, ".hyperflow", "tasks.json"), dagPath, planId: plan.frontmatter.id, tasks, validation };
+}
+
+/**
+ * Appends one task to the existing graph without losing its provenance.
+ *
+ * A bugfix or refactor task is the one write that adds to a generated graph
+ * outside `/hf-tasks`. It must not reset `dependenciesDeclared` (which would
+ * make the scheduler serialise the graph) and it must bind a repository, so
+ * the appended task names the primary when it names none.
+ */
+export async function appendGeneratedTask(repository: ArtifactRepository, task: Task): Promise<TasksFile> {
+  const existing = await repository.readTasks();
+  if (existing !== null && existing.tasks.some((candidate) => candidate.id === task.id)) {
+    throw new Error(`Task ${task.id} already exists in the graph.`);
+  }
+  const root = dirname(repository.hyperflowDir);
+  const workspace = await loadWorkspace(root);
+  const repoName = task.repo ?? workspace.primary.name;
+  if (repoName !== workspace.primary.name && !workspace.repositories.some((entry) => entry.name === repoName)) {
+    throw new Error(`Task ${task.id} names repository "${repoName}", which is not registered.`);
+  }
+  const next: TasksFile = {
+    version: CURRENT_SCHEMA_VERSION,
+    tasks: [...(existing?.tasks ?? []), { ...task, repo: repoName }],
+    blocked: existing?.blocked ?? [],
+    completed: existing?.completed ?? [],
+    ...(existing?.dependenciesDeclared === undefined ? {} : { dependenciesDeclared: existing.dependenciesDeclared })
+  };
+  await repository.writeTasks(next);
+  return next;
 }
 
 export async function hf_next_task(options: NextTaskOptions): Promise<NextTaskResult> {

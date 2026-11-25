@@ -17,10 +17,15 @@ import { fileURLToPath } from "node:url";
 
 import {
   approvalKindsFromSource,
+  changelogCurrentSection,
+  claimedSchemaVersion,
+  claimedToolCount,
   documentedSchemaVersion,
   findBrokenLinks,
   findStaleMarkers,
+  futureTenseClaims,
   missingApprovalKinds,
+  registryEntryCount,
   schemaVersionFromSource
 } from "./docs-check-lib.mjs";
 
@@ -302,6 +307,25 @@ for (const file of [...agents, ...commands, ...skills]) {
   if (/^status:\s*v1\.0-target\s*$/m.test(read(file))) {
     fail(file, "is shipped but still marked v1.0-target");
   }
+}
+
+// ---------------------------------------------------------------------------
+// 7. The release history describes the tree that ships. A schema version, a
+//    tool total, or a future-tense claim that no longer matches is drift.
+// ---------------------------------------------------------------------------
+
+const changelogSection = changelogCurrentSection(read("CHANGELOG.md"));
+const claimedVersion = claimedSchemaVersion(changelogSection);
+if (claimedVersion !== null && claimedVersion !== codeVersion) {
+  fail("CHANGELOG.md", `states schema version ${String(claimedVersion)}, but the code writes ${String(codeVersion)}`);
+}
+const registryCount = registryEntryCount(read("src/plugin/tool-registry.ts"));
+const claimedTools = claimedToolCount(changelogSection);
+if (claimedTools !== null && claimedTools !== registryCount) {
+  fail("CHANGELOG.md", `states ${String(claimedTools)} tools, but the registry declares ${String(registryCount)}`);
+}
+for (const claim of futureTenseClaims(changelogSection)) {
+  fail("CHANGELOG.md", `describes the current tree in the future tense: "${claim}"`);
 }
 
 // ---------------------------------------------------------------------------
