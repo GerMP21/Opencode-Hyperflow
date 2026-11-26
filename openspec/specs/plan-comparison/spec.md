@@ -84,15 +84,22 @@ Each plan version SHALL record the plan version it supersedes, earlier versions 
 
 ### Requirement: Activation requires explicit confirmation
 
-Activating a new plan version SHALL require an explicit confirmation from the user, and a re-plan MUST leave the previously active plan in force until that confirmation is given.
+Activating a new plan version SHALL require an explicit confirmation from the user, and a re-plan MUST leave the previously active plan and its approval in force until that confirmation is given. A re-plan that fails before the successor is confirmed MUST restore the predecessor's approval and status.
 
 #### Scenario: Unconfirmed plan is not active
+
 - **WHEN** a new plan version is generated and the user does not confirm activation
 - **THEN** the previously active plan remains active and the new version is retained as an inactive version
 
 #### Scenario: Confirmation activates
+
 - **WHEN** the user explicitly confirms activation of the new version
 - **THEN** the active plan resolves to that version and the change is recorded
+
+#### Scenario: Failed re-plan restores the predecessor
+
+- **WHEN** a re-plan cannot produce the comparison or the successor fails validation
+- **THEN** the previously active plan keeps its approval and status, and the new version is left inactive
 
 ### Requirement: Conflicting decisions are superseded, not duplicated
 
@@ -105,3 +112,27 @@ When a decision recorded by a re-plan conflicts with an existing decision, the s
 #### Scenario: Non-conflicting decisions coexist
 - **WHEN** a re-plan records a decision that does not contradict any accepted decision
 - **THEN** both decisions remain effective and no supersede link is created
+
+### Requirement: A failed re-plan leaves no active successor
+
+A re-plan that fails before the successor is confirmed SHALL restore the predecessor's approval, status, and phase, and MUST leave the new version as an inactive draft. A successor that was marked active before a failed activation MUST be reset to draft.
+
+#### Scenario: Comparison failure restores the phase
+
+- **WHEN** the comparison cannot be produced after the reject step
+- **THEN** the predecessor keeps its approval, status, and phase, and the new version stays a draft
+
+#### Scenario: Validation failure restores the phase
+
+- **WHEN** the successor fails plan validation
+- **THEN** the predecessor keeps its approval, status, and phase, and the new version stays a draft
+
+#### Scenario: Activation failure resets the successor
+
+- **WHEN** the successor validates but the activation transition fails
+- **THEN** the successor is reset to draft, the predecessor is restored, and the failure names the blocker
+
+#### Scenario: History is retained
+
+- **WHEN** any of these failures occurs
+- **THEN** the recorded feedback decision and the draft plan remain on disk as history and no approval is granted

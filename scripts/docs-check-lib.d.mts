@@ -15,3 +15,5 @@ export function cliCommandsFromSource(source: string): string[];
 export function cliFlagsFromSource(source: string): { flags: string[]; values: string[] };
 export function documentedGateIds(markdown: string): string[];
 export function documentedCliFlags(markdown: string): Array<{ command: string; flag: string }>;
+export function documentedSeededGateCount(markdown: string): number | null;
+export function seededGateCount(schemaGateIds: readonly string[]): number;

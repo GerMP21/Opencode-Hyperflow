@@ -4,7 +4,7 @@
  * Documentation consistency check.
  *
  * Verifies that the documentation set describes the same system the repository
- * actually ships, and that every documentation page carries the target-state
+ * actually ships, and that every documentation page carries the release
  * banner and the closing sections that keep the shipped state and the target
  * state visibly distinct.
  *
@@ -23,6 +23,7 @@ import {
   cliCommandsFromSource,
   cliFlagsFromSource,
   documentedCliFlags,
+  documentedSeededGateCount,
   documentedGateIds,
   documentedSchemaVersion,
   findBrokenLinks,
@@ -32,13 +33,15 @@ import {
   missingApprovalKinds,
   registryEntryCount,
   registryToolNames,
-  schemaVersionFromSource
+  schemaVersionFromSource,
+  seededGateCount
 } from "./docs-check-lib.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-const BANNER = "**Status: TARGET — HyperFlow v1.0 on OpenCode 2.**";
-const README_BANNER = "**Status: 0.1.0 — HyperFlow v1.0 feature set on OpenCode 2; the 1.0.0 release is pending.**";
+const packageVersion = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
+const BANNER = `**Status: ${packageVersion} — HyperFlow v1.0`;
+const README_BANNER = BANNER;
 const REQUIRED_SECTIONS = ["## Current shipped state", "## See also"];
 
 const EXPECTED = {
@@ -228,6 +231,17 @@ if (missingGates.length > 0) {
 }
 if (phantomGates.length > 0) {
   fail("README.md", `documents gates the code does not evaluate: ${phantomGates.join(", ")}`);
+}
+// The tree descriptor beside quality-gates.json must state the number of gate
+// entries the installer seeds, and the verify section must name the optional
+// browser gate it adds.
+const documentedSeeded = documentedSeededGateCount(read("docs/commands.md"));
+const expectedSeeded = seededGateCount(codeGates);
+if (documentedSeeded !== expectedSeeded) {
+  fail("docs/commands.md", `states ${documentedSeeded === null ? "no" : String(documentedSeeded)} seeded gates, but the installer seeds ${String(expectedSeeded)}`);
+}
+if (!read("docs/commands.md").includes("optional browser")) {
+  fail("docs/commands.md", "does not name the optional browser gate in the verification section");
 }
 
 // Every CLI command and flag named in operator documentation must be accepted

@@ -13,6 +13,7 @@ import {
   cliFlagsFromSource,
   documentedCliFlags,
   documentedGateIds,
+  documentedSeededGateCount,
   documentedSchemaVersion,
   findBrokenLinks,
   findStaleMarkers,
@@ -21,7 +22,8 @@ import {
   missingApprovalKinds,
   registryEntryCount,
   registryToolNames,
-  schemaVersionFromSource
+  schemaVersionFromSource,
+  seededGateCount
 } from "../../scripts/docs-check-lib.mjs";
 
 const roots: string[] = [];
@@ -123,5 +125,12 @@ describe("documentation truth helpers", () => {
       { command: "status", flag: "metrics" },
       { command: "install", flag: "dry-run" }
     ]);
+  });
+
+  it("reads the seeded gate count from the tree descriptor", () => {
+    const markdown = ".hyperflow/\n├── quality-gates.json      # 17 gates (16 plus the optional browser), required flags, thresholds\n";
+    expect(documentedSeededGateCount(markdown)).toBe(17);
+    expect(documentedSeededGateCount("no descriptor here")).toBeNull();
+    expect(seededGateCount(new Array(16).fill("gate"))).toBe(17);
   });
 });

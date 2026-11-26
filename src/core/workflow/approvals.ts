@@ -11,6 +11,16 @@ import type { State } from "../schemas/index.js";
  * commands own the approval for the change they create.
  */
 
+/** Clears the plan approval when a decision changes the plan assumptions. */
+export function invalidatePlanApprovalForDecisionChange(state: State): State {
+  if (!state.approvals.planApproved) return state;
+  return {
+    ...state,
+    approvals: { ...state.approvals, planApproved: false },
+    updatedAt: new Date().toISOString()
+  };
+}
+
 /** Clears the spec and plan approvals, leaving every other approval untouched. */
 export function invalidateApprovalsForProjectSpecChange(state: State): State {
   if (!state.approvals.specsApproved && !state.approvals.planApproved) return state;

@@ -25,10 +25,22 @@ describe("npm invocation", () => {
     expect(linux.shell).toBe(false);
   });
 
-  it("never returns a bare npm when npm_execpath is present", () => {
+  it("never returns a bare npm when npm_execpath names the npm CLI", () => {
     for (const platform of ["win32", "linux", "darwin"] as const) {
-      const invocation = npmInvocation(["run", "build"], { env: { npm_execpath: "/npm-cli.js" }, platform });
+      const invocation = npmInvocation(["run", "build"], { env: { npm_execpath: "/npm/bin/npm-cli.js" }, platform });
       expect(invocation.command, platform).toBe(process.execPath);
+    }
+  });
+
+  it("does not pass npm arguments to another package manager", () => {
+    for (const npmExecpath of ["/usr/bin/pnpm.cjs", "/usr/bin/yarn.js"]) {
+      const linux = npmInvocation(["pack", "--json"], { env: { npm_execpath: npmExecpath }, platform: "linux" });
+      expect(linux.command, npmExecpath).toBe("npm");
+      expect(linux.shell, npmExecpath).toBe(false);
+
+      const windows = npmInvocation(["pack", "--json"], { env: { npm_execpath: npmExecpath }, platform: "win32" });
+      expect(windows.command, npmExecpath).toBe("npm");
+      expect(windows.shell, npmExecpath).toBe(true);
     }
   });
 });

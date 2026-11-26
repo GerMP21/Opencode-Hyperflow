@@ -1,7 +1,7 @@
 # Safety and Permission Model
 
-> **Status: TARGET — HyperFlow v1.0 on OpenCode 2.**
-> This page describes the behaviour shipped in package version `0.1.0`.
+> **Status: 1.0.0-rc — HyperFlow v1.0 release candidate on OpenCode 2.**
+> This page describes the behaviour shipped in package version `1.0.0-rc`.
 > The **Current shipped state** section at the end states what the package ships today.
 > Change record: `openspec/changes/archive/2026-11-24-v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
 
@@ -10,6 +10,8 @@ HyperFlow's safety model is a permission posture, a set of phase-scoped rules, t
 ---
 
 Browser automation follows the same rule as any other capability: it is used only when the host already provides it. HyperFlow does not install a driver, does not write an MCP server definition, and does not enable a server the user disabled. A project with a browser stack and no configured server reports the absence; it does not create one.
+
+A plan approval belongs to the decisions the plan was approved with. Recording an accepted decision after approval clears the plan approval and leaves the specification approval alone; the next implementation entry and verification report the missing plan approval until the plan is re-approved or re-planned.
 
 A specification approval belongs to the specification set it was granted for. Writing or changing a project specification after approval clears both the spec approval and the plan approval, and a specification write outside the PRD-ingestion and spec phases is refused. Change-workflow specifications (`SPEC-BUG-*`, `SPEC-REFACTOR-*`) are exempt because their commands own the approval for the change they create.
 

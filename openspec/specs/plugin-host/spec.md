@@ -7,15 +7,28 @@ Defines how the HyperFlow plugin integrates with an OpenCode 2 host: what it reg
 ## Requirements
 
 ### Requirement: OpenCode 2 plugin contract
-The package SHALL export a plugin definition that the OpenCode 2 host loads at startup, and MUST NOT rely on the retired V1 plugin signature or V1 hook names. One load SHALL register the plugin's tools, commands, skills, session hooks, and event subscriptions.
+
+The package SHALL export a plugin definition that the OpenCode 2 host loads at startup, and MUST NOT rely on the retired V1 plugin signature or V1 hook names. One load SHALL register the plugin's tools, commands, skills, session hooks, and event subscriptions. The declared host SDK range MUST be pinned to a minor whose surface the repository's conformance check covers, and the package MUST NOT accept a newer minor without that check.
 
 #### Scenario: Host loads the plugin
+
 - **WHEN** the host starts in a project where the HyperFlow package is registered
 - **THEN** the session exposes the HyperFlow tools, commands, and skills, and every hook name the plugin uses is one the OpenCode 2 contract defines
 
 #### Scenario: A V1 implementation is present
+
 - **WHEN** a plugin implementation declares a V1 signature or V1 hook name
 - **THEN** it is rejected at load time and diagnostics report the plugin as not registered, instead of the session silently exposing zero hooks
+
+#### Scenario: Newer host minor is not accepted silently
+
+- **WHEN** the installed host SDK is newer than the minor the conformance check covers
+- **THEN** the mismatch is reported before load, rather than the plugin running against an unaudited surface
+
+#### Scenario: Every host call is covered by a signature
+
+- **WHEN** the conformance check runs
+- **THEN** every host method and hook name the plugin uses is checked against the installed declarations, including the experimental session surface
 
 ### Requirement: Single namespaced tool registry
 Every tool the plugin exposes SHALL be an entry in one registry and SHALL be registered with the host under the HyperFlow tool namespace; the exposed name set MUST contain no duplicates and no tool outside that registry.
@@ -155,3 +168,36 @@ A registered plugin directory SHALL be able to import the implementation package
 
 - **WHEN** the package is absent from the project
 - **THEN** the install is reported as failed and the user is told to add the dependency, instead of the host silently exposing no hooks
+
+### Requirement: Host minor mismatch is reported
+
+Diagnostics SHALL compare the host SDK range a project declares with the minor the release was audited against, and MUST report a mismatch instead of treating every 2.x range as supported.
+
+#### Scenario: Declared minor matches the audited minor
+
+- **WHEN** diagnostics read a declared `@opencode/plugin` range in the audited minor
+- **THEN** the host contract check passes and names the minor
+
+#### Scenario: Declared minor is newer
+
+- **WHEN** diagnostics read a declared range outside the audited minor, such as `^2.4.0`
+- **THEN** the check reports a warning naming the declared range and the audited minor, and does not claim the range is supported
+
+### Requirement: Host diagnostics prefer the packaged range
+
+Host diagnostics SHALL judge the host contract from the range the plugin package actually ships. A project-level declaration MUST be reported as a detail and MUST NOT decide the verdict on its own. When the packaged range is unavailable, diagnostics MAY fall back to the project declaration.
+
+#### Scenario: Project declares a different range
+
+- **WHEN** the packaged range is in the audited minor and the project declares an older or newer `@opencode/plugin` dependency
+- **THEN** the host check passes on the packaged range and reports the project declaration as a detail rather than failing
+
+#### Scenario: Packaged range is missing
+
+- **WHEN** the packaged range cannot be read
+- **THEN** diagnostics fall back to the project declaration and report the source
+
+#### Scenario: Audited minor mismatch in the packaged range
+
+- **WHEN** the packaged range itself is outside the audited minor
+- **THEN** the existing mismatch report is produced

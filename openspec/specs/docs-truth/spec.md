@@ -7,18 +7,26 @@ Defines the truthfulness contract for the project's documentation: what the READ
 ## Requirements
 
 ### Requirement: Counts match the installed set
-Every document that states an asset count — agents, commands, skills, tools, or plugins — SHALL state the number the shipped installer actually installs. A count that diverges from the installed set MUST fail the repository's documentation check rather than pass silently.
+
+Every document that states an asset count — agents, commands, skills, tools, or plugins — SHALL state the number the shipped installer actually installs. The documentation check MUST derive each count from the shipped registry or asset tree rather than a hardcoded literal, and MUST check the identifiers the documents name, including quality-gate identifiers and documented command-line flags, not only row totals. A count or identifier that diverges from the shipped set MUST fail the check rather than pass silently.
 
 #### Scenario: Agent count is exactly what installs
+
 - **WHEN** the shipped installer installs a number of agents
 - **THEN** the README and every guide that names an agent count state that same number
 
 #### Scenario: Drift is caught
+
 - **WHEN** a document states a command, skill, tool, or plugin count that differs from the installed set
 - **THEN** the documentation check fails and names the document, the claimed value, and the measured value
 
+#### Scenario: Gate identifier drift is caught
+
+- **WHEN** a document names a quality gate that the code does not evaluate, or omits one it does
+- **THEN** the documentation check fails and names the document and the unmatched identifier
+
 ### Requirement: No phantom artifacts or fields
-No document SHALL describe a command, tool, agent, skill, task field, script, file, or configuration path that the shipped system does not provide. A claim about a field that no schema contains, a file no code creates, or a script no manifest defines MUST be removed or corrected.
+No document SHALL describe a command, tool, agent, skill, task field, script, file, or configuration path that the shipped system does not provide. A claim about a field that no schema contains, a file no code creates, or a script no manifest defines MUST be removed or corrected. A descriptor that states the contents of a file the installer seeds MUST state the count the installer actually seeds.
 
 #### Scenario: Undefined script referenced
 - **WHEN** a document tells the reader to run a package script that the package manifest does not define
@@ -32,8 +40,12 @@ No document SHALL describe a command, tool, agent, skill, task field, script, fi
 - **WHEN** a document links to a license or changelog file that does not exist
 - **THEN** the check fails, and the link is removed or the file is created
 
+#### Scenario: Seeded file descriptor is wrong
+- **WHEN** a page describes the contents of a seeded file with a count that differs from what the installer writes
+- **THEN** the documentation check fails and names the page and both counts
+
 ### Requirement: Documented behavior matches shipped behavior
-Documentation SHALL attribute each command to the agent that actually serves it and SHALL describe only behavior the implementation provides, including supported integrations and release-notes sources.
+Documentation SHALL attribute each command to the agent that actually serves it and SHALL describe only behavior the implementation provides, including supported integrations, release-notes sources, and the phases from which a command may be invoked.
 
 #### Scenario: Ship command ownership
 - **WHEN** the command reference describes the ship command
@@ -42,6 +54,11 @@ Documentation SHALL attribute each command to the agent that actually serves it 
 #### Scenario: Unsupported integration removed
 - **WHEN** a document advertises a CI provider or a release-notes source the implementation does not support
 - **THEN** that claim is removed or marked unsupported rather than presented as available
+
+#### Scenario: Entry phases match the transition table
+
+- **WHEN** the command reference states the phases a command may enter from
+- **THEN** every stated phase is accepted by the transition table, and a phase the table accepts is not presented as refused
 
 ### Requirement: False completion claims are retracted
 A document that asserted completion of work that was never implemented MUST be retracted rather than quietly corrected. Retraction SHALL mark the document as historical or superseded and SHALL name the claims that are not true.
@@ -85,7 +102,7 @@ The repository SHALL maintain a release history that records each shipped versio
 
 ### Requirement: Documented install path is executable
 
-Installation, upgrade, and troubleshooting instructions SHALL match what the installer and the host actually do. Every documented command, flag, and resulting path MUST be reproducible as written, and instructions for behavior the installer does not perform MUST be removed. The install path MUST include adding the implementation package as a project dependency before the installer registers the plugin directory.
+Installation, upgrade, and troubleshooting instructions SHALL match what the installer and the host actually do. Every documented command, flag, and resulting path MUST be reproducible as written, and instructions for behavior the installer does not perform MUST be removed. The install path MUST include adding the implementation package as a project dependency before the installer registers the plugin directory. Every flag a document presents as supported MUST be accepted by the command-line parser.
 
 #### Scenario: Following the README reproduces the documented tree
 
@@ -101,6 +118,11 @@ Installation, upgrade, and troubleshooting instructions SHALL match what the ins
 
 - **WHEN** a reader runs the installer without adding the package dependency
 - **THEN** the installer refuses and names the missing step
+
+#### Scenario: Documented flag is rejected by the parser
+
+- **WHEN** a document presents a command-line flag the parser does not accept
+- **THEN** the documentation check fails and names the page, the command, and the flag
 
 ### Requirement: Documented configuration is the written configuration
 Documentation SHALL show the configuration the installer writes and the host reads, including the plugin key and the local plugin path form. Where the supported host version changes either, the documentation MUST state the supported form and label the older form as legacy.
@@ -185,3 +207,17 @@ The schemas page SHALL state the `CURRENT_SCHEMA_VERSION` the code writes and th
 
 - **WHEN** the documented state version differs from the code constant
 - **THEN** the documentation check fails and names both values
+
+### Requirement: Unreleased notes record merged behavior changes
+
+The unreleased section of the changelog SHALL record every behavior change merged into the tree before the next release, so the release notes are not assembled from memory.
+
+#### Scenario: A behavior change is recorded
+
+- **WHEN** a change alters approval, verification, or release behavior
+- **THEN** the unreleased section names the behavior and its effect on the user
+
+#### Scenario: Release promotion
+
+- **WHEN** the unreleased section is promoted to a version
+- **THEN** the entries move with it and the section is not lost

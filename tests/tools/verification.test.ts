@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { ArtifactRepository, atomicWriteJson } from "../../src/core/artifacts/index.js";
-import { CURRENT_SCHEMA_VERSION, createInitialState, gateIds, type ApprovalRecord, type Task } from "../../src/core/schemas/index.js";
+import { CURRENT_SCHEMA_VERSION, QualityGatesSchema, createInitialState, gateIds, type ApprovalRecord, type Task } from "../../src/core/schemas/index.js";
 import { parseCoveragePercentage, hf_verify_project, type VerifyProjectResult } from "../../src/tools/index.js";
 import { writeDefaultQualityGates } from "../../src/workflows/commands/shared.js";
 
@@ -449,6 +449,41 @@ describe("authoritative process gates", () => {
     const recorded = gate(result, "planApproved");
     expect(recorded.status).toBe("failed");
     expect(recorded.details).toContain("Missing recorded plan approval");
+  });
+
+  it("preserves configured commands and unevaluated entries while updating statuses", async () => {
+    const root = await baseProject("gate-merge", { unitCommand: PASS });
+    await atomicWriteJson(join(root, ".hyperflow", "quality-gates.json"), {
+      version: 1,
+      gates: [
+        { id: "specDrift", name: "Spec drift", status: "pending", command: "custom-drift", required: true, lastRunAt: null, details: null, threshold: null, maximum: 0 },
+        { id: "legacyGate", name: "Legacy gate", status: "pending", command: "legacy", required: false, lastRunAt: null, details: null }
+      ]
+    });
+
+    await hf_verify_project({ targetDir: root });
+
+    const stored = QualityGatesSchema.parse(JSON.parse(await readFile(join(root, ".hyperflow", "quality-gates.json"), "utf8")) as unknown);
+    const specDrift = stored.gates.find((entry) => entry.id === "specDrift");
+    expect(specDrift?.command).toBe("custom-drift");
+    expect(specDrift?.status).not.toBe("pending");
+    expect(stored.gates.find((entry) => entry.id === "legacyGate")?.command).toBe("legacy");
+    expect(stored.gates.find((entry) => entry.id === "stackKnown")?.status).toBe("passed");
+    expect(stored.gates).toHaveLength(17);
+  });
+
+  it("does not treat a historical approval record as current when the flag is cleared", async () => {
+    const root = await baseProject("plan-stale-record", {
+      planApproved: false,
+      approvals: [
+        { id: "APR-0001", kind: "plan", status: "approved", requestedAt: now, resolvedAt: now, reason: null, relatedArtifacts: [] }
+      ]
+    });
+
+    const result = await hf_verify_project({ targetDir: root });
+
+    expect(gate(result, "planApproved").status).toBe("failed");
+    expect(gate(result, "planApproved").details).toContain("Missing recorded plan approval");
   });
 
   it("planApproved passes from the recorded approval", async () => {

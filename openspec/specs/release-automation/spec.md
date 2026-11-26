@@ -107,7 +107,7 @@ A project SHALL reach the ship-ready phase only through the workflow's legal tra
 
 ### Requirement: Publish runs the full release gate
 
-A publish SHALL run typecheck, lint, documentation check, phase check, tests, build, and `release:check` before the tarball is produced. A failing step MUST abort the publish. CI SHALL run the same gate, and `prepublishOnly` MUST NOT be a build-only step. The packed-install step MUST prove the packed file set without requiring registry access, and MUST still run the installed CLI and import the installed entry.
+A publish SHALL run typecheck, lint, documentation check, phase check, tests, build, and `release:check` before the tarball is produced. A failing step MUST abort the publish. CI SHALL run the same gate, and `prepublishOnly` MUST NOT be a build-only step. The packed-install step MUST prove the packed file set without requiring registry access, and MUST still run the installed CLI and import the installed entry. A tag pushed to the repository SHALL run the same gate and publish with provenance, and MUST NOT publish when the tag does not match the manifest version. Publishing remains a human-initiated action.
 
 #### Scenario: A failing test blocks publish
 
@@ -128,6 +128,16 @@ A publish SHALL run typecheck, lint, documentation check, phase check, tests, bu
 
 - **WHEN** the packed-install step materialises the tarball into a temporary project
 - **THEN** it runs the installed CLI to perform an install and imports the installed plugin entry, and the plugin definition loads
+
+#### Scenario: Tag runs the gate before publishing
+
+- **WHEN** a release tag is pushed
+- **THEN** the workflow runs the full gate, and only a green gate reaches the publish step, which attaches provenance
+
+#### Scenario: Tag and manifest disagree
+
+- **WHEN** the pushed tag does not match the manifest version
+- **THEN** the workflow stops before publishing and reports both values
 
 ### Requirement: Package metadata names the real repository
 
@@ -161,3 +171,102 @@ The package `files` list SHALL include the compiled output and packaged assets o
 
 - **WHEN** a consumer imports an advertised subpath
 - **THEN** the runtime file and its `.d.ts` exist at the mapped paths
+
+### Requirement: Production dependencies are audited
+
+The release gate SHALL audit production dependencies and MUST fail on a high or critical advisory in the production tree. An advisory that arrives through an upstream package the project does not control MUST be reported with the package that owns it, so it is not mistaken for a local defect.
+
+#### Scenario: High advisory fails the gate
+
+- **WHEN** a production dependency carries a high or critical advisory
+- **THEN** the release gate fails and names the dependency, the advisory, and the fixed version
+
+#### Scenario: Upstream advisory is attributed
+
+- **WHEN** the only advisories arrive through a dependency of the host SDK
+- **THEN** the report names that package as the owner and does not attribute it to the project's own code
+
+### Requirement: Release gate runs on each supported platform
+
+The release gate SHALL run on Linux, macOS, and Windows for every supported Node line, because the installer rewrites configuration files and the command classifier inspects platform-specific paths.
+
+#### Scenario: Platform matrix runs the gate
+
+- **WHEN** a pull request targets main
+- **THEN** the gate runs on Linux, macOS, and Windows for the supported Node lines, and a failure on one platform fails the check
+
+#### Scenario: Windows-only path handling is exercised
+
+- **WHEN** the installer runs on Windows
+- **THEN** the configuration merge and the backup naming checks run there rather than being skipped
+
+### Requirement: Publishing uses least privilege
+
+The publish workflow SHALL grant the OIDC token permission only to the publishing job, MUST require the production dependency audit, and MUST NOT expose registry credentials to the verify job.
+
+#### Scenario: Verify job cannot mint a token
+
+- **WHEN** the workflow is inspected
+- **THEN** `id-token: write` is scoped to the publish job and the workflow default is read-only contents
+
+#### Scenario: Publish requires the audit
+
+- **WHEN** the publish job runs the release gate
+- **THEN** the production audit is required rather than allowed to skip
+
+#### Scenario: Registry credentials stay in the publish job
+
+- **WHEN** the verify job runs
+- **THEN** no registry token is present in its environment
+
+### Requirement: Publish does not re-run the release gate with registry credentials
+
+The publish job SHALL NOT execute lifecycle scripts while the registry token and OIDC permission are in its environment. CI SHALL publish with lifecycle scripts disabled and rely on the separate verify job, which runs the full gate on the same commit without registry credentials. A local publish SHALL still run the full gate.
+
+#### Scenario: CI publish skips lifecycle scripts
+
+- **WHEN** the publish job runs on a release tag
+- **THEN** it publishes with lifecycle scripts disabled and does not execute the gate a second time under the token
+
+#### Scenario: Verify job is the gate
+
+- **WHEN** the release tag is pushed
+- **THEN** the verify job runs the full gate before the publish job starts
+
+#### Scenario: Local publish runs the gate
+
+- **WHEN** a maintainer runs `npm publish` outside CI
+- **THEN** the publish lifecycle still runs the full gate before the tarball is produced
+
+### Requirement: Release workflows run with least privilege
+
+The release workflow SHALL default to read-only repository contents, SHALL grant the OIDC token permission only to the publishing job, and MUST NOT expose registry credentials to the verify job.
+
+#### Scenario: Verify job holds no write permission
+
+- **WHEN** the workflow is inspected
+- **THEN** the workflow default is `contents: read` and the verify job has neither `id-token: write` nor a registry token
+
+#### Scenario: Publish holds the token
+
+- **WHEN** the publish job runs
+- **THEN** `id-token: write` and the registry token are scoped to that job and its publish step
+
+### Requirement: The release tooling identifies npm before re-entering it
+
+The release tooling SHALL re-enter the package manager through the running Node process only when `npm_execpath` names npm's own CLI. Under any other package manager it MUST fall back to the npm binary, and on Windows it MUST use a shell for that fallback because npm is a command shim.
+
+#### Scenario: npm is detected
+
+- **WHEN** `npm_execpath` points at npm's CLI
+- **THEN** commands run through `process.execPath` with that CLI and no shell
+
+#### Scenario: Another package manager is detected
+
+- **WHEN** `npm_execpath` points at pnpm or Yarn
+- **THEN** the tooling falls back to the npm binary instead of passing npm arguments to that package manager
+
+#### Scenario: Direct node invocation on Windows
+
+- **WHEN** no `npm_execpath` is present and the platform is Windows
+- **THEN** the fallback runs npm through a shell so the command shim resolves

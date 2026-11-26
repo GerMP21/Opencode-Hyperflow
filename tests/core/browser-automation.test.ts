@@ -13,7 +13,7 @@ afterEach(async () => {
 });
 
 async function project(files: Record<string, string>): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "hyperflow-browser-mcp-"));
+  const root = await mkdtemp(join(tmpdir(), "hyperflow-browser-automation-"));
   roots.push(root);
   for (const [relative, content] of Object.entries(files)) {
     const path = join(root, relative);

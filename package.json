@@ -1,6 +1,6 @@
 {
   "name": "opencode-hyperflow",
-  "version": "0.1.0",
+  "version": "1.0.0-rc",
   "description": "Structured workflow automation for OpenCode — PRD to deployment with strict quality gates and TDD discipline.",
   "type": "module",
   "main": "./dist/index.js",

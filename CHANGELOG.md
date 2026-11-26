@@ -4,11 +4,11 @@ All notable changes to OpenCode HyperFlow are recorded here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-> **Status note.** The released history below is short because the project has had one published line. The v1.0 feature set is implemented on OpenCode 2 in the package at version `0.1.0`; the `1.0.0` tag is not yet cut. The change record is [`openspec/changes/archive/2026-11-24-v1-parity-opencode-2/`](openspec/changes/archive/2026-11-24-v1-parity-opencode-2/).
+> **Status note.** The v1.0 feature set is complete on OpenCode 2. The `1.0.0-rc` release candidate is the first published line from it; the stable `1.0.0` follows the release-branch matrix. The change record is [`openspec/changes/archive/2026-11-24-v1-parity-opencode-2/`](openspec/changes/archive/2026-11-24-v1-parity-opencode-2/).
 
-## [Unreleased] — v1.0.0
+## [1.0.0-rc] — 2026-11-25
 
-The repository carries the v1.0 feature set on OpenCode 2 at package version `0.1.0`; the published `0.1.0` entry below describes the earlier OpenCode 1 line. The next version is `1.0.0`. Headline items in the current tree:
+This release candidate carries the v1.0 feature set on OpenCode 2. The published `0.1.0` entry below describes the earlier OpenCode 1 line. Headline items in this release:
 
 ### Breaking
 
@@ -47,6 +47,11 @@ The repository carries the v1.0 feature set on OpenCode 2 at package version `0.
 - **The documentation check validates gate identifiers, CLI flags, and registry tool names**, so a claim the code cannot satisfy fails the build.
 - **A tag-triggered release workflow** runs the gate, checks the tag against the manifest, and publishes with provenance; the CI matrix covers Linux, macOS, and Windows on Node 20 and 22.
 - **The production dependency audit** fails on a high advisory in a direct dependency and reports upstream advisories with their owning package.
+- **A decision recorded after plan approval invalidates it.** The specification approval is unchanged; implementation entry and the plan-approval gate report the missing current approval. A project that has only a historical approval record must re-approve the plan.
+- **A failed re-plan restores the predecessor phase** and leaves the successor as an inactive draft, in addition to the approval and status restored earlier.
+- **Verification merges gate statuses into `.hyperflow/quality-gates.json`**, preserving configured commands and entries it did not evaluate.
+- **CI publishes with lifecycle scripts disabled**, so the full gate runs only in the token-free verify job; local publishes keep the gate.
+- **The release tooling re-enters npm only when `npm_execpath` names its CLI**, and **host diagnostics judge the range the package ships** rather than an unrelated project declaration.
 
 ## [0.1.0] — 2026-05-21
 

@@ -1,5 +1,5 @@
-> **Status: TARGET — HyperFlow v1.0 on OpenCode 2.**
-> This page describes the behaviour shipped in package version `0.1.0`.
+> **Status: 1.0.0-rc — HyperFlow v1.0 release candidate on OpenCode 2.**
+> This page describes the behaviour shipped in package version `1.0.0-rc`.
 > The **Current shipped state** section at the end states what the package ships today.
 > Change record: `openspec/changes/archive/2026-11-24-v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
 
@@ -113,7 +113,7 @@ A project that already has `.hyperflow/state.json` keeps its phase, approvals, c
 
 ## Current shipped state
 
-The package is version `0.1.0`. It writes schema v1; multi-repository data is a separate v1 workspace manifest. There is no v1 → v2 state migration.
+The package is version `1.0.0-rc`. It writes schema v1; multi-repository data is a separate v1 workspace manifest. There is no v1 → v2 state migration.
 
 | Area | Shipped today |
 |---|---|

@@ -13,7 +13,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { writeDoctorText } from "../../src/cli/commands/doctor.js";
 import { createInitialState } from "../../src/core/schemas/index.js";
-import { runDoctor, PRD_DOCTOR_CHECKS } from "../../src/installer/doctor.js";
+import { hostContractFrom, runDoctor, PRD_DOCTOR_CHECKS } from "../../src/installer/doctor.js";
 import { installHyperflow } from "../../src/installer/install.js";
 import { provideResolvablePackage, removeResolvablePackage } from "../helpers/package-fixture.js";
 
@@ -439,16 +439,28 @@ describe("host minor check", () => {
 		expect(result.checks.find((check) => check.code === "OPENCODE_HOST_MINOR_MISMATCH")).toBeUndefined();
 	});
 
-	it("warns instead of claiming support when the declared minor is newer", async () => {
+	it("judges the packaged range and reports a differing project declaration as a detail", async () => {
 		const root = await installedProject("host-newer", { unit: null, lint: null });
 		await writeFile(join(root, "package.json"), JSON.stringify({ name: "fixture", dependencies: { "@opencode/plugin": "^2.4.0" } }), "utf8");
 
 		const result = await runDoctor({ target: root, executeCommands: false });
-		const mismatch = result.checks.find((check) => check.code === "OPENCODE_HOST_MINOR_MISMATCH");
+		const supported = result.checks.find((check) => check.code === "OPENCODE_HOST_SUPPORTED");
 
-		expect(mismatch?.severity).toBe("warn");
-		expect(mismatch?.message).toContain("2.4.0");
-		expect(mismatch?.message).toContain("2.3");
-		expect(result.checks.find((check) => check.code === "OPENCODE_HOST_SUPPORTED")).toBeUndefined();
+		expect(supported).toBeDefined();
+		expect(supported?.details).toMatchObject({ source: "opencode-hyperflow package", projectDeclaration: "^2.4.0" });
+		expect(result.checks.find((check) => check.code === "OPENCODE_HOST_MINOR_MISMATCH")).toBeUndefined();
+	});
+
+	it("prefers the packaged range, falls back to the project, and reports a packaged mismatch", () => {
+		expect(hostContractFrom("~2.3.2", "^2.4.0")).toMatchObject({
+			contract: "~2.3.2",
+			source: "opencode-hyperflow package",
+			supported: true,
+			minorMatch: true,
+			projectDeclaration: "^2.4.0"
+		});
+		expect(hostContractFrom(undefined, "^2.4.0")).toMatchObject({ contract: "^2.4.0", source: "project package.json", minorMatch: false });
+		expect(hostContractFrom("^2.4.0", undefined)).toMatchObject({ contract: "^2.4.0", source: "opencode-hyperflow package", minorMatch: false });
+		expect(hostContractFrom(undefined, undefined)).toMatchObject({ contract: "unknown", supported: false, minorMatch: false });
 	});
 });

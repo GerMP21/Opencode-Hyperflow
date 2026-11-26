@@ -59,6 +59,8 @@ jobs:
         run: node scripts/release-tag-check.mjs "$GITHUB_REF_NAME"
 
       - name: Publish with provenance
-        run: npm publish --provenance --access public
+        run: |
+          TAG=$(node -p "require('./package.json').version.includes('-') ? 'next' : 'latest'")
+          npm publish --provenance --access public --ignore-scripts --tag "$TAG"
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

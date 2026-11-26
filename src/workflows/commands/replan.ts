@@ -29,13 +29,25 @@ export async function runReplanCommand(options: { target: string; feedback: stri
     return { ok: false, command: "hf-replan" as const, previousPlanId, plan: null, feedbackDecision: null, comparison: null, activation: null, blockers: rejected.blockers, kernel: { phaseAfter: rejected.phaseAfter, state: rejected.state } };
   }
 
-  /** Puts the predecessor approval back when this re-plan cannot finish. */
-  const restorePredecessorApproval = async (): Promise<void> => {
+  /**
+   * Puts the predecessor approval and phase back when this re-plan cannot
+   * finish. The phase moves through the kernel, never by direct state write.
+   */
+  const restorePredecessorState = async (): Promise<void> => {
     const current = await repository.readState();
     if (current === null) return;
+    if (initialState !== null && current.phase !== initialState.phase) {
+      await requestPhaseTransition(root, {
+        command: "hf-replan.restore",
+        targetPhase: initialState.phase,
+        operations: ["read", "edit-hyperflow"]
+      }).catch(() => null);
+    }
+    const latest = await repository.readState();
+    if (latest === null) return;
     await repository.writeState({
-      ...current,
-      approvals: { ...current.approvals, planApproved: previousApproval }
+      ...latest,
+      approvals: { ...latest.approvals, planApproved: previousApproval }
     });
   };
 
@@ -44,7 +56,7 @@ export async function runReplanCommand(options: { target: string; feedback: stri
     if (previousPlan !== null) {
       await repository.writePlan({ frontmatter: previousPlan.frontmatter, body: previousPlan.body });
     }
-    await restorePredecessorApproval();
+    await restorePredecessorState();
   };
 
   const feedbackDecision = await hf_write_atomic_decision({ targetDir: root, title: "Replan feedback", decision: options.feedback, consequences: ["Create a new plan version from feedback."] });
@@ -70,7 +82,7 @@ export async function runReplanCommand(options: { target: string; feedback: stri
       const written = await writePlanComparison({ targetDir: root, previousPlanId, planId: plan.id });
       comparison = written.comparison;
     } catch (error) {
-      await restorePredecessorApproval();
+      await restorePredecessorState();
       return {
         ok: false,
         command: "hf-replan" as const,
@@ -88,7 +100,7 @@ export async function runReplanCommand(options: { target: string; feedback: stri
   const draft = { command: "hf-replan", targetPhase: "PLAN_DRAFTED" as const, operations: ["read", "edit-hyperflow"] };
   let transition = await requestPhaseTransition(root, draft, (state) => ({ state }));
   if (!transition.ok) {
-    await restorePredecessorApproval();
+    await restorePredecessorState();
     return { ok: false, command: "hf-replan" as const, previousPlanId, plan, feedbackDecision, comparison, activation: null, blockers: transition.blockers, kernel: { phaseAfter: transition.phaseAfter, state: transition.state } };
   }
 
@@ -98,7 +110,7 @@ export async function runReplanCommand(options: { target: string; feedback: stri
 
   const validation = await hf_validate_plan({ targetDir: root, planId: plan.id });
   if (!validation.ok) {
-    await restorePredecessorApproval();
+    await restorePredecessorState();
     return {
       ok: false,
       command: "hf-replan" as const,
@@ -123,7 +135,7 @@ export async function runReplanCommand(options: { target: string; feedback: stri
 
   const stored = await repository.readPlan(plan.id);
   if (stored === null) {
-    await restorePredecessorApproval();
+    await restorePredecessorState();
     return { ok: false, command: "hf-replan" as const, previousPlanId, plan, feedbackDecision, comparison, activation: null, blockers: [{ code: "PLAN_MISSING", message: `Plan ${plan.id} was not written.` }], kernel: { phaseAfter: transition.phaseAfter, state: transition.state } };
   }
   const now = new Date().toISOString();
@@ -142,6 +154,7 @@ export async function runReplanCommand(options: { target: string; feedback: stri
   );
 
   if (!transition.ok) {
+    await repository.writePlan({ frontmatter: { ...stored.frontmatter, status: "draft", updatedAt: new Date().toISOString() }, body: stored.body });
     await restorePredecessor();
     return { ok: false, command: "hf-replan" as const, previousPlanId, plan, feedbackDecision, comparison, activation: null, blockers: transition.blockers, kernel: { phaseAfter: transition.phaseAfter, state: transition.state } };
   }

@@ -2,8 +2,8 @@
 
 **Structured workflow automation for OpenCode.** HyperFlow turns a PRD into a gated, auditable engineering workflow — atomic specs, an approved plan, a task graph, test-first implementation, and a verification report — with every artifact committed to your repository and every destructive step behind an approval.
 
-> **Status: 0.1.0 — HyperFlow v1.0 feature set on OpenCode 2; the 1.0.0 release is pending.**
-> This page describes the shipped v1.0 feature set as package version `0.1.0`; the `1.0.0` release is cut when the release gate passes.
+> **Status: 1.0.0-rc — HyperFlow v1.0 release candidate on OpenCode 2.**
+> This page describes the v1.0 feature set shipped in the `1.0.0-rc` package; the stable `1.0.0` release follows the release-branch matrix.
 > The [Current shipped state](#current-shipped-state) section states exactly what the package ships today.
 > Change record: `openspec/changes/archive/2026-11-24-v1-parity-opencode-2/` — [`proposal.md`](openspec/changes/archive/2026-11-24-v1-parity-opencode-2/proposal.md) · [`design.md`](openspec/changes/archive/2026-11-24-v1-parity-opencode-2/design.md) · [`specs/`](openspec/changes/archive/2026-11-24-v1-parity-opencode-2/specs/) · [`tasks.md`](openspec/changes/archive/2026-11-24-v1-parity-opencode-2/tasks.md).
 
@@ -287,7 +287,7 @@ The test suite runs headless — no host required. Host-dependent behaviour is t
 
 ## Current shipped state
 
-The package ships the v1.0 feature set as version `0.1.0`. The `1.0.0` release is cut when the release gate passes.
+The package ships the v1.0 feature set as version `1.0.0-rc`. The stable `1.0.0` release follows the release-branch matrix.
 
 | Area | Shipped today |
 |---|---|
@@ -306,7 +306,7 @@ The package ships the v1.0 feature set as version `0.1.0`. The `1.0.0` release i
 
 ## Version
 
-The v1.0 parity change (`v1-parity-opencode-2`) is implemented on OpenCode 2: the host, command, agent, skill, tool, workflow, gate and safety surfaces above are the shipped behaviour. Package version remains **0.1.0**; release history is in [CHANGELOG.md](CHANGELOG.md).
+The v1.0 parity change (`v1-parity-opencode-2`) is implemented on OpenCode 2: the host, command, agent, skill, tool, workflow, gate and safety surfaces above are the shipped behaviour. Package version is **1.0.0-rc**; release history is in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 

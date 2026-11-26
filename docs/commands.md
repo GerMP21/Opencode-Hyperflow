@@ -1,4 +1,4 @@
-> **Status: TARGET — HyperFlow v1.0 on OpenCode 2.**
+> **Status: 1.0.0-rc — HyperFlow v1.0 release candidate on OpenCode 2.**
 > This page describes the shipped behaviour: HyperFlow v1.0 on OpenCode 2, as implemented by the change `v1-parity-opencode-2`.
 > The **Current shipped state** section at the end of this page states exactly what the package ships today.
 > Change record: `openspec/changes/archive/2026-11-24-v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
@@ -53,6 +53,8 @@ A command never claims success it cannot evidence. If a required artifact was no
 Gate-changing and destructive inputs are explicit. `--approve` records a plan or re-plan approval (and a deep fuzz run); `--confirm` overrides a dirty tree for `/hf-ship`; the first positional token selects a mode (`/hf-reset full`, `/hf-fuzz deep`, `/hf-implement complete`). A matching word elsewhere in the prompt does not change the command's effect, so `/hf-plan design the approve-button flow` writes a draft and records no approval.
 
 A command that returns a failure says whether it refused at preflight or ran and failed; it never claims that nothing was run after its module executed.
+
+A decision follows the same rule for the plan: an accepted decision recorded after approval clears the plan approval, not the specification approval, because the plan was approved against the earlier decisions.
 
 Approval follows content. If a project specification is added or changed after the spec and plan approvals were recorded, both approvals are cleared and `/hf-implement` reports them as missing until the specs are re-approved and the plan is re-approved or re-planned. A specification write is refused outside the PRD-ingestion and spec phases. A bugfix or refactor spec does not invalidate the project approvals.
 
@@ -151,7 +153,7 @@ All workflow state is committed under `.hyperflow/` in the project:
 ```text
 .hyperflow/
 ├── state.json              # phase, current task, active plan, approvals, counters
-├── quality-gates.json      # the 16 gates, required flags, thresholds
+├── quality-gates.json      # 17 gates (16 plus the optional browser), required flags, thresholds
 ├── quality-report.json     # last verification run
 ├── tasks.json              # the task graph
 ├── task-dag.mmd            # the same graph as Mermaid
@@ -328,7 +330,7 @@ The same check rejects an agent definition that declares broader edit or shell a
 
 **What the comparison contains.** Changed assumptions; added, removed, and changed risks, each in its own section; the specification-coverage delta; the impact on the task graph stated in terms of the affected `TASK-*` identifiers; and the migration steps, stating which completed work remains valid and what must be redone or abandoned. A dimension with no change is reported as unchanged, not omitted.
 
-**How it fails.** Feedback that cannot be tied to a recorded decision is a blocker naming what it could not record. A failed comparison leaves the previous plan active and the new version marked unusable.
+**How it fails.** Feedback that cannot be tied to a recorded decision is a blocker naming what it could not record. A failed comparison, an invalid successor, or a failed activation restores the predecessor's approval, status, and phase, and leaves the new version as an inactive draft; the feedback decision and draft remain as history.
 
 ## Task commands
 
@@ -427,13 +429,13 @@ Every scheduled worker is verified before the run advances: the task counts as c
 
 **Preconditions.** The phase is `IMPLEMENTED`, `VERIFYING`, or `VERIFIED`.
 
-**What it does.** Evaluates all 16 gates:
+**What it does.** Evaluates the 16 gates, plus the optional browser end-to-end gate when the test map configures one:
 
 `stackKnown`, `specsAtomic`, `openQuestionsResolved`, `planApproved`, `tasksAtomic`, `testsExist`, `unitTestsPass`, `typecheckPasses`, `lintPasses`, `coverageMinimum`, `bddPasses`, `fuzzSmokePasses`, `ablationSensitive`, `securityReviewPasses`, `specDrift`, `behaviorDriftForRefactor`.
 
 Process gates are judged from authoritative records, not file presence: specification validity from the specs' required content, question resolution from the question records, plan approval from the recorded approval, task atomicity from the task records. Measured gates compare against their configured threshold or maximum; coverage is parsed from the coverage output and compared with its threshold, and the refactor drift gate applies its maximum to unapproved drift, so an approved behaviour change is reported as approved rather than as zero. Each gate records its elapsed time. Per-gate evidence is written to disk and referenced from the report.
 
-**Writes.** `.hyperflow/quality-report.json` with the overall status, per-gate records, failures, warnings, recommendations, and generation time; per-gate evidence under `.hyperflow/verification/`; the run's gate statuses in `.hyperflow/quality-gates.json`; and, in a multi-repository project, the per-repository roll-up at `.hyperflow/verification/workspace-gates.json` in the primary repository.
+**Writes.** `.hyperflow/quality-report.json` with the overall status, per-gate records, failures, warnings, recommendations, and generation time; per-gate evidence under `.hyperflow/verification/`; the run's gate statuses merged into `.hyperflow/quality-gates.json` (configured commands and entries verification did not evaluate are preserved); and, in a multi-repository project, the per-repository roll-up at `.hyperflow/verification/workspace-gates.json` in the primary repository.
 
 **Refuses.** It does not mark a gate passing on file existence, and it does not treat setup-required as a pass. A gate that cannot run because its tooling is absent reports setup-required, names the missing prerequisite, and is listed separately from failures.
 

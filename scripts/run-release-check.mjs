@@ -47,8 +47,10 @@ try {
     console.error("release-check: the qualification script does not type-check against the built package.");
     exitCode = compiled;
   } else {
-    // The compiled helpers import the shared runtime module by relative path.
-    await copyFile(join(root, "scripts", "npm-invocation.mjs"), join(outDir, "npm-invocation.mjs"));
+    // The compiled helpers import these shared runtime modules by relative path.
+    for (const shared of ["npm-invocation.mjs"]) {
+      await copyFile(join(root, "scripts", shared), join(outDir, shared));
+    }
     exitCode = await run(process.execPath, [join(outDir, "release-check.js"), ...process.argv.slice(2)], { ...process.env, HYPERFLOW_RELEASE_ROOT: root });
   }
 } finally {

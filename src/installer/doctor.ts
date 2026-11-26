@@ -196,12 +196,12 @@ export async function runDoctor(options: Partial<DoctorOptions> = {}): Promise<D
   checks.push(!host.supported
     ? fail("OPENCODE_HOST_UNSUPPORTED", `OpenCode host contract ${host.contract} is below the supported 2.x minimum`, repoRoot, { source: host.source })
     : host.minorMatch
-      ? pass("OPENCODE_HOST_SUPPORTED", `OpenCode 2 host contract ${host.contract} matches the audited minor ${AUDITED_HOST_MINOR}`, repoRoot, { source: host.source, audited: AUDITED_HOST_MINOR })
+      ? pass("OPENCODE_HOST_SUPPORTED", `OpenCode 2 host contract ${host.contract} matches the audited minor ${AUDITED_HOST_MINOR}`, repoRoot, { source: host.source, audited: AUDITED_HOST_MINOR, projectDeclaration: host.projectDeclaration })
       : warn(
           "OPENCODE_HOST_MINOR_MISMATCH",
           `Declared host range ${host.contract} is outside the audited minor ${AUDITED_HOST_MINOR}; the plugin surface is only verified for ${AUDITED_HOST_MINOR}.x`,
           repoRoot,
-          { source: host.source, declared: host.contract, audited: AUDITED_HOST_MINOR }
+          { source: host.source, declared: host.contract, audited: AUDITED_HOST_MINOR, projectDeclaration: host.projectDeclaration }
         ));
 
   for (const directory of HYPERFLOW_DIRS) {
@@ -569,26 +569,54 @@ async function readPluginInfo(root: string, inspection: PluginConfigInspection):
 /** The host minor the release was audited against. */
 export const AUDITED_HOST_MINOR = "2.3" as const;
 
-async function readHostContract(root: string): Promise<{
+export interface HostContract {
   contract: string;
   supported: boolean;
   minorMatch: boolean;
   source: string;
-}> {
+  projectDeclaration: string | null;
+}
+
+/**
+ * The packaged range is what the plugin actually runs with; a project-level
+ * declaration is reported but does not decide the verdict. The project is used
+ * only when the packaged range cannot be read.
+ */
+export function hostContractFrom(packaged: string | undefined, project: string | undefined): HostContract {
+  const projectDeclaration = typeof project === "string" ? project : null;
+  if (typeof packaged === "string") {
+    return {
+      contract: packaged,
+      supported: majorVersion(packaged) >= 2,
+      minorMatch: matchesAuditedMinor(packaged),
+      source: "opencode-hyperflow package",
+      projectDeclaration
+    };
+  }
+  if (typeof project === "string") {
+    return {
+      contract: project,
+      supported: majorVersion(project) >= 2,
+      minorMatch: matchesAuditedMinor(project),
+      source: "project package.json",
+      projectDeclaration
+    };
+  }
+  return { contract: "unknown", supported: false, minorMatch: false, source: "none", projectDeclaration };
+}
+
+async function readHostContract(root: string): Promise<HostContract> {
   const projectPackage = await readJsonFile(join(root, "package.json"));
   const projectDependencies = { ...asRecord(projectPackage?.dependencies), ...asRecord(projectPackage?.devDependencies) };
-  const declared = projectDependencies["@opencode/plugin"];
-  if (typeof declared === "string") {
-    return { contract: declared, supported: majorVersion(declared) >= 2, minorMatch: matchesAuditedMinor(declared), source: "project package.json" };
-  }
+  const project = projectDependencies["@opencode/plugin"];
 
   const ownPackage = await readJsonFile(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "package.json"));
-  const ownDependencies = asRecord(ownPackage?.dependencies);
-  const packaged = ownDependencies["@opencode/plugin"];
-  if (typeof packaged === "string") {
-    return { contract: packaged, supported: majorVersion(packaged) >= 2, minorMatch: matchesAuditedMinor(packaged), source: "opencode-hyperflow package" };
-  }
-  return { contract: "unknown", supported: false, minorMatch: false, source: "none" };
+  const packaged = asRecord(ownPackage?.dependencies)["@opencode/plugin"];
+
+  return hostContractFrom(
+    typeof packaged === "string" ? packaged : undefined,
+    typeof project === "string" ? project : undefined
+  );
 }
 
 function majorVersion(range: string): number {

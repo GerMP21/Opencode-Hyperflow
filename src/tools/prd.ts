@@ -5,7 +5,11 @@ import { detectStack, promptForStack, type StackDetection } from "../adapters/st
 import { ArtifactRepository, atomicWriteFile, atomicWriteJson, type MarkdownArtifact } from "../core/artifacts/index.js";
 import { DecisionFrontmatterSchema, QuestionFrontmatterSchema, SpecFrontmatterSchema, type DecisionFrontmatter, type QuestionFrontmatter, type SpecFrontmatter } from "../core/schemas/index.js";
 import { describeWorkspaceBoundary, findRepositoryByName, findRepositoryContainingPath, loadWorkspace } from "../core/workspace.js";
-import { invalidateApprovalsForProjectSpecChange, projectSpecWriteRefusal } from "../core/workflow/approvals.js";
+import {
+  invalidateApprovalsForProjectSpecChange,
+  invalidatePlanApprovalForDecisionChange,
+  projectSpecWriteRefusal
+} from "../core/workflow/approvals.js";
 
 export interface PrdSection {
   id: string;
@@ -315,7 +319,10 @@ export async function hf_write_atomic_spec(input: AtomicSpecInput): Promise<Writ
   // Re-read after the write: allocating the id updated the artifact counters,
   // and writing the pre-read state would discard that increment.
   const latest = await repository.readState();
-  if (latest !== null) await repository.writeState(invalidateApprovalsForProjectSpecChange(latest));
+  if (latest !== null) {
+    const invalidated = invalidateApprovalsForProjectSpecChange(latest);
+    if (invalidated !== latest) await repository.writeState(invalidated);
+  }
   return written(root, "specs", artifact.frontmatter.id, artifact.frontmatter.title, artifact.frontmatter.source);
 }
 
@@ -393,6 +400,14 @@ export async function hf_write_atomic_decision(input: AtomicDecisionInput): Prom
       frontmatter: { ...previous.frontmatter, status: "superseded" },
       body: previous.body
     });
+  }
+
+  // A decision changes the assumptions the plan was approved against. The
+  // spec set did not change, so only the plan approval is cleared.
+  const state = await repository.readState();
+  if (state !== null) {
+    const invalidated = invalidatePlanApprovalForDecisionChange(state);
+    if (invalidated !== state) await repository.writeState(invalidated);
   }
 
   return { ...written(root, "decisions", artifact.frontmatter.id, artifact.frontmatter.title, null), supersedes, superseded: supersedes, warnings };

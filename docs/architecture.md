@@ -1,7 +1,7 @@
 # Architecture
 
-> **Status: TARGET — HyperFlow v1.0 on OpenCode 2.**
-> This page describes the architecture shipped in package version `0.1.0`.
+> **Status: 1.0.0-rc — HyperFlow v1.0 release candidate on OpenCode 2.**
+> This page describes the architecture shipped in package version `1.0.0-rc`.
 > The **Current shipped state** section at the end states what the package ships today.
 > Change record: `openspec/changes/archive/2026-11-24-v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
 
@@ -25,7 +25,7 @@ The division of labour is the whole architecture in one paragraph:
 - **HyperFlow supplies determinism.** Every operation that must produce the same artifact from the same inputs is a tool. Tools read and write `.hyperflow/` through one repository layer, validate their inputs, and return evidence.
 - **HyperFlow supplies prompts as packaged content.** Agents are markdown definitions installed into the project because the host cannot add agents at runtime. Command bodies and skills are packaged with the plugin and registered from that content, so a project does not accumulate copies.
 - **HyperFlow owns the phase.** No command, tool, or model turn writes `state.phase`. The workflow kernel does, after checking that the transition is legal and the preconditions hold.
-- **Verification is three modules, not one function.** `hf_verify_project` owns setup, report assembly, the state write, and the workspace roll-up; `src/tools/verification-gates.ts` evaluates the seventeen gates; `src/tools/verification-support.ts` holds the gate-config reader, the evidence writer, and the parsers they share. Keeping the three separate is what stops the tool file from becoming the place every gate is edited.
+- **Verification is three modules, not one function.** `hf_verify_project` owns setup, report assembly, the state write, and the workspace roll-up; `src/tools/verification-gates.ts` evaluates the sixteen gates plus the optional browser gate; `src/tools/verification-support.ts` holds the gate-config reader, the evidence writer, and the parsers they share. Keeping the three separate is what stops the tool file from becoming the place every gate is edited.
 - **HyperFlow owns selection, scheduling and verification.** The scheduler decides which tasks may run together from dependencies and file overlap, verifies each worker's result before advancing, and stops new dispatch after a failure. It never grants an approval: a pending request is recorded and reported for the user to resolve.
 
 ### Serial and concurrent task execution
@@ -353,7 +353,7 @@ Three generated diagrams sit beside this page; `scripts/diagrams/gen_hyperflow_s
 
 ## Current shipped state
 
-The package ships the v1.0 feature set as version `0.1.0` on OpenCode 2. The `1.0.0` release is cut when the release gate passes.
+The package ships the v1.0 feature set as version `1.0.0-rc` on OpenCode 2. The `1.0.0` release is cut when the release gate passes.
 
 | Area | Shipped today |
 |---|---|

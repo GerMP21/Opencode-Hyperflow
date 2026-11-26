@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -67,7 +67,10 @@ describe("re-plan failure atomicity", () => {
     const state = await repository.readState();
     expect(state?.approvals.planApproved).toBe(true);
     expect(state?.activePlanId).toBe("PLAN-0001");
+    expect(state?.phase).toBe("PLAN_CONFIRMED");
     expect((await repository.readPlan("PLAN-0001"))?.frontmatter.status).toBe("active");
     expect((await repository.readPlan(result.plan?.id ?? "PLAN-0002"))?.frontmatter.status).toBe("draft");
+    expect(result.feedbackDecision).not.toBeNull();
+    await expect(readFile(result.feedbackDecision?.path ?? "", "utf8")).resolves.toContain("Shift the storage layer");
   });
 });

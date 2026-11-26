@@ -1,4 +1,4 @@
-> **Status: TARGET — HyperFlow v1.0 on OpenCode 2.**
+> **Status: 1.0.0-rc — HyperFlow v1.0 release candidate on OpenCode 2.**
 > This page describes the shipped behaviour: HyperFlow v1.0 on OpenCode 2, as implemented by the change `v1-parity-opencode-2`.
 > The **Current shipped state** section at the end of this page states exactly what the package ships today.
 > Change record: `openspec/changes/archive/2026-11-24-v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.

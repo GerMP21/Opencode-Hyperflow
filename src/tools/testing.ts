@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 import { detectProjectConventions } from "../adapters/project-conventions.js";
@@ -213,7 +213,7 @@ export async function hf_verify_project(options: VerifyProjectOptions): Promise<
 
   // Record this run's gate statuses where the workspace roll-up reads them,
   // then aggregate every registered repository into the primary repository.
-  await atomicWriteJson(join(root, ".hyperflow", "quality-gates.json"), QualityGatesSchema.parse({ version: CURRENT_SCHEMA_VERSION, gates }));
+  await writeEvaluatedGates(root, gates);
   const workspaceManifest = await readWorkspaceManifest(root).catch(() => null);
   const workspaceGates = workspaceManifest !== null && workspaceManifest.repositories.length > 1
     ? await collectWorkspaceGates(root)
@@ -283,6 +283,33 @@ async function writeQualityGates(root: string, selection: TestSelection): Promis
   });
   await atomicWriteJson(path, qualityGates);
   return { path, qualityGates };
+}
+
+/**
+ * Merges evaluated gate statuses into the existing configuration instead of
+ * replacing it. Configured commands, thresholds, and entries the evaluator did
+ * not reach are user configuration and survive the write.
+ */
+async function writeEvaluatedGates(root: string, gates: readonly QualityGate[]): Promise<void> {
+  const path = join(root, ".hyperflow", "quality-gates.json");
+  let existing: QualityGate[] = [];
+  try {
+    const parsed = QualityGatesSchema.safeParse(JSON.parse(await readFile(path, "utf8")) as unknown);
+    if (parsed.success) existing = parsed.data.gates;
+  } catch {
+    // Missing or unreadable configuration: the evaluated gates are the file.
+  }
+
+  const evaluated = new Map(gates.map((gate) => [gate.id, gate]));
+  const merged: QualityGate[] = existing.map((entry) => {
+    const next = evaluated.get(entry.id);
+    if (next === undefined) return entry;
+    evaluated.delete(entry.id);
+    return { ...entry, ...next, command: next.command ?? entry.command };
+  });
+  for (const next of evaluated.values()) merged.push(next);
+
+  await atomicWriteJson(path, QualityGatesSchema.parse({ version: CURRENT_SCHEMA_VERSION, gates: merged }));
 }
 
 async function ensureTestMap(root: string, repository: ArtifactRepository): Promise<TestMap> {

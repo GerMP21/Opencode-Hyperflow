@@ -17,7 +17,7 @@ import {
  * writer, and the small parsers the gate evaluators use.
  */
 
-export interface GateConfigEntry {
+interface GateConfigEntry {
   required?: boolean;
   threshold?: number | null;
   maximum?: number | null;
@@ -30,7 +30,7 @@ export interface GateConfigEntry {
  * quality-gates.json.
  */
 export const browserGateId = "browserE2ePasses" as const;
-export type BrowserGateId = typeof browserGateId;
+type BrowserGateId = typeof browserGateId;
 export type AnyGateId = GateId | BrowserGateId;
 
 export const browserGateName = "Browser e2e passes";
@@ -51,7 +51,7 @@ export interface GateDraft {
   durationMs: number;
 }
 
-export const legacyGateAliases: Record<string, GateId> = {
+const legacyGateAliases: Record<string, GateId> = {
   typecheck: "typecheckPasses",
   lint: "lintPasses",
   unit: "unitTestsPass",
@@ -100,7 +100,7 @@ export async function readGateConfig(root: string): Promise<GateConfig> {
   return config;
 }
 
-export function isGateId(value: string): value is GateId {
+function isGateId(value: string): value is GateId {
   return (gateIds as readonly string[]).includes(value);
 }
 
@@ -148,7 +148,7 @@ export async function readFrontmatterArtifacts(root: string, directory: "questio
   return artifacts;
 }
 
-export function parseFrontmatter(markdown: string): Record<string, unknown> {
+function parseFrontmatter(markdown: string): Record<string, unknown> {
   if (!markdown.startsWith("---\n")) return {};
   const end = markdown.indexOf("\n---\n", 4);
   if (end === -1) return {};
@@ -183,7 +183,7 @@ export async function findTestFiles(root: string): Promise<string[]> {
   return [...new Set(batches.flat())].sort();
 }
 
-export async function walkTestFiles(directory: string, root: string): Promise<string[]> {
+async function walkTestFiles(directory: string, root: string): Promise<string[]> {
   const entries = await readdir(directory, { withFileTypes: true }).catch((error: unknown) => {
     if (isFileNotFoundError(error)) return [];
     throw error;
@@ -218,6 +218,6 @@ export function normalizeRelative(value: string): string {
   return value.replace(/\\/g, "/");
 }
 
-export function isFileNotFoundError(error: unknown): boolean {
+function isFileNotFoundError(error: unknown): boolean {
   return typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
 }

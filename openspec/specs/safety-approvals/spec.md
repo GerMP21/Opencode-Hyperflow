@@ -265,3 +265,46 @@ A HyperFlow tool classified as a write or a command execution SHALL NOT run whil
 
 - **WHEN** the model calls a read-only HyperFlow tool while `.hyperflow/state.json` does not exist
 - **THEN** the call proceeds or reports the missing state, and no file is created
+
+### Requirement: Approval is invalidated when approved content changes
+
+The specification approval and the plan approval SHALL be invalidated when a project specification is added or changed after they were granted. A tool that writes a project specification MUST clear both flags. Change-workflow specifications (`SPEC-BUG-*`, `SPEC-REFACTOR-*`) are exempt: their commands own their approvals.
+
+#### Scenario: Spec added after approval
+
+- **WHEN** a project specification is written while the spec and plan approvals are recorded
+- **THEN** both approvals become false, and implementation entry reports the missing approvals instead of proceeding
+
+#### Scenario: Change-workflow spec keeps the project approval
+
+- **WHEN** a bugfix or refactor command writes its change-scoped specification
+- **THEN** the project specification and plan approvals are unchanged
+
+#### Scenario: Re-approving specs without re-planning
+
+- **WHEN** the specification approval is recorded again after a late specification write, without a new plan
+- **THEN** implementation entry still reports the missing plan approval, because the plan approval was invalidated with it
+
+### Requirement: Decision changes invalidate the plan approval
+
+An accepted decision written after the plan approval SHALL clear the plan approval, because the plan was approved against the decisions that existed at the time. The specification approval MUST NOT be cleared by a decision alone, and change-workflow decisions are exempt because their commands own the approval for the change.
+
+#### Scenario: Decision recorded after plan approval
+
+- **WHEN** an accepted decision is written while the plan approval is recorded
+- **THEN** the plan approval becomes false, the specification approval is unchanged, and the active plan is unchanged
+
+#### Scenario: Decision recorded before approval
+
+- **WHEN** a decision is written while the plan approval is not recorded
+- **THEN** the approval state is unchanged and no approval is granted
+
+#### Scenario: Decision with no workflow state
+
+- **WHEN** a decision is written in a project with no state file
+- **THEN** the decision is written and no approval state is invented
+
+#### Scenario: Re-plan feedback decision
+
+- **WHEN** the re-plan command records its feedback decision after the reject step
+- **THEN** the plan approval is already false and this rule does not introduce a second transition

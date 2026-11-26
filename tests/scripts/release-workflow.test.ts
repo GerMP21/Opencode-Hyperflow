@@ -20,6 +20,8 @@ describe("release workflows", () => {
     expect(ci).toContain("HYPERFLOW_REQUIRE_AUDIT");
     expect(ci).toContain("timeout-minutes: 30");
     expect(ci).toContain("npm run release:check");
+    expect(ci).toContain("permissions:");
+    expect(ci).toContain("contents: read");
   });
 
   it("keeps the OIDC token and the audit requirement in the publish job", async () => {
@@ -37,6 +39,10 @@ describe("release workflows", () => {
     expect(publish).toContain("id-token: write");
     expect(publish).toContain("HYPERFLOW_REQUIRE_AUDIT");
     expect(publish).toContain("npm publish --provenance");
+    expect(publish).toContain("--ignore-scripts");
+    expect(publish).toContain("--tag");
+    expect(publish).toContain("next");
+    expect(publish).not.toContain("npm run verify");
     expect(publish).toContain("timeout-minutes: 30");
   });
 });

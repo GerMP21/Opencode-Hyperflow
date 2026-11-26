@@ -19,7 +19,7 @@ export function normalizeTag(tag) {
 /** True when the tag names exactly the manifest version. */
 export function tagMatchesVersion(tag, version) {
   const candidate = normalizeTag(tag);
-  if (!/^\d+\.\d+\.\d+$/.test(candidate)) return false;
+  if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(candidate)) return false;
   return candidate === version.trim();
 }
 

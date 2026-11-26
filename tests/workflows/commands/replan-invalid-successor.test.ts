@@ -78,6 +78,7 @@ describe("re-plan invalid successor", () => {
     const state = await repository.readState();
     expect(state?.approvals.planApproved).toBe(true);
     expect(state?.activePlanId).toBe("PLAN-0001");
+    expect(state?.phase).toBe("PLAN_CONFIRMED");
     expect((await repository.readPlan("PLAN-0001"))?.frontmatter.status).toBe("active");
     expect((await repository.readPlan(result.plan?.id ?? "PLAN-0002"))?.frontmatter.status).toBe("draft");
   });

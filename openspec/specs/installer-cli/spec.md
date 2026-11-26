@@ -6,16 +6,24 @@ Defines the package's command-line surface and the installation contract: which 
 
 ## Requirements
 
-### Requirement: Five package commands
-The package's command-line entry point SHALL expose the five PRD commands — install, doctor, init, status, and export — and each MUST be reachable from the published package, listed in help output, and exit non-zero when it fails.
+### Requirement: Package command inventory
+
+The package's command-line entry point SHALL expose every command it ships — install, uninstall, doctor, init, status, export, metrics, and approvals — and each MUST be reachable from the published package, listed in help output, and exit non-zero when it fails. The documented inventory MUST match the commands the parser accepts.
 
 #### Scenario: Every command is invocable
+
 - **WHEN** the installed package's help output is read
-- **THEN** install, doctor, init, status, and export are each listed with their supported options
+- **THEN** install, uninstall, doctor, init, status, export, metrics, and approvals are each listed with their supported options
 
 #### Scenario: Unknown command
-- **WHEN** the entry point is invoked with a command name outside the five
+
+- **WHEN** the entry point is invoked with a command name outside the shipped set
 - **THEN** it reports the unknown command, lists the available commands, and exits non-zero
+
+#### Scenario: Documented inventory matches the parser
+
+- **WHEN** a document states how many package commands exist, or names them
+- **THEN** the count and the names equal the commands the parser accepts
 
 ### Requirement: Idempotent installation
 Repeating installation in an unchanged project SHALL leave the project byte-identical. The installer MUST NOT overwrite an existing file the user has modified unless it first writes a backup or the user explicitly passes force, and it SHALL report each skipped, backed-up, or overwritten path.
@@ -133,15 +141,23 @@ The init command SHALL create the HyperFlow state file, atomic artifact folders,
 - **THEN** the second run leaves existing artifacts and state untouched and reports that initialization already completed
 
 ### Requirement: Status reporting
-The status command SHALL report the current phase, the active plan and current task, outstanding blockers, and installation health, and MUST exit non-zero when the project cannot proceed.
+
+The status command SHALL report the current phase, the active plan and current task, outstanding blockers, and installation health, and MUST exit non-zero when the project cannot proceed. It SHALL accept a documented flag that adds the local telemetry summary, and an unknown option MUST be refused rather than ignored.
 
 #### Scenario: Blocked project status
+
 - **WHEN** status runs on a project in the blocked phase
 - **THEN** it names the blocking reasons and the next legal action, and exits non-zero
 
 #### Scenario: Uninstalled project status
+
 - **WHEN** status runs in a repository where HyperFlow is not installed
 - **THEN** it reports the missing installation and the install command to run, and exits non-zero
+
+#### Scenario: Summary flag is part of status
+
+- **WHEN** status runs with the documented summary flag
+- **THEN** the telemetry summary is included in the text output and the command exits with its normal status code
 
 ### Requirement: Artifact export
 The export command SHALL produce a portable bundle of the workflow artifacts — state, specs, plans, tasks, quality reports, and handoff — without modifying the project, and MUST fail clearly when a required artifact is missing.

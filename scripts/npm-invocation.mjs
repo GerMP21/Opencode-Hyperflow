@@ -17,7 +17,9 @@ export function npmInvocation(args, options = {}) {
   const env = options.env ?? process.env;
   const platform = options.platform ?? process.platform;
   const execpath = env.npm_execpath;
-  if (typeof execpath === "string" && execpath !== "") {
+  const basename = typeof execpath === "string" ? (execpath.split(/[\\/]/).pop() ?? "") : "";
+  const isNpmCli = /^npm-cli\.(?:js|cjs|mjs)$/.test(basename);
+  if (isNpmCli && typeof execpath === "string") {
     return { command: process.execPath, args: [execpath, ...args], shell: false };
   }
   return { command: "npm", args: [...args], shell: platform === "win32" };

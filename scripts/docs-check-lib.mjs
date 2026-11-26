@@ -125,3 +125,14 @@ export function documentedCliFlags(markdown) {
   const unique = new Map(found.map((entry) => [`${entry.command}:${entry.flag}`, entry]));
   return [...unique.values()];
 }
+
+/** The gate total stated beside `quality-gates.json` in the tree descriptor. */
+export function documentedSeededGateCount(markdown) {
+  const match = /quality-gates\.json\s+#[^\n]*?(\d+)\s+gates?/i.exec(markdown);
+  return match?.[1] === undefined ? null : Number.parseInt(match[1], 10);
+}
+
+/** The number of gate entries the installer seeds: the schema gates plus the browser gate. */
+export function seededGateCount(schemaGateIds) {
+  return schemaGateIds.length + 1;
+}

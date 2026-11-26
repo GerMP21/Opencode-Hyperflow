@@ -114,8 +114,8 @@ export async function evaluateVerificationGates(context: VerificationGateContext
     }
     const run = await hf_run_tests({ targetDir: root, command, logName });
     const evidencePath = run.logPath ?? undefined;
-    if (!run.ok) parsedFailures.push(hf_parse_failures(run));
     const parsed = run.ok ? null : hf_parse_failures(run);
+    if (parsed !== null) parsedFailures.push(parsed);
     const status: QualityGate["status"] = run.ok ? "passed" : parsed?.setupRequired === true ? "setup-required" : "failed";
     if (id === "coverageMinimum") {
       await evaluateCoverageGate(started, run, command, settings);
@@ -243,13 +243,14 @@ export async function evaluateVerificationGates(context: VerificationGateContext
   {
     const started = Date.now();
     const settings = settingsFor("planApproved");
-    const recordedApproval = state?.approvals.records.some((record) => record.kind === "plan" && record.status === "approved") ?? false;
-    const approved = state?.approvals.planApproved === true || recordedApproval;
+    // The current flag is the contract. Approval records are history: a
+    // superseded record must not stand in for an approval that was cleared.
+    const approved = state?.approvals.planApproved === true;
     const status: QualityGate["status"] = state === null ? "setup-required" : approved ? "passed" : "failed";
     const details = state === null
       ? "Setup required: .hyperflow/state.json is missing, so no plan approval is recorded."
       : approved
-        ? `Plan approval is recorded${state.activePlanId === null ? "" : ` for ${state.activePlanId}`}.`
+        ? `Current plan approval is recorded${state.activePlanId === null ? "" : ` for ${state.activePlanId}`}.`
         : `Missing recorded plan approval${state.activePlanId === null ? "" : ` for active plan ${state.activePlanId}`}; approve the plan before implementation.`;
     await recordGate({
       id: "planApproved",

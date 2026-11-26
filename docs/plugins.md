@@ -1,7 +1,7 @@
 # The HyperFlow Plugin
 
-> **Status: TARGET — HyperFlow v1.0 on OpenCode 2.**
-> This page describes the behaviour shipped in package version `0.1.0`.
+> **Status: 1.0.0-rc — HyperFlow v1.0 release candidate on OpenCode 2.**
+> This page describes the behaviour shipped in package version `1.0.0-rc`.
 > The **Current shipped state** section at the end states what the package ships today.
 > Change record: `openspec/changes/archive/2026-11-24-v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
 
@@ -136,9 +136,9 @@ The package pins `@opencode/plugin` to `~2.3.2`, and a test fails when the insta
 | `context.mcp.list` | Browser automation availability, read-only |
 | `registration.dispose()` | Teardown on unload |
 
-`doctor` compares the declared host range with the audited minor and reports `OPENCODE_HOST_MINOR_MISMATCH` when it is outside it, instead of treating every 2.x range as supported.
+`doctor` judges the host range the package ships against the audited minor and reports `OPENCODE_HOST_MINOR_MISMATCH` when it is outside it. A project-level `@opencode/plugin` declaration is reported as a detail and does not decide the verdict.
 
-The release tooling never assumes a POSIX shell: npm is re-entered through `process.execPath` with `npm_execpath`, so a Windows runner does not depend on `.cmd` resolution and a path with spaces is never re-parsed.
+The release tooling never assumes a POSIX shell: when `npm_execpath` names the npm CLI it is re-entered through `process.execPath`, so a Windows runner does not depend on `.cmd` resolution and a path with spaces is never re-parsed. Under another package manager the tooling falls back to the npm binary instead of passing npm arguments to it.
 
 `session.wait` is an experimental host API and the highest-risk call on the list; the pin is what keeps a host minor from changing it silently. Skill registration is typed against the host's `Skill.Info`, and the three branded identifiers are the only casts, each explicit.
 
@@ -246,7 +246,11 @@ Derived state is ignored rather than committed: `.hyperflow/telemetry/`, `.hyper
 2. Run `npm run verify`. It must exit 0, including the production audit and the packed-install release check.
 3. Commit the bump, tag it `vX.Y.Z`, and push the tag.
 4. The tag workflow runs the same gate on the tagged commit, checks the tag against the manifest, and publishes with provenance. A mismatch stops before the publish step.
+
+A prerelease publishes under the `next` dist-tag; a stable version publishes under `latest`.
 5. Publishing stays human-initiated: nothing in `/hf-ship` publishes, tags, or deploys.
+
+CI publishes with lifecycle scripts disabled, because the verify job has already run the full gate on the same commit and the publish step is the only one holding the registry token. A local `npm publish` still runs the gate through `prepublishOnly`.
 
 CI and the tag workflow set `HYPERFLOW_REQUIRE_AUDIT=1`, which turns an unreachable registry into a failure instead of a skip. Locally, `npm run verify` reports the audit as skipped when `npm_config_offline` is set.
 

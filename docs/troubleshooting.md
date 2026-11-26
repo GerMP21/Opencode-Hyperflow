@@ -1,5 +1,5 @@
-> **Status: TARGET — HyperFlow v1.0 on OpenCode 2.**
-> This page describes the behaviour shipped in package version `0.1.0`.
+> **Status: 1.0.0-rc — HyperFlow v1.0 release candidate on OpenCode 2.**
+> This page describes the behaviour shipped in package version `1.0.0-rc`.
 > The **Current shipped state** section at the end states what the package ships today.
 > Change record: `openspec/changes/archive/2026-11-24-v1-parity-opencode-2/` — `proposal.md`, `design.md`, `specs/`, `tasks.md`.
 
@@ -45,7 +45,7 @@ What you will see:
 - The host session lists no `/hf-*` commands and no `hyperflow`-namespaced tools.
 - A `plugin` entry in the configuration may exist and still produce nothing.
 
-There is no dual-support path. Upgrade the host to OpenCode 2.x and reinstall the plugin as a directory. The current package (`0.1.0`) targets OpenCode 2.x as well; there is no OpenCode 1 line to stay on.
+There is no dual-support path. Upgrade the host to OpenCode 2.x and reinstall the plugin as a directory. The current package (`1.0.0-rc`) targets OpenCode 2.x as well; there is no OpenCode 1 line to stay on.
 
 
 ## The plugin does not load
@@ -205,7 +205,7 @@ summary; it opens offline and needs no server or external asset.
 
 ### Doctor reports `OPENCODE_HOST_MINOR_MISMATCH`
 
-The project or the package declares an `@opencode/plugin` range outside the minor this release was audited against (2.3). The plugin may still load, but its host calls are only verified for 2.3.x. Pin the range to `~2.3.2`, or run the conformance suite against the newer minor before relying on it.
+The package declares an `@opencode/plugin` range outside the minor this release was audited against (2.3). The plugin may still load, but its host calls are only verified for 2.3.x. Pin the range to `~2.3.2`, or run the conformance suite against the newer minor before relying on it.
 
 ## Reporting a problem
 
@@ -224,7 +224,7 @@ paste secrets or the full contents of a proprietary PRD.
 
 ## Current shipped state
 
-The package is version `0.1.0`, targets OpenCode 2, and writes schema v1. The checks below exist and are measured.
+The package is version `1.0.0-rc`, targets OpenCode 2, and writes schema v1. The checks below exist and are measured.
 
 | Area | Shipped today |
 |---|---|
