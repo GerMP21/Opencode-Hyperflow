@@ -31,7 +31,7 @@ describe("runSpecCommand", () => {
     });
 
     expect(result.ok).toBe(true);
-    expect(result.snippetPath).toContain(".hyperflow/prd/snippet-");
+    expect(result.snippetPath).toContain(join(".hyperflow", "prd", "snippet-"));
     expect(result.atomization.specs.length).toBeGreaterThan(0);
     expect(result.atomization.questions.length).toBeGreaterThan(0);
     expect(result.atomization.decisions.length).toBeGreaterThan(0);

@@ -2,8 +2,9 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, extname, join, relative, resolve, sep } from "node:path";
+import { dirname, extname, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
+import { isInsideDirectory, relativePosix } from "../core/paths.js";
 
 import type ts from "typescript";
 import { z } from "zod";
@@ -86,7 +87,7 @@ export type AblationMutationPlan = { ok: true; mutation: AblationMutation } | { 
 export async function planAblationMutation(options: PlanAblationMutationOptions): Promise<AblationMutationPlan> {
   const root = resolve(options.targetDir);
   const absoluteTarget = resolve(root, options.targetFile);
-  if (!absoluteTarget.startsWith(`${root}/`) && absoluteTarget !== root) return { ok: false, reason: "target-outside-project" };
+  if (!isInsideDirectory(root, absoluteTarget)) return { ok: false, reason: "target-outside-project" };
   const extension = extname(absoluteTarget).toLowerCase();
   if (!SUPPORTED_EXTENSIONS.includes(extension)) return { ok: false, reason: `unsupported-source-type:${extension || "<none>"}` };
   const api = await loadTypeScript(root);
@@ -97,7 +98,7 @@ export async function planAblationMutation(options: PlanAblationMutationOptions)
   } catch {
     return { ok: false, reason: "target-unreadable" };
   }
-  const fileName = relative(root, absoluteTarget);
+  const fileName = relativePosix(root, absoluteTarget);
   const compilerOptions = compilerOptionsFor(api);
   if (hasErrors(api, api.transpileModule(source, { compilerOptions, fileName, reportDiagnostics: true }))) {
     return { ok: false, reason: "target-parse-error" };
@@ -121,7 +122,7 @@ export async function planAblationMutation(options: PlanAblationMutationOptions)
 export async function hf_run_ablation(options: RunAblationOptions): Promise<RunAblationResult> {
   const root = resolve(options.targetDir);
   const absoluteTarget = resolve(root, options.targetFile);
-  if (!absoluteTarget.startsWith(`${root}/`) && absoluteTarget !== root) throw new Error("Ablation target must stay inside targetDir.");
+  if (!isInsideDirectory(root, absoluteTarget)) throw new Error("Ablation target must stay inside targetDir.");
   if (options.find === "") throw new Error("Ablation requires a non-empty find string.");
 
   const plan = await planAblationMutation({ targetDir: root, targetFile: options.targetFile, target: options.target });
@@ -159,12 +160,12 @@ export async function hf_run_ablation(options: RunAblationOptions): Promise<RunA
 
   const testsFailedAsExpected = result?.ok === false;
   const status = command === null ? "setup-required" : error !== null && result === null ? "error" : testsFailedAsExpected ? "sensitive" : "weak";
-  const mutation = plan.ok ? { file: relative(root, absoluteTarget), target: options.target, kind: plan.mutation.kind } : null;
+  const mutation = plan.ok ? { file: relativePosix(root, absoluteTarget), target: options.target, kind: plan.mutation.kind } : null;
   const ablation = plan.ok ? short(`${plan.mutation.functionName} body -> ${plan.mutation.kind}`) : `${short(options.find)} -> ${short(options.replace)}`;
   const run = AblationRunSchema.parse({
     version: CURRENT_SCHEMA_VERSION,
     target: options.target,
-    targetFile: relative(root, absoluteTarget),
+    targetFile: relativePosix(root, absoluteTarget),
     ablation,
     command: command ?? null,
     mode,

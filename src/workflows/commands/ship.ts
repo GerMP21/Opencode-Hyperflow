@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { toPosixPath } from "../../core/paths.js";
 
 import { ArtifactRepository, atomicWriteFile } from "../../core/artifacts/index.js";
 import { QualityGatesSchema, type QualityGate } from "../../core/schemas/index.js";
@@ -238,5 +239,5 @@ async function previousReleaseVersion(root: string): Promise<string | null> {
 }
 
 function relativeTo(root: string, path: string): string {
-  return path.startsWith(root) ? path.slice(root.length + 1) : path;
+  return path.startsWith(root) ? toPosixPath(path.slice(root.length + 1)) : path;
 }

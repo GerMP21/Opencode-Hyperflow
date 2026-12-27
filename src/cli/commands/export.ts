@@ -1,5 +1,5 @@
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
-import { dirname, extname, join, resolve } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 
 export interface ExportCliOptions {
   target: string;
@@ -80,7 +80,7 @@ export async function runExportCli(options: ExportCliOptions): Promise<ExportCli
     format: "hyperflow-export",
     version: 1,
     generatedAt: new Date().toISOString(),
-    source: { root, name: root.split("/").pop() ?? root },
+    source: { root, name: basename(root) || root },
     state,
     artifacts,
     missingSections,
@@ -101,7 +101,7 @@ export async function runExportCli(options: ExportCliOptions): Promise<ExportCli
 }
 
 function defaultOutputPath(root: string): string {
-  const name = root.split("/").pop() ?? "project";
+  const name = basename(root) || "project";
   return join(dirname(root), `${name}-hyperflow-export.json`);
 }
 

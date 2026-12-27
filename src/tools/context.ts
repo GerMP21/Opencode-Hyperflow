@@ -1,5 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
-import { join, relative, resolve } from "node:path";
+import { join, resolve } from "node:path";
+import { relativePosix } from "../core/paths.js";
 
 import { ArtifactRepository } from "../core/artifacts/index.js";
 
@@ -49,7 +50,7 @@ async function nextPendingTaskId(repository: ArtifactRepository): Promise<string
 async function excludedPaths(root: string, includes: Set<string>, completedTaskIds: readonly string[]): Promise<string[]> {
   const hyperflow = join(root, ".hyperflow");
   const paths = await listFiles(hyperflow);
-  const excluded = paths.map((path) => relative(root, path)).filter((path) => !includes.has(path) && (isLog(path) || path.includes("/specs/") || path.includes("/prd/") || completedTaskIds.some((id) => path.includes(id))));
+  const excluded = paths.map((path) => relativePosix(root, path)).filter((path) => !includes.has(path) && (isLog(path) || path.includes("/specs/") || path.includes("/prd/") || completedTaskIds.some((id) => path.includes(id))));
   return excluded.sort();
 }
 

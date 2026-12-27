@@ -220,7 +220,7 @@ describe("PRD ingestion boundary (6.15)", () => {
     await registerWorkspaceRepository({ targetDir: root, name: "api", path: "services/api" });
 
     await expect(hf_ingest_prd({ targetDir: root, prdPath: join(elsewhere, "prd.md") })).rejects.toThrow(
-      new RegExp(`path traversal policy: ${join(elsewhere, "prd.md").replaceAll("/", "\\/")} is outside every registered repository`)
+      `path traversal policy: ${join(elsewhere, "prd.md")} is outside every registered repository`
     );
   });
 

@@ -59,7 +59,7 @@ describe("skill registry", () => {
   });
 
   it("resolves the packaged skills directory from the module", () => {
-    expect(packagedSkillsDirectory().endsWith("assets/opencode/skills/")).toBe(true);
+    expect(packagedSkillsDirectory().endsWith(join("assets", "opencode", "skills", "/"))).toBe(true);
   });
 
   it("reports a skill whose file cannot be read as absent rather than crashing", async () => {

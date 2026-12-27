@@ -38,6 +38,9 @@ This release candidate carries the v1.0 feature set on OpenCode 2. The published
 
 ### Fixed
 
+- **CLI output is no longer cut off when piped.** The CLI sets its exit code and returns instead of forcing the process to exit, which could drop unwritten JSON on macOS.
+- **Test, fuzz and ablation commands run on Windows.** `npm` and other `.cmd` shims are resolved from PATH and started with escaped arguments. Before this, every run failed to start, and the red-first check read that as a failing test.
+- **Windows paths no longer break ablation, `/hf-reset`, or recorded evidence.** Containment checks accept Windows separators, reset backups get a valid name, and artifact paths are recorded with `/`.
 - **`status --metrics` is accepted and prints the telemetry summary**, instead of failing as an unknown option while the documentation promised it.
 - **Telemetry records carry an event version**; a newer store is refused rather than misread, and excluded observations are counted by reason.
 - **The host SDK is pinned to the audited minor**, and `zod` is raised to 4.6.7 to clear a high-severity advisory.

@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
-import { join, relative, resolve } from "node:path";
+import { join, resolve } from "node:path";
+import { relativePosix } from "../core/paths.js";
 
 import { z } from "zod";
 
@@ -59,7 +60,7 @@ async function runConfiguredGate(root: string, id: "lint" | "typecheck" | "cover
   }
   const result = await hf_run_tests({ targetDir: root, command, logName: id });
   const status = result.ok ? "passed" : "failed";
-  const details = `${name} ${status}. Evidence: ${result.logPath === null ? "not recorded" : relative(root, result.logPath)}`;
+  const details = `${name} ${status}. Evidence: ${result.logPath === null ? "not recorded" : relativePosix(root, result.logPath)}`;
   const gate: QualityGate = { id, name, status, command, required, lastRunAt: result.finishedAt, details };
   const path = await writeGateRun(root, id, { version: CURRENT_SCHEMA_VERSION, id, status, command, required, result, details, generatedAt });
   await mergeQualityGate(root, gate);
