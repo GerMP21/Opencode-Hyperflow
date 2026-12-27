@@ -1,3 +1,5 @@
+![HyperFlow: structured workflow automation for OpenCode](.github/assets/hyperflow-banner.jpg)
+
 # OpenCode HyperFlow
 
 **Structured workflow automation for OpenCode.** HyperFlow turns a PRD into a gated, auditable engineering workflow — atomic specs, an approved plan, a task graph, test-first implementation, and a verification report — with every artifact committed to your repository and every destructive step behind an approval.
