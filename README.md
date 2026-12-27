@@ -2,6 +2,9 @@
 
 # OpenCode HyperFlow
 
+> [!WARNING]
+> **Still in development.** HyperFlow is a release candidate (`1.0.0-rc`), not a stable release. Commands, configuration, and artifact formats may change before `1.0.0`, and you may run into bugs. Windows support is new and still being tested. Commit or back up your work before using it on a real project.
+
 **Structured workflow automation for OpenCode.** HyperFlow turns a PRD into a gated, auditable engineering workflow — atomic specs, an approved plan, a task graph, test-first implementation, and a verification report — with every artifact committed to your repository and every destructive step behind an approval.
 
 > **Status: 1.0.0-rc — HyperFlow v1.0 release candidate on OpenCode 2.**
