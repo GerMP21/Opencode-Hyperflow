@@ -1,7 +1,9 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
-import { join, relative, resolve } from "node:path";
+import { join, resolve } from "node:path";
+import { relativePosix } from "../core/paths.js";
+import { commandInvocation, terminateCommand } from "../core/spawn-command.js";
 
 import { z } from "zod";
 
@@ -120,7 +122,7 @@ export async function hf_run_fuzz(options: RunFuzzOptions): Promise<RunFuzzResul
       timeoutMs,
       command: null,
       invocation,
-      reproducibility: { seed, casesPath: relative(root, casesPath), logPath: null, caseCount: 0, digest: digestCases([]) },
+      reproducibility: { seed, casesPath: relativePosix(root, casesPath), logPath: null, caseCount: 0, digest: digestCases([]) },
       cases: [],
       failures: [],
       exitStatus: null,
@@ -152,7 +154,7 @@ export async function hf_run_fuzz(options: RunFuzzOptions): Promise<RunFuzzResul
       timeoutMs,
       command: null,
       invocation,
-      reproducibility: { seed, casesPath: relative(root, casesPath), logPath: null, caseCount: generated.length, digest },
+      reproducibility: { seed, casesPath: relativePosix(root, casesPath), logPath: null, caseCount: generated.length, digest },
       cases: generated.map((testCase) => ({ ...testCase, outcome: null, exitCode: null, signal: null })),
       failures: [],
       exitStatus: null,
@@ -177,7 +179,7 @@ export async function hf_run_fuzz(options: RunFuzzOptions): Promise<RunFuzzResul
       timeoutMs,
       command,
       invocation,
-      reproducibility: { seed, casesPath: relative(root, casesPath), logPath: null, caseCount: generated.length, digest },
+      reproducibility: { seed, casesPath: relativePosix(root, casesPath), logPath: null, caseCount: generated.length, digest },
       cases: generated.map((testCase) => ({ ...testCase, outcome: null, exitCode: null, signal: null })),
       failures: [],
       exitStatus: null,
@@ -249,7 +251,7 @@ export async function hf_run_fuzz(options: RunFuzzOptions): Promise<RunFuzzResul
     timeoutMs,
     command,
     invocation,
-    reproducibility: { seed, casesPath: relative(root, casesPath), logPath: relative(root, logPath), caseCount: generated.length, digest },
+    reproducibility: { seed, casesPath: relativePosix(root, casesPath), logPath: relativePosix(root, logPath), caseCount: generated.length, digest },
     cases,
     failures,
     exitStatus,
@@ -281,10 +283,12 @@ interface RunCaseOptions {
 }
 
 function runCase(options: RunCaseOptions): Promise<CaseRunObservation> {
+  const invocation = commandInvocation(options.executable, options.args, { cwd: options.root });
   return new Promise((resolveRun) => {
-    const child = spawn(options.executable, options.args, {
+    const child = spawn(invocation.command, invocation.args, {
       cwd: options.root,
       shell: false,
+      windowsVerbatimArguments: invocation.windowsVerbatimArguments,
       windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
       env: {
@@ -294,7 +298,7 @@ function runCase(options: RunCaseOptions): Promise<CaseRunObservation> {
         HYPERFLOW_FUZZ_SEED: String(options.seed)
       }
     });
-    const timeout = setTimeout(() => child.kill("SIGTERM"), Math.max(1, Math.trunc(options.timeoutMs)));
+    const timeout = setTimeout(() => terminateCommand(child), Math.max(1, Math.trunc(options.timeoutMs)));
     let stdout = "";
     let stderr = "";
     let settled = false;

@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { mkdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { commandInvocation, terminateCommand } from "../core/spawn-command.js";
 
 import { detectProjectConventions } from "../adapters/project-conventions.js";
 import { detectStack } from "../adapters/stack-detection.js";
@@ -112,14 +113,17 @@ export async function hf_run_tests(options: RunTestsOptions): Promise<TestRunRes
   const [executable, ...args] = parts;
   if (executable === undefined) throw new Error("Cannot run an empty test command.");
 
+  const invocation = commandInvocation(executable, args, { cwd: root });
+
   return new Promise((resolveResult, reject) => {
-    const child = spawn(executable, args, {
+    const child = spawn(invocation.command, invocation.args, {
       cwd: root,
       shell: false,
+      windowsVerbatimArguments: invocation.windowsVerbatimArguments,
       windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"]
     });
-    const timeout = setTimeout(() => child.kill("SIGTERM"), options.timeoutMs ?? 120_000);
+    const timeout = setTimeout(() => terminateCommand(child), options.timeoutMs ?? 120_000);
     let stdout = "";
     let stderr = "";
     let settled = false;

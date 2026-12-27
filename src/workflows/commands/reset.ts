@@ -1,5 +1,5 @@
 import { mkdir, readFile, rm, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 import { ArtifactRepository, atomicWriteFile } from "../../core/artifacts/index.js";
 import { createInitialState } from "../../core/schemas/index.js";
@@ -37,7 +37,7 @@ export async function runResetCommand(options: { target: string; mode: "soft" | 
 
 async function backupFile(path: string, root: string): Promise<string> {
   await stat(path);
-  const backupPath = join(root, ".hyperflow", "backups", `${path.split("/").at(-1) ?? "artifact"}.${Date.now()}.bak`);
+  const backupPath = join(root, ".hyperflow", "backups", `${basename(path)}.${Date.now()}.bak`);
   await atomicWriteFile(backupPath, await readFile(path, "utf8"));
   return backupPath;
 }

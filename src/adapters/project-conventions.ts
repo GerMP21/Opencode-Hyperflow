@@ -1,5 +1,6 @@
 import { readdir, readFile, stat } from "node:fs/promises";
-import { basename, extname, join, relative, resolve } from "node:path";
+import { basename, extname, join, resolve } from "node:path";
+import { relativePosix } from "../core/paths.js";
 import { z } from "zod";
 
 export const ProjectConventionsSchema = z.object({
@@ -27,7 +28,7 @@ export async function detectProjectConventions(targetDir: string): Promise<Proje
 
   for (const file of files) {
     const name = basename(file);
-    const relativePath = relative(root, file);
+    const relativePath = relativePosix(root, file);
     if (/[a-z0-9]+-[a-z0-9-]+/.test(name)) namingConventions.add("kebab-case");
     if (/[a-z]+[A-Z][A-Za-z]*/.test(name)) namingConventions.add("camelCase");
     if (/^[A-Z][A-Za-z0-9]+/.test(name)) namingConventions.add("PascalCase");

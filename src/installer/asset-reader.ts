@@ -1,6 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
-import { dirname, join, relative } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { relativePosix } from "../core/paths.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -20,7 +21,7 @@ export async function readAssets(): Promise<AssetFile[]> {
   const assets: AssetFile[] = [];
   
   for (const filePath of files) {
-    const relativePath = relative(assetsDir, filePath);
+    const relativePath = relativePosix(assetsDir, filePath);
     const content = await readFile(filePath, "utf8");
     const category = getAssetCategory(relativePath);
     

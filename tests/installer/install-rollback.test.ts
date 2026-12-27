@@ -47,7 +47,7 @@ afterEach(async () => {
 describe("install rollback", () => {
   it("removes the files created before a mid-run write failure", async () => {
     const root = await tempProject();
-    fsState.failurePath = ".opencode/agents/build-engineer.md";
+    fsState.failurePath = join(".opencode", "agents", "build-engineer.md");
 
     const result = await installHyperflow({ target: root });
 
@@ -60,7 +60,7 @@ describe("install rollback", () => {
 
   it("reports a partial state when the rollback itself fails", async () => {
     const root = await tempProject();
-    fsState.failurePath = ".opencode/agents/build-engineer.md";
+    fsState.failurePath = join(".opencode", "agents", "build-engineer.md");
     vi.spyOn(PartialInstallRecovery.prototype, "rollback").mockRejectedValueOnce(new Error("rollback failed"));
 
     const result = await installHyperflow({ target: root });

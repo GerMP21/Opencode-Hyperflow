@@ -1,6 +1,6 @@
 import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
@@ -144,7 +144,7 @@ describe("shipped asset inventory", () => {
   it("gives every command a description and an agent that exists", async () => {
     const commands = await listFiles(join(ASSETS, "commands"), ".md");
     const agents = new Set(
-      (await listFiles(join(ASSETS, "agents"), ".md")).map((path) => path.split("/").pop()?.replace(/\.md$/, "")),
+      (await listFiles(join(ASSETS, "agents"), ".md")).map((path) => basename(path, ".md")),
     );
 
     for (const command of commands) {
@@ -235,8 +235,8 @@ describe("shipped asset inventory", () => {
 
 describe("packaged content resolves from the package", () => {
   it("resolves the command and skill directories relative to the module", () => {
-    expect(packagedCommandsDirectory().endsWith("assets/opencode/commands/")).toBe(true);
-    expect(packagedSkillsDirectory().endsWith("assets/opencode/skills/")).toBe(true);
+    expect(packagedCommandsDirectory().endsWith(join("assets", "opencode", "commands", "/"))).toBe(true);
+    expect(packagedSkillsDirectory().endsWith(join("assets", "opencode", "skills", "/"))).toBe(true);
   });
 
   it("loads all 21 command prompt bodies with valid frontmatter", async () => {
@@ -245,7 +245,7 @@ describe("packaged content resolves from the package", () => {
     expect(commands).toHaveLength(21);
     for (const command of commands) {
       expect(command.name).toMatch(/^hf-[a-z0-9-]+$/);
-      expect(command.name, `${command.path} has frontmatter`).toBe(command.path.split("/").pop()?.replace(/\.md$/, ""));
+      expect(command.name, `${command.path} has frontmatter`).toBe(basename(command.path, ".md"));
       expect(command.description, `${command.name} has a description`).toBeTruthy();
       expect(command.agent, `${command.name} names an agent`).toBeTruthy();
       expect(command.body.trim().length, `${command.name} has a prompt body`).toBeGreaterThan(40);
