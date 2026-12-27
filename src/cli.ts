@@ -366,19 +366,22 @@ async function main(): Promise<void> {
   } catch (parseError) {
     console.error(parseError instanceof Error ? parseError.message : String(parseError));
     printHelp();
-    process.exit(2);
+    process.exitCode = 2;
+    return;
   }
 
   if (options.help === true) {
     printHelp();
-    process.exit(0);
+    process.exitCode = 0;
+    return;
   }
 
   if (!(COMMANDS as readonly string[]).includes(command)) {
     console.error(`Unknown command: ${command}`);
     console.error(`Available commands: ${COMMANDS.join(", ")}`);
     printHelp();
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 
   let exitCode: number;
@@ -411,10 +414,11 @@ async function main(): Promise<void> {
       exitCode = 1;
   }
 
-  process.exit(exitCode);
+  // Never process.exit() here: it drops piped output that is still being written.
+  process.exitCode = exitCode;
 }
 
 main().catch((caught: unknown) => {
   console.error("Fatal error:", caught instanceof Error ? caught.message : String(caught));
-  process.exit(1);
+  process.exitCode = 1;
 });
